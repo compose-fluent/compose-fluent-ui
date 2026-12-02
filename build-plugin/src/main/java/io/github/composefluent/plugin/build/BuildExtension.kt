@@ -16,7 +16,8 @@ fun KotlinMultiplatformExtension.applyTargets(namespaceModule: String = "") {
     jvm()
 
     extensions.findByType<KotlinMultiplatformAndroidLibraryTarget>()?.apply {
-        compileSdk = BuildConfig.Android.compileSdkVersion
+        compileSdk(BuildConfig.Android.compileSdk)
+        minSdk = BuildConfig.Android.minSdkVersion
         namespace = "${BuildConfig.packageName}$namespaceModule"
         androidResources.enable = true
     }
