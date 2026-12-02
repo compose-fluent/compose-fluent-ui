@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -103,16 +104,15 @@ fun BadgeScreen() {
             content = { BadgeInsideComponentSample() }
         )
 
-        var badgeContent by remember { mutableStateOf("9") }
+        val badgeContent = rememberTextFieldState("9")
         Section(
             title = "Badge with content",
             sourceCode = sourceCodeOfBadgeContentSample,
-            content = { BadgeContentSample(badgeContent) },
+            content = { BadgeContentSample(badgeContent.text.toString()) },
             options = {
                 TextField(
                     header = { Text("Content") },
-                    value = badgeContent,
-                    onValueChange = { badgeContent = it }
+                    state = badgeContent
                 )
             }
         )
