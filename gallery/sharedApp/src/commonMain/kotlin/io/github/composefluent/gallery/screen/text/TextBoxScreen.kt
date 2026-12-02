@@ -4,11 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.component.SecureTextField
 import io.github.composefluent.component.Text
@@ -53,21 +48,17 @@ fun TextBoxScreen() {
 @Sample
 @Composable
 private fun TextBoxSample() {
-    var value by remember { mutableStateOf(TextFieldValue()) }
-    TextField(value, onValueChange = { value = it })
+    TextField(state = rememberTextFieldState())
 }
 
 @Sample
 @Composable
 private fun TextBoxHeaderSample() {
-    var value by remember { mutableStateOf(TextFieldValue()) }
     TextField(
-        value = value,
-        onValueChange = { value = it },
+        state = rememberTextFieldState(),
         header = { Text("Enter your name:") },
-        // placeholder = { Text("Name") },
+        placeholder = { Text("Name") }
     )
-    // TODO: Support placeholder
 }
 
 @Sample

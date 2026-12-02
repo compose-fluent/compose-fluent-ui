@@ -1,17 +1,17 @@
 package io.github.composefluent.gallery.screen.basicinput
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.coerceIn
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.component.*
 import io.github.composefluent.gallery.annotation.Component
@@ -32,52 +32,40 @@ fun SplitButtonScreen() {
         componentPath = FluentSourceFile.Button,
         galleryPath = ComponentPagePath.SplitButtonScreen
     ) {
-        //TODO TextField keep focus
-        val textFieldValue = remember {
-            mutableStateOf(
-                TextFieldValue(
-                    AnnotatedString(
-                        text = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, " +
-                                "sed do eiusmod tempor incididunt ut labore et dolore magna aliqua." +
-                                " Tempor commodo ullamcorper a lacus.",
-                        spanStyle = SpanStyle(color = colors.first())
-                    )
-                )
-            )
+        val textState = rememberSaveable(saver = TextFieldState.Saver) {
+            TextFieldState(
+                initialText = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, " +
+                    "sed do eiusmod tempor incididunt ut labore et dolore magna aliqua." +
+                    " Tempor commodo ullamcorper a lacus.",
+                initialSelection = TextRange.Zero
+            ).apply { edit { addStyle(SpanStyle(color = colors.first()), 0, length) } }
+        }
+        var editorFocused by remember { mutableStateOf(false) }
+        var editorSelection by remember { mutableStateOf(textState.selection) }
+        LaunchedEffect(textState) {
+            // Opening the color flyout moves focus and collapses the field's selection.
+            snapshotFlow { if (editorFocused) textState.selection else null }.collect { selection ->
+                if (selection != null) editorSelection = selection
+            }
         }
         Section(
             title = "A SplitButton controlling text color in a RichEditBox",
             sourceCode = sourceCodeOfBasicSplitButtonSample,
             content = {
-                BasicSplitButtonSample {
-                    textFieldValue.value = textFieldValue.value.copy(
-                        buildAnnotatedString {
-                            append(textFieldValue.value.annotatedString)
-                            val selection = textFieldValue.value.selection
-
-                            if (!selection.reversed && !selection.collapsed) {
-                                addStyle(
-                                    style = SpanStyle(color = it),
-                                    start = selection.start,
-                                    end = selection.length
-                                )
-                            }
+                BasicSplitButtonSample { color ->
+                    val range = if (editorFocused) textState.selection
+                    else editorSelection.coerceIn(0, textState.text.length)
+                    if (!range.collapsed) {
+                        textState.edit {
+                            addStyle(SpanStyle(color = color), range.min, range.max)
                         }
-                    )
+                    }
                 }
             },
             options = {
-                val interactionSource = remember { MutableInteractionSource() }
-                val isFocused by interactionSource.collectIsFocusedAsState()
                 TextField(
-                    value = textFieldValue.value,
-                    onValueChange = {
-                        if (isFocused) {
-                            textFieldValue.value = it
-                        }
-                    },
-                    modifier = Modifier.width(200.dp),
-                    interactionSource = interactionSource
+                    state = textState,
+                    modifier = Modifier.width(200.dp).onFocusChanged { editorFocused = it.isFocused }
                 )
             }
         )
@@ -106,7 +94,7 @@ private fun BasicSplitButtonSample(onColorSelected: (color: Color) -> Unit) {
     ) {
         SplitButton(
             flyoutClick = { isFlyoutVisible = true },
-            onClick = {}
+            onClick = { onColorSelected(currentColor) }
         ) {
             Box(modifier = Modifier.size(32.dp).background(currentColor))
         }
@@ -136,15 +124,16 @@ private fun SplitButtonWithTextSample() {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ColorList(
     onColorSelected: (color: Color) -> Unit
 ) {
-    FlowRow(
-        maxItemsInEachRow = 3,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+    FlexBox(
+        config = {
+            wrap(FlexWrap.Wrap)
+            maxItemsInEachLine(3)
+            gap(8.dp)
+        }
     ) {
         colors.forEach {
             SubtleButton(

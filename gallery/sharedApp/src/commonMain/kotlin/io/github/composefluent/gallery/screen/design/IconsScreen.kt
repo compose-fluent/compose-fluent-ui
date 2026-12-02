@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -36,7 +37,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.ExperimentalFluentApi
@@ -95,12 +95,12 @@ fun IconsScreen() {
             }
             icons.value = set.sortedBy { it.first }
         }
-        val keywordState = remember { mutableStateOf(TextFieldValue()) }
+        val keywordState = rememberTextFieldState()
         val selectedItem = remember { mutableStateOf<Pair<String, ImageVector>?>(null) }
         val filterList = remember {
             combine(
                 snapshotFlow { icons.value },
-                snapshotFlow { keywordState.value.text }
+                snapshotFlow { keywordState.text.toString() }
                     .debounce(500)
             ) { icons, keyword ->
                 selectedItem.value = null
@@ -115,8 +115,7 @@ fun IconsScreen() {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextField(
-                        value = keywordState.value,
-                        onValueChange = { keywordState.value = it },
+                        state = keywordState,
                         placeholder = { Text("Search icons") },
                         modifier = Modifier.defaultMinSize(240.dp)
                     )
