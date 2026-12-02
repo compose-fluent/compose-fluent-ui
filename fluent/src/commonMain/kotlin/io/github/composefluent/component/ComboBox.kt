@@ -5,6 +5,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -693,18 +694,15 @@ internal fun ComboBoxPopup(
         modifier = modifier,
         revealOriginY = { positionProvider.revealOriginY }
     ) {
-        ScrollbarContainer(
-            adapter = rememberScrollbarAdapter(scrollState)
-        ) {
-            Column(
-                modifier = Modifier
-                    .width(IntrinsicSize.Max)
-                    .widthIn(min = minWidth.coerceAtLeast(0.dp))
-                    .heightIn(max = maxHeight)
-                    .verticalScroll(scrollState),
-                content = { scope.content() }
-            )
-        }
+        Column(
+            modifier = Modifier
+                .width(IntrinsicSize.Max)
+                .widthIn(min = minWidth.coerceAtLeast(0.dp))
+                .heightIn(max = maxHeight)
+                .scrollbar(scrollState, Orientation.Vertical)
+                .verticalScroll(scrollState),
+            content = { scope.content() }
+        )
     }
 }
 
@@ -1041,36 +1039,31 @@ private fun <T> LazyComboBoxItems(
     onIntrinsicWidthChanged: ((Int) -> Unit)? = null,
     content: @Composable (index: Int, item: T) -> Unit
 ) {
-    ScrollbarContainer(
-        adapter = rememberScrollbarAdapter(listState),
-        modifier = modifier
+    LazyColumn(
+        modifier = modifier.fillMaxWidth().scrollbar(listState, Orientation.Vertical),
+        state = listState,
+        verticalArrangement = verticalArrangement
     ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxWidth(),
-            state = listState,
-            verticalArrangement = verticalArrangement
-        ) {
-            items(
-                count = items.size,
-                key = key?.let { itemKey -> { index -> itemKey(index, items[index]) } },
-                contentType = { index -> contentType(index, items[index]) }
-            ) { index ->
-                val item = items[index]
-                val itemContent: @Composable () -> Unit = {
-                    ComboBoxItem(
-                        selected = index == selectedIndex,
-                        onSelectedChanged = { onItemSelected(index, item) },
-                        text = { content(index, item) }
-                    )
-                }
-                if (onIntrinsicWidthChanged != null) {
-                    LazyComboBoxMeasuredItem(
-                        onIntrinsicWidthChanged = onIntrinsicWidthChanged,
-                        content = itemContent
-                    )
-                } else {
-                    itemContent()
-                }
+        items(
+            count = items.size,
+            key = key?.let { itemKey -> { index -> itemKey(index, items[index]) } },
+            contentType = { index -> contentType(index, items[index]) }
+        ) { index ->
+            val item = items[index]
+            val itemContent: @Composable () -> Unit = {
+                ComboBoxItem(
+                    selected = index == selectedIndex,
+                    onSelectedChanged = { onItemSelected(index, item) },
+                    text = { content(index, item) }
+                )
+            }
+            if (onIntrinsicWidthChanged != null) {
+                LazyComboBoxMeasuredItem(
+                    onIntrinsicWidthChanged = onIntrinsicWidthChanged,
+                    content = itemContent
+                )
+            } else {
+                itemContent()
             }
         }
     }
@@ -1230,7 +1223,7 @@ private fun EditableComboBoxField(
         modifier = with(flyoutAnchorScope) {
             modifier
                 .defaultMinSize(minWidth = ComboBoxMinWidth)
-                .height(buttonMinHeight)
+                .heightIn(min = buttonMinHeight)
                 .flyoutAnchor()
                 .focusRequester(focusRequester)
                 .onFocusChanged { focusState ->
@@ -1572,21 +1565,18 @@ private fun <T> EditableComboBoxItems(
     content: @Composable (index: Int, item: T) -> Unit
 ) {
     val scrollState = rememberScrollState()
-    ScrollbarContainer(
-        adapter = rememberScrollbarAdapter(scrollState)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .scrollbar(scrollState, Orientation.Vertical)
+            .verticalScroll(scrollState)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(scrollState)
-        ) {
-            items.fastForEachIndexed { index, item ->
-                ComboBoxItem(
-                    selected = index == selectedIndex,
-                    onSelectedChanged = { onItemSelected(index, item) },
-                    text = { content(index, item) }
-                )
-            }
+        items.fastForEachIndexed { index, item ->
+            ComboBoxItem(
+                selected = index == selectedIndex,
+                onSelectedChanged = { onItemSelected(index, item) },
+                text = { content(index, item) }
+            )
         }
     }
 }

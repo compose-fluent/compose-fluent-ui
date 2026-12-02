@@ -4,20 +4,22 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.AbsoluteCutCornerShape
 import androidx.compose.foundation.shape.CornerBasedShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.Stable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.translate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -27,7 +29,7 @@ import io.github.composefluent.FluentTheme
 import io.github.composefluent.LocalContentAlpha
 import io.github.composefluent.LocalContentColor
 import io.github.composefluent.ProvideTextStyle
-import kotlin.jvm.JvmInline
+import kotlin.math.ceil
 import kotlin.math.sqrt
 
 /**
@@ -177,7 +179,7 @@ private fun Modifier.layer(
             if (border != null) {
                 val backgroundShape =
                     if (backgroundSizing == BackgroundSizing.InnerBorderEdge && shape is CornerBasedShape) {
-                        BackgroundPaddingShape(shape)
+                        InnerBorderShape(shape, border.width)
                     } else {
                         shape
                     }
@@ -191,110 +193,42 @@ private fun Modifier.layer(
         .clip(shape)
 )
 
-/**
- * keep padding for background
- */
+/** The part of a corner-based shape inside a Compose border. */
 @Immutable
-@JvmInline
-internal value class BackgroundPaddingShape(private val borderShape: CornerBasedShape) : Shape {
+internal data class InnerBorderShape(
+    private val outer: CornerBasedShape,
+    private val borderWidth: Dp
+) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        return with(density) {
-            LayerShapeHelper.createInnerOutline(borderShape, size, density, layoutDirection, borderShape.calculateBorderPadding(density))
+        // Foundation rounds positive strokes up to whole pixels, including at fractional densities.
+        val inset = when (borderWidth) {
+            Dp.Hairline -> 1f
+            Dp.Unspecified -> 0f
+            else -> with(density) { ceil(borderWidth.toPx()) }
         }
-    }
-}
+        if (inset <= 0f) return outer.createOutline(size, layoutDirection, density)
+        if (2 * inset >= size.minDimension) return Outline.Rectangle(Rect.Zero)
 
-internal object LayerShapeHelper {
-
-    /**
-     * Fork from [CornerBasedShape.createOutline], add padding to corner size and outline rect size.
-     */
-    fun createInnerOutline(
-        outsideShape: CornerBasedShape,
-        size: Size,
-        density: Density,
-        layoutDirection: LayoutDirection,
-        paddingPx: Float,
-    ): Outline {
-        return outsideShape.run {
-            val cornerPaddingPx = if (this is CutCornerShape) {
-                /** padding for cut corner shape */
-                (paddingPx / sqrt(2f)).toInt().toFloat()
-            } else {
-                paddingPx
-            }
-            val innerSize = Size(size.width - 2 * paddingPx, size.height - 2 * paddingPx)
-            /** add padding to corner size */
-            var topStart = (outsideShape.topStart.toPx(size, density) - cornerPaddingPx).coerceAtLeast(0f)
-            var topEnd = (outsideShape.topEnd.toPx(size, density) - cornerPaddingPx).coerceAtLeast(0f)
-            var bottomEnd = (outsideShape.bottomEnd.toPx(size, density) - cornerPaddingPx).coerceAtLeast(0f)
-            var bottomStart = (outsideShape.bottomStart.toPx(size, density) - cornerPaddingPx).coerceAtLeast(0f)
-            val minDimension = innerSize.minDimension
-            if (topStart + bottomStart > minDimension) {
-                val scale = minDimension / (topStart + bottomStart)
-                topStart *= scale
-                bottomStart *= scale
-            }
-            if (topEnd + bottomEnd > minDimension) {
-                val scale = minDimension / (topEnd + bottomEnd)
-                topEnd *= scale
-                bottomEnd *= scale
-            }
-            require(topStart >= 0.0f && topEnd >= 0.0f && bottomEnd >= 0.0f && bottomStart >= 0.0f) {
-                "Corner size in Px can't be negative(topStart = $topStart, topEnd = $topEnd, " +
-                        "bottomEnd = $bottomEnd, bottomStart = $bottomStart)!"
-            }
-            /** add padding to outline rect size */
-            val oldOutline = createOutline(
-                size = innerSize,
-                topStart = topStart,
-                topEnd = topEnd,
-                bottomEnd = bottomEnd,
-                bottomStart = bottomStart,
-                layoutDirection = layoutDirection
-            )
-            /** translate outline to the actual rect bounds */
-            when (oldOutline) {
-                is Outline.Rectangle -> Outline.Rectangle(oldOutline.rect.translate(Offset(paddingPx, paddingPx)))
-                is Outline.Rounded -> Outline.Rounded(oldOutline.roundRect.translate(Offset(paddingPx, paddingPx)))
-                is Outline.Generic -> Outline.Generic(oldOutline.path.apply { translate(Offset(paddingPx, paddingPx)) })
-            }
+        val cornerInset = if (outer is CutCornerShape || outer is AbsoluteCutCornerShape) {
+            (inset / sqrt(2f)).toInt().toFloat()
+        } else {
+            inset
         }
-    }
-}
+        fun insetCorner(corner: CornerSize) =
+            CornerSize((corner.toPx(size, density) - cornerInset).coerceAtLeast(0f))
 
-/**
- * This is a workaround solution to eliminate 1 pixel gap
- * when density is not integer or `(density % 1) < 0.5`
- */
-@Stable
-private fun calcPadding(density: Density, borderSize: Dp): Dp {
-    val remainder = density.density % 1f
-
-    return with(density) {
-        when {
-            remainder == 0f -> borderSize
-            else -> (borderSize.toPx() - remainder + 1).toDp()
+        val inner = outer.copy(
+            topStart = insetCorner(outer.topStart),
+            topEnd = insetCorner(outer.topEnd),
+            bottomEnd = insetCorner(outer.bottomEnd),
+            bottomStart = insetCorner(outer.bottomStart)
+        )
+        val innerSize = Size(size.width - 2 * inset, size.height - 2 * inset)
+        val offset = Offset(inset, inset)
+        return when (val outline = inner.createOutline(innerSize, layoutDirection, density)) {
+            is Outline.Rectangle -> Outline.Rectangle(outline.rect.translate(offset))
+            is Outline.Rounded -> Outline.Rounded(outline.roundRect.translate(offset))
+            is Outline.Generic -> Outline.Generic(Path().apply { addPath(outline.path, offset) })
         }
-    }
-}
-
-@Stable
-private fun calcCircularPadding(density: Density, borderSize: Dp): Dp {
-    val remainder = density.density % 1f
-
-    return with(density) {
-        if (remainder == 0f) borderSize
-        else (borderSize.toPx() - remainder + 1).toDp()
-    }
-}
-
-internal fun Shape.calculateBorderPadding(density: Density, borderSize: Dp = 1.dp): Float {
-    val circular = this == CircleShape
-    return with(density) {
-        when {
-            circular -> calcCircularPadding(density, borderSize)
-            else -> calcPadding(density, borderSize)
-        }.toPx()
     }
 }

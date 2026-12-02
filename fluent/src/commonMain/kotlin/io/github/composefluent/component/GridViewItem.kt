@@ -9,26 +9,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
-import io.github.composefluent.background.LayerShapeHelper
-import io.github.composefluent.background.calculateBorderPadding
+import io.github.composefluent.background.InnerBorderShape
 import io.github.composefluent.scheme.PentaVisualScheme
 import io.github.composefluent.scheme.VisualStateScheme
 import io.github.composefluent.scheme.collectVisualState
-import kotlin.jvm.JvmInline
 
 /**
  * A composable that represents an item in a grid view with multi-selection capabilities.
@@ -282,7 +274,7 @@ private fun GridViewItem(
             modifier = if (selected) {
                 val innerShape = remember(itemShape) {
                     if (itemShape is CornerBasedShape) {
-                        GridViewItemInnerShape(itemShape)
+                        InnerBorderShape(itemShape, InnerPaddingSize)
                     } else {
                         itemShape
                     }
@@ -310,25 +302,6 @@ private fun GridViewItem(
             )
         }
 
-    }
-}
-
-@Stable
-@Immutable
-@JvmInline
-private value class GridViewItemInnerShape(private val itemShape: CornerBasedShape): Shape {
-    override fun createOutline(
-        size: Size,
-        layoutDirection: LayoutDirection,
-        density: Density
-    ): Outline {
-        return LayerShapeHelper.createInnerOutline(
-            outsideShape = itemShape,
-            size = size,
-            density = density,
-            layoutDirection = layoutDirection,
-            paddingPx = itemShape.calculateBorderPadding(density, InnerPaddingSize)
-        )
     }
 }
 

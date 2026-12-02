@@ -1,5 +1,6 @@
 package io.github.composefluent.plugin.build
 
+import com.android.build.api.dsl.CompileSdkSpec
 import org.gradle.api.JavaVersion
 
 object BuildConfig {
@@ -23,6 +24,9 @@ object BuildConfig {
 
     object Android {
         const val compileSdkVersion = 37
+        val compileSdk: CompileSdkSpec.() -> Unit = {
+            version = release(compileSdkVersion) { minorApiLevel = 1 }
+        }
 
         const val minSdkVersion = 24
     }

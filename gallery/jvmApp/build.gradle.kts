@@ -2,8 +2,8 @@ import io.github.composefluent.plugin.build.BuildConfig
 import io.github.composefluent.plugin.build.applyDistributions
 import io.github.composefluent.plugin.build.getTarget
 import io.github.composefluent.plugin.build.mac.configureMacOSPackageTask
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
-import kotlin.text.startsWith
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
@@ -14,7 +14,8 @@ kotlin {
     jvmToolchain(BuildConfig.Jvm.jvmToolchainVersion)
 }
 dependencies {
-    implementation(compose.desktop.currentOs)
+    implementation(libs.compose.ui)
+    implementation(libs.compose.foundation)
     implementation(libs.compose.components.resources)
     implementation(project(":gallery:sharedApp"))
 }
@@ -51,23 +52,14 @@ compose.desktop {
 }
 
 if (getTarget().startsWith("macos")) {
-
-    project.afterEvaluate {
-
-        listOf(
-            "createDistributable",
-            "createReleaseDistributable",
-        ).forEach { name ->
-            tasks.named<AbstractJPackageTask>(name) {
-                configureMacOSPackageTask(
-                    packageName = packageName,
-                    iconFile = iconFile,
-                    destinationDir = destinationDir,
-                    replaceIconFile = false,
-                    assetsCarFile = project.file("../icons/Assets.car"),
-                )
-            }
+    tasks.withType<AbstractJPackageTask>().configureEach {
+        if (targetFormat == TargetFormat.AppImage) {
+            configureMacOSPackageTask(
+                packageName = packageName,
+                iconFile = iconFile,
+                destinationDir = destinationDir,
+                assetsCarFile = project.file("../icons/Assets.car"),
+            )
         }
     }
-
 }

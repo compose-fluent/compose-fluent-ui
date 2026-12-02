@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -29,7 +30,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
@@ -82,9 +82,7 @@ fun App(
     title: String = "",
 ) {
 
-    var textFieldValue by remember {
-        mutableStateOf(TextFieldValue())
-    }
+    val searchState = rememberTextFieldState()
 
     val settingItem = remember(navigator) {
         ComponentItem(
@@ -163,8 +161,7 @@ fun App(
                 onExpandedChange = { expandedSuggestion = it }
             ) {
                 TextField(
-                    value = textFieldValue,
-                    onValueChange = { textFieldValue = it },
+                    state = searchState,
                     placeholder = { Text("Search") },
                     trailing = {
                         TextBoxButton(onClick = {}) { TextBoxButtonDefaults.SearchIcon() }
@@ -175,7 +172,7 @@ fun App(
                 )
                 val searchResult = remember(flatMapComponents) {
                     snapshotFlow {
-                        textFieldValue.text
+                        searchState.text.toString()
                     }.debounce { if (it.isBlank()) 0 else 200 }
                         .map {
                             flatMapComponents.filter { item ->
@@ -237,7 +234,7 @@ fun App(
                 onBack = { navigator.navigateUp() },
                 transitionSpec = transitionSpec,
                 popTransitionSpec = transitionSpec,
-                sceneStrategy = GallerySceneStrategy(),
+                sceneStrategies = remember { listOf(GallerySceneStrategy<ComponentItem>()) },
                 modifier = Modifier.fillMaxSize(),
                 entryProvider = {
                     NavEntry(

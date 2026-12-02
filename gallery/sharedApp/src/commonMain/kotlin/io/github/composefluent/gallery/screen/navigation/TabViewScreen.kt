@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableIntStateOf
@@ -34,7 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.FluentTheme
@@ -280,10 +280,8 @@ internal fun TabViewWindowContent(
                         )
                     }
 
-                    val value = remember { mutableStateOf(TextFieldValue()) }
                     TextField(
-                        value = value.value,
-                        onValueChange = { value.value = it },
+                        state = rememberTextFieldState(),
                         colors = defaultTextFieldColors(),
                         placeholder = { Text("Enter url or search keyword") },
                         modifier = Modifier.padding(horizontal = 4.dp).weight(1f)
