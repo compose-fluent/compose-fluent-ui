@@ -1,10 +1,10 @@
 [versions]
 activityCompose = "1.12.2"
 haze = "2.0.1"
-kotlin = "2.4.20"
+kotlin = "2.5.0"
 ksp = "2.3.12"
-compose = "1.12.1"
-androidGradlePlugin = "9.3.1"
+compose = "1.13.0"
+androidGradlePlugin = "9.5.3"
 androidBuildTools = "31.7.2"
 windowStyler = "0.3.3-SNAPSHOT"
 highlights = "1.0.0"
@@ -13,7 +13,7 @@ jna = "5.16.0"
 buildKonfig = "0.22.0"
 mavenPublish = "0.37.0"
 navigationEvent = "1.0.0"
-navigation3="1.0.0-alpha06"
+navigation3 = "1.2.0"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }

@@ -237,7 +237,7 @@ fun App(
                 onBack = { navigator.navigateUp() },
                 transitionSpec = transitionSpec,
                 popTransitionSpec = transitionSpec,
-                sceneStrategy = GallerySceneStrategy(),
+                sceneStrategies = remember { listOf(GallerySceneStrategy<ComponentItem>()) },
                 modifier = Modifier.fillMaxSize(),
                 entryProvider = {
                     NavEntry(

@@ -3,9 +3,10 @@ package io.github.composefluent.background
 import android.graphics.BlurMaskFilter
 import android.os.Build
 import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.nativePaint
 
 internal actual fun Paint.applyShadowMaskFilter(radius: Float) {
-    asFrameworkPaint().maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
+    nativePaint.maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
 }
 
 internal actual fun supportFluentElevation(): Boolean {
