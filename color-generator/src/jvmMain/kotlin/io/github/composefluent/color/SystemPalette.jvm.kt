@@ -9,45 +9,19 @@ import com.sun.jna.platform.win32.Advapi32Util
 import com.sun.jna.platform.win32.WinReg
 import io.github.composefluent.Shades
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
 import java.awt.SystemColor
 import java.util.concurrent.TimeUnit
 
 @Composable
-internal actual fun systemPalette(): Shades = produceState(initialValue = remember { initialPalette() }) {
-    while (true) {
+internal actual fun systemPalette(): Shades {
+    if (Platform.isWindows()) return remember { desktopPalette() }
+
+    // Desktop settings commands may block. Keep them off the UI thread.
+    val fallback = remember { generatePalette(Color(SystemColor.textHighlight.rgb)) }
+    return produceState(initialValue = fallback) {
         value = withContext(Dispatchers.IO) { desktopPalette() }
-        delay(if (Platform.isWindows()) 1000L else 5000L)
-    }
-}.value
-
-private fun initialPalette(): Shades =
-    if (Platform.isWindows()) desktopPalette() else generatePalette(Color(SystemColor.textHighlight.rgb))
-
-/** Use native window notifications instead of polling when the host provides them. */
-@Composable
-fun rememberSystemColorPalette(changes: Flow<Unit>): Shades =
-    produceState(initialValue = remember { initialPalette() }, key1 = changes) {
-        observeSystemPalette(changes, { withContext(Dispatchers.IO) { desktopPalette() } }) {
-            value = it
-        }
     }.value
-
-internal suspend fun observeSystemPalette(
-    changes: Flow<Unit>,
-    read: suspend () -> Shades,
-    publish: (Shades) -> Unit
-) {
-    changes.onStart { emit(Unit) }.collectLatest {
-        publish(read())
-        // Explorer can finish writing AccentPalette after broadcasting the change.
-        delay(250)
-        publish(read())
-    }
 }
 
 private fun desktopPalette(): Shades {

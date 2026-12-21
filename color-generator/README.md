@@ -18,13 +18,11 @@ FluentTheme(colors = remember(shades, darkMode) { Colors(shades, darkMode) }) {
 ```
 
 Windows 10 and 11 use the seven RGBX entries in Explorer's AccentPalette.
-The JVM overload `rememberSystemColorPalette(changes: Flow<Unit>)` accepts
-native window notifications. Gallery emits on ImmersiveColorSet and DWM
-colorization changes. Each event triggers an immediate read and a second
-read after 250 ms in case Explorer is still updating the palette. JVM hosts
-without a notification source use polling while the composable is active.
-Other targets use
-the platform accent or tint as input to the Windows 11 approximation.
+Other targets use the platform accent or tint as input to the Windows 11 approximation.
+The host controls when to refresh. Pass a stable `Flow<Unit>` to
+`rememberSystemColorPalette(changes)` and emit when the system palette changes.
+Gallery emits on ImmersiveColorSet and DWM colorization changes.
+Use `rememberSystemColorPalette()` without a notification source. The library never polls.
 On Linux the XDG desktop portal is queried via gdbus. JVM desktops without
 an available accent fall back to the AWT selection color. Browsers can
 limit access to system colors and may supply their own highlight color.

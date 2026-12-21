@@ -1,10 +1,14 @@
 package io.github.composefluent.color
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import io.github.composefluent.Shades
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.runningFold
 import kotlin.math.abs
 import kotlin.math.cbrt
 import kotlin.math.pow
@@ -14,9 +18,21 @@ import kotlin.math.roundToInt
 @Composable
 fun rememberColorPalette(color: Color): Shades = remember(color) { generatePalette(color) }
 
-/** Uses native Windows shades when available, otherwise simulates them from the system accent. */
+/** Reads the system palette without subscribing to change notifications. */
 @Composable
 fun rememberSystemColorPalette(): Shades = systemPalette()
+
+/** Refreshes the system palette when the host emits on [changes]. */
+@Composable
+fun rememberSystemColorPalette(changes: Flow<Unit>): Shades {
+    return key(changes) {
+        val revision = remember { changes.paletteRevisions() }.collectAsState(0)
+        key(revision.value) { rememberSystemColorPalette() }
+    }
+}
+
+// Collecting Unit directly would make consecutive notifications equal in Compose.
+internal fun Flow<Unit>.paletteRevisions(): Flow<Int> = runningFold(0) { count, _ -> count + 1 }
 
 @Composable
 internal expect fun systemPalette(): Shades

@@ -3,41 +3,18 @@ package io.github.composefluent.color
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.google.gson.JsonParser
-import io.github.composefluent.Shades
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class PaletteTest {
-    @Test fun nativeChangesRefreshVariantsEvenWhenTheBaseStaysTheSame() = runBlocking {
-        withTimeout(5_000) {
-            val changes = MutableSharedFlow<Unit>()
-            val updates = Channel<Shades>(Channel.UNLIMITED)
-            val original = Shades.default()
-            var current = original
-            val observer = launch {
-                observeSystemPalette(changes, { current }) { updates.trySend(it) }
-            }
-            assertEquals(original, updates.receive())
-            assertEquals(original, updates.receive())
-
-            // The first notification precedes the registry write.
-            changes.emit(Unit)
-            assertEquals(original, updates.receive())
-            current = original.copy(light2 = Color.Magenta)
-            assertEquals(current, updates.receive())
-
-            current = original.copy(dark1 = Color.Red)
-            changes.emit(Unit)
-            assertEquals(current, updates.receive())
-            observer.cancelAndJoin()
-        }
+    @Test fun refreshOnlyFollowsHostNotifications() = runBlocking {
+        assertEquals(listOf(0), emptyFlow<Unit>().paletteRevisions().toList())
+        assertEquals(listOf(0, 1, 2), flowOf(Unit, Unit).paletteRevisions().toList())
     }
 
     @Test fun presets() = verify("colors.json", 48)
