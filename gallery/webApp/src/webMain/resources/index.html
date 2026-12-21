@@ -3,9 +3,19 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#f3f3f3">
     <title>Compose Fluent Design Gallery</title>
+    <link rel="manifest" href="./manifest.webmanifest">
+    <link rel="apple-touch-icon" href="./composeResources/io.github.composefluent.gallery.resources/drawable/icon.png">
     <link rel="icon" href="composeResources/io.github.composefluent.gallery.resources/drawable/icon.png">
     <link type="text/css" rel="stylesheet" href="styles.css">
+    <script>
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('./sw.js').catch(error => {
+                console.warn('Gallery offline support is unavailable', error);
+            });
+        }
+    </script>
     <script type="application/javascript" src="webApp.js"></script>
 </head>
 <body>
