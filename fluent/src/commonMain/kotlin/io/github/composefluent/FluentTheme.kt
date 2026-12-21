@@ -217,8 +217,8 @@ internal val LocalAcrylicPopupEnabled = staticCompositionLocalOf { true }
  * @param accent The accent color to be used for generating the color scheme. Defaults to a specific blue color (0xFF0078D4).
  * @return A [Colors] object representing the light theme color scheme.
  */
-@OptIn(ExperimentalFluentApi::class)
-fun lightColors(accent: Color = Color.Unspecified): Colors = Colors(Shades.generate(accentColor = accent, darkMode = false), false)
+fun lightColors(accent: Color = Color(0xFF0078D4)): Colors = Colors(generateShades(accent), false)
+
 
 /**
  * Creates a Fluent dark theme color scheme.
@@ -226,5 +226,4 @@ fun lightColors(accent: Color = Color.Unspecified): Colors = Colors(Shades.gener
  * @param accent The accent color to be used for generating the color scheme. Defaults to a specific blue color (0xFF0078D4).
  * @return A [Colors] object representing the dark theme color scheme.
  */
-@OptIn(ExperimentalFluentApi::class)
-fun darkColors(accent: Color = Color.Unspecified): Colors = Colors(Shades.generate(accentColor = accent, darkMode = true), true)
+fun darkColors(accent: Color = Color(0xFF0078D4)): Colors = Colors(generateShades(accent), true)
