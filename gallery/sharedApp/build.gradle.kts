@@ -32,6 +32,7 @@ kotlin {
                 implementation(libs.compose.foundation)
                 implementation(libs.compose.components.resources)
                 implementation(project(":fluent"))
+                implementation(project(":color-generator"))
                 implementation(project(":fluent-icons-extended"))
                 implementation(libs.compose.ui.util)
                 implementation(libs.highlights)

@@ -31,7 +31,6 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -83,13 +82,13 @@ import io.github.composefluent.scheme.collectVisualState
 import com.sun.jna.platform.win32.User32
 import com.sun.jna.platform.win32.WinDef.HWND
 import com.sun.jna.platform.win32.WinUser
-import io.github.composefluent.gallery.LocalStore
 import java.awt.Window
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FrameWindowScope.WindowsWindowFrame(
     onCloseRequest: () -> Unit,
+    onSystemColorsChanged: () -> Unit,
     icon: Painter? = null,
     title: String = "",
     state: WindowState,
@@ -112,6 +111,7 @@ fun FrameWindowScope.WindowsWindowFrame(
     val procedure = remember(window) {
         ComposeWindowProcedure(
             window = window,
+            onSystemColorsChanged = onSystemColorsChanged,
             hitTest = { x, y ->
                 when {
                     maxButtonRect.value.contains(x, y) -> HTMAXBUTTON
@@ -124,13 +124,6 @@ fun FrameWindowScope.WindowsWindowFrame(
             },
             onWindowInsetUpdate = { paddingInset.insets = it }
         )
-    }
-    val store = LocalStore.current
-    LaunchedEffect(store, procedure) {
-        snapshotFlow { procedure.windowFrameColor }
-            .collect {
-                store.accentColor = it
-            }
     }
     Box(
         modifier = Modifier.windowInsetsPadding(paddingInset)

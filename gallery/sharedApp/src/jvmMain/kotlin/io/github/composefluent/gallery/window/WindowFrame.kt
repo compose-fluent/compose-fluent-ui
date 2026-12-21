@@ -2,16 +2,20 @@ package io.github.composefluent.gallery.window
 
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.WindowState
 import io.github.composefluent.component.NavigationDisplayMode
+import io.github.composefluent.color.rememberSystemColorPalette
 import io.github.composefluent.gallery.GalleryTheme
 import io.github.composefluent.gallery.LocalStore
 import io.github.composefluent.gallery.jna.windows.structure.isWindows10OrLater
 import io.github.composefluent.gallery.jna.windows.structure.isWindows11OrLater
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import org.jetbrains.skiko.hostOs
 
 @Composable
@@ -28,12 +32,17 @@ fun FrameWindowScope.WindowFrame(
 ) {
     //TODO implement mica backdrop
     val supportBackdrop = hostOs.isWindows && isWindows11OrLater() && false
-    GalleryTheme(!supportBackdrop) {
+    val changes = if (hostOs.isWindows && isWindows10OrLater()) {
+        remember(window) { MutableSharedFlow<Unit>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST) }
+    } else null
+    val palette = if (changes != null) rememberSystemColorPalette(changes) else rememberSystemColorPalette()
+    GalleryTheme(!supportBackdrop, palette) {
         val isCollapsed = LocalStore.current.navigationDisplayMode == NavigationDisplayMode.LeftCollapsed
         when {
-            hostOs.isWindows && isWindows10OrLater() -> {
+            changes != null -> {
 
                 WindowsWindowFrame(
+                    onSystemColorsChanged = { changes.tryEmit(Unit) },
                     onCloseRequest = onCloseRequest,
                     icon = if (isCollapsed) null else icon,
                     title = if (isCollapsed) "" else title,

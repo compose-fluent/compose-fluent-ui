@@ -27,6 +27,7 @@ import io.github.composefluent.gallery.jna.windows.structure.WinUserConst.TPM_RE
 import io.github.composefluent.gallery.jna.windows.structure.WinUserConst.WA_INACTIVE
 import io.github.composefluent.gallery.jna.windows.structure.WinUserConst.WINT_MAX
 import io.github.composefluent.gallery.jna.windows.structure.WinUserConst.WM_ACTIVATE
+import io.github.composefluent.gallery.jna.windows.structure.WinUserConst.WM_DWMCOLORIZATIONCOLORCHANGED
 import io.github.composefluent.gallery.jna.windows.structure.WinUserConst.WM_NCCALCSIZE
 import io.github.composefluent.gallery.jna.windows.structure.WinUserConst.WM_NCHITTEST
 import io.github.composefluent.gallery.jna.windows.structure.WinUserConst.WM_NCMOUSEMOVE
@@ -60,6 +61,7 @@ import java.awt.Window
 
 internal class ComposeWindowProcedure(
     private val window: Window,
+    private val onSystemColorsChanged: () -> Unit,
     private val hitTest: (x: Float, y: Float) -> Int,
     private val onWindowInsetUpdate: (WindowInsets) -> Unit
 ) : WindowProcedure {
@@ -244,10 +246,11 @@ internal class ComposeWindowProcedure(
                 User32Extend.instance?.CallWindowProc(defaultWindowProcedure, hWnd, uMsg, wParam, lParam) ?: LRESULT(0)
             }
 
-            WM_SETTINGCHANGE -> {
-                val changedKey = Pointer(lParam.toLong()).getWideString(0)
-                // theme changed for color and darkTheme
-                if (changedKey == "ImmersiveColorSet") {
+            WM_SETTINGCHANGE, WM_DWMCOLORIZATIONCOLORCHANGED -> {
+                if (uMsg == WM_DWMCOLORIZATIONCOLORCHANGED ||
+                    (lParam.toLong() != 0L && Pointer(lParam.toLong()).getWideString(0) == "ImmersiveColorSet")
+                ) {
+                    onSystemColorsChanged()
                     windowTheme = currentSystemTheme
                     windowFrameColor = currentAccentColor()
                     isWindowFrameAccentColorEnabled = isAccentColorWindowFrame()
