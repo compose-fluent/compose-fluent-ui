@@ -23,7 +23,7 @@ import io.github.composefluent.LocalContentColor
 import io.github.composefluent.Shades
 import io.github.composefluent.background.Mica
 import io.github.composefluent.component.NavigationDisplayMode
-import io.github.composefluent.color.rememberSystemColorPalette
+import io.github.composefluent.shades.rememberSystemShades
 
 val LocalStore = compositionLocalOf<Store> { error("Not provided") }
 
@@ -45,7 +45,7 @@ class Store(
 @Composable
 fun GalleryTheme(
     displayMicaLayer: Boolean = true,
-    palette: Shades = rememberSystemColorPalette(),
+    shades: Shades = rememberSystemShades(),
     content: @Composable () -> Unit
 ) {
     val systemDarkMode = isSystemInDarkTheme()
@@ -65,7 +65,7 @@ fun GalleryTheme(
         LocalStore provides store
     ) {
         FluentTheme(
-            colors = remember(palette, store.darkMode) { Colors(palette, store.darkMode) },
+            colors = remember(shades, store.darkMode) { Colors(shades, store.darkMode) },
             useAcrylicPopup = store.enabledAcrylicPopup,
             compactMode = store.compactMode
         ) {

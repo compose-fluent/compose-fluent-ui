@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.rememberWindowState
 import io.github.composefluent.ExperimentalFluentApi
-import io.github.composefluent.color.rememberColorPalette
+import io.github.composefluent.shades.rememberShades
 import io.github.composefluent.component.Text
 
 @OptIn(ExperimentalFluentApi::class)
@@ -27,7 +27,7 @@ fun PalettePreview(onClose: () -> Unit) {
         title = "Palette · #477D83",
         state = rememberWindowState(width = 280.dp, height = 420.dp)
     ) {
-        val shades = rememberColorPalette(Color(0xFF477D83))
+        val shades = rememberShades(Color(0xFF477D83))
         val entries = with(shades) {
             listOf(
                 "Light 3" to light3, "Light 2" to light2, "Light 1" to light1,
