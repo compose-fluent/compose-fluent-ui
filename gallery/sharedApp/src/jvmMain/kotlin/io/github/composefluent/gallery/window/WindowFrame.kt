@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.WindowState
+import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.component.NavigationDisplayMode
 import io.github.composefluent.color.rememberSystemColorPalette
 import io.github.composefluent.gallery.GalleryTheme
@@ -18,6 +19,7 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import org.jetbrains.skiko.hostOs
 
+@OptIn(ExperimentalFluentApi::class)
 @Composable
 fun FrameWindowScope.WindowFrame(
     onCloseRequest: () -> Unit,

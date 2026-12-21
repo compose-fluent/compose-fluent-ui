@@ -15,9 +15,11 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.rememberWindowState
+import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.color.rememberColorPalette
 import io.github.composefluent.component.Text
 
+@OptIn(ExperimentalFluentApi::class)
 @Composable
 fun PalettePreview(onClose: () -> Unit) {
     Window(
