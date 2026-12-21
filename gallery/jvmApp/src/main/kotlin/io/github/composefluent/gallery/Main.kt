@@ -17,9 +17,9 @@ import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.skiko.hostOs
 
 fun main(args: Array<String>) = application {
-    if ("--palette-preview" in args) {
+    if ("--shades-preview" in args) {
         val visible = remember { mutableStateOf(true) }
-        if (visible.value) PalettePreview { visible.value = false }
+        if (visible.value) ShadesPreview { visible.value = false }
     }
     val state = rememberWindowState(
         position = WindowPosition(Alignment.Center),

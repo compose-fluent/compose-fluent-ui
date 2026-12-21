@@ -50,9 +50,9 @@ class ShadesTest {
         }
     }
 
-    @Test fun windowsPaletteUsesAllSevenNativeEntries() {
-        assertNull(decodeWindowsPalette(ByteArray(27)))
-        val shades = checkNotNull(decodeWindowsPalette(ByteArray(32) { it.toByte() }))
+    @Test fun windowsShadesUseAllSevenNativeEntries() {
+        assertNull(decodeWindowsShades(ByteArray(27)))
+        val shades = checkNotNull(decodeWindowsShades(ByteArray(32) { it.toByte() }))
         assertEquals(listOf(0x0c0d0e, 0x08090a, 0x040506, 0x000102, 0x101112, 0x141516, 0x18191a),
             with(shades) { listOf(base, light1, light2, light3, dark1, dark2, dark3) }.map { it.toArgb() and 0xffffff })
     }

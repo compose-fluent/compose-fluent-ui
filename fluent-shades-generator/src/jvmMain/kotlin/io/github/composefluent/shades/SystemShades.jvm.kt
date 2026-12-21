@@ -33,13 +33,13 @@ private fun desktopShades(): Shades {
                 "AccentPalette"
             )
         }.getOrNull()
-        bytes?.let { decodeWindowsPalette(it) }?.let { return it }
+        bytes?.let { decodeWindowsShades(it) }?.let { return it }
     }
     return generateShades(desktopAccent() ?: Color(SystemColor.textHighlight.rgb))
 }
 
 // Explorer stores Light3..Light1, Base, Dark1..Dark3 as RGBX, followed by an unrelated entry.
-internal fun decodeWindowsPalette(bytes: ByteArray): Shades? {
+internal fun decodeWindowsShades(bytes: ByteArray): Shades? {
     if (bytes.size < 28) return null
     fun channel(i: Int) = bytes[i].toInt() and 255
     fun color(i: Int) = Color(channel(i), channel(i + 1), channel(i + 2))

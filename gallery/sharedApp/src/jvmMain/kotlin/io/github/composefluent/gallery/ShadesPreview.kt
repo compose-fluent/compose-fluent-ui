@@ -21,10 +21,10 @@ import io.github.composefluent.component.Text
 
 @OptIn(ExperimentalFluentApi::class)
 @Composable
-fun PalettePreview(onClose: () -> Unit) {
+fun ShadesPreview(onClose: () -> Unit) {
     Window(
         onCloseRequest = onClose,
-        title = "Palette · #477D83",
+        title = "Shades · #477D83",
         state = rememberWindowState(width = 280.dp, height = 420.dp)
     ) {
         val shades = rememberShades(Color(0xFF477D83))
