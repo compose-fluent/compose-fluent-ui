@@ -10,6 +10,7 @@ import androidx.compose.ui.node.HitTestResult
 import androidx.compose.ui.node.LayoutNode
 import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.node.RootNodeOwner
+import androidx.compose.ui.node.requireLayoutCoordinates
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.scene.CopiedList
 import androidx.compose.ui.scene.LocalComposeScene
@@ -54,12 +55,16 @@ internal abstract class ReflectLayoutHitTestOwner: LayoutHitTestOwner {
         return rootNodeOwner.owner.root
     }
 
-    protected fun LayoutNode.layoutNodeHitTest(x: Float, y: Float): Boolean {
+    protected fun LayoutNode.layoutNodeHitTest(x: Float, y: Float, ignoreScrim: Boolean = false): Boolean {
         try {
             val result = HitTestResult()
             this.hitTest(pointerPosition = Offset(x, y), hitTestResult = result)
-            val lastNode = result.lastOrNull()
-            return lastNode is PointerInputModifierNode
+            val lastNode = result.lastOrNull() as? PointerInputModifierNode ?: return false
+            if (!ignoreScrim) return true
+            // A modal popup's full-window input sink blocks background clicks, but
+            // should not turn the entire caption into client content.
+            val target = lastNode.requireLayoutCoordinates().size
+            return target.width < width || target.height < height
         } catch (e: Exception) {
             // If anything goes wrong, return false to be safe
             return false
@@ -118,7 +123,11 @@ internal class CanvasLayersLayoutHitTestOwner(private val scene: ComposeScene) :
             it.fastForEachReversed { layer ->
                 val bounds = boundsInWindow.invoke(layer) as IntRect
                 if (bounds.contains(Offset(x, y).round())) {
-                    return getLayoutNode(layerOwnerField.get(layer) as RootNodeOwner).layoutNodeHitTest(x, y)
+                    val main = scene.size
+                    val coversWindow = main != null && bounds.left <= 0 && bounds.top <= 0 &&
+                        bounds.right >= main.width && bounds.bottom >= main.height
+                    return getLayoutNode(layerOwnerField.get(layer) as RootNodeOwner)
+                        .layoutNodeHitTest(x, y, ignoreScrim = coversWindow && layer == focusedLayerField.get(scene))
                 } else if (layer == focusedLayerField.get(scene)) {
                     return false
                 }

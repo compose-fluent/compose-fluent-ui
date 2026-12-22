@@ -12,11 +12,33 @@ internal class WindowCallbacks(
     private val owner: LayoutHitTestOwner,
     private val onColorsChanged: () -> Unit
 ) {
-    var maximizeInteraction by mutableIntStateOf(0)
-        private set
+    private var activeButton by mutableIntStateOf(0)
+    private var interaction by mutableIntStateOf(0)
+    var onCloseRequest: () -> Unit = {}
+    var onExitFullScreenClick: () -> Unit = {}
+    val overlay = FullScreenCaption()
+    @Volatile var fullScreenHeight = 0f
 
-    fun maximizeState(state: Int) {
-        maximizeInteraction = state
+    fun buttonState(hit: Int, state: Int) {
+        activeButton = hit
+        interaction = state
+    }
+
+    fun captionClick(hit: Int) {
+        EventQueue.invokeLater {
+            when (hit) {
+                HTCLOSE -> onCloseRequest()
+                HTOBJECT -> onExitFullScreenClick()
+            }
+        }
+    }
+
+    fun interactionFor(action: Action): Int = when (activeButton) {
+        HTMINBUTTON -> if (action == Action.Minimize) interaction else 0
+        HTMAXBUTTON -> if (action == Action.Maximize || action == Action.Restore) interaction else 0
+        HTOBJECT -> if (action == Action.ExitFullScreen) interaction else 0
+        HTCLOSE -> if (action == Action.Close) interaction else 0
+        else -> 0
     }
 
     var menu by mutableStateOf<WindowMenuRequest?>(null)
@@ -35,7 +57,9 @@ internal class WindowCallbacks(
 
     @JvmField @Volatile var rtl = false
     @Volatile var caption = Rect.Zero
+    @Volatile var minimize = Rect.Zero
     @Volatile var maximize = Rect.Zero
+    @Volatile var close = Rect.Zero
     @Volatile var controls = Rect.Zero
     @Volatile var captionHitTest: (Offset) -> CaptionHitTest = { CaptionHitTest.Auto }
     val regions = CaptionRegions()
@@ -46,8 +70,15 @@ internal class WindowCallbacks(
     fun hitTest(x: Int, y: Int): Int {
         val point = Offset(x.toFloat(), y.toFloat())
         if (menu != null) return HTCLIENT
-        if (point !in caption) return HTCLIENT
-        if (point in maximize) return HTMAXBUTTON
+        val height = fullScreenHeight
+        if (height > 0) {
+            overlay.move(point.y, height)
+            if (!overlay.visible || point !in controls) return if (y == 0) HTBORDER else HTCLIENT
+        } else if (point !in caption) return HTCLIENT
+        if (point in minimize) return HTMINBUTTON
+        // HTMAXBUTTON invites the shell's Snap flyout even without DefWindowProc.
+        if (point in maximize) return if (height > 0) HTOBJECT else HTMAXBUTTON
+        if (point in close) return HTCLOSE
         if (point in controls) return HTCLIENT
         return when (regions.at(point) ?: captionHitTest(point)) {
             CaptionHitTest.Drag -> HTCAPTION
@@ -59,6 +90,10 @@ internal class WindowCallbacks(
     private companion object {
         const val HTCLIENT = 1
         const val HTCAPTION = 2
+        const val HTMINBUTTON = 8
         const val HTMAXBUTTON = 9
+        const val HTBORDER = 18
+        const val HTOBJECT = 19
+        const val HTCLOSE = 20
     }
 }

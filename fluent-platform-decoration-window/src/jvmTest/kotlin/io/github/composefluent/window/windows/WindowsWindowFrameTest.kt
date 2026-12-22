@@ -1,10 +1,12 @@
 package io.github.composefluent.window.windows
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.ComposeWindow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -23,6 +25,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.rememberWindowState
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import io.github.composefluent.window.*
 import java.awt.EventQueue
 import java.awt.Frame
@@ -356,17 +360,75 @@ class WindowsWindowFrameTest {
     fun windowPolicyCannotOverrideButtonsSnapOrContent() {
         callbacks.caption = Rect(0f, 0f, 640f, 48f)
         callbacks.controls = Rect(502f, 0f, 640f, 32f)
+        callbacks.minimize = Rect(502f, 0f, 548f, 32f)
         callbacks.maximize = Rect(548f, 0f, 594f, 32f)
+        callbacks.close = Rect(594f, 0f, 640f, 32f)
         callbacks.captionHitTest = { if (it.x < 50) CaptionHitTest.Client else CaptionHitTest.Drag }
         assertEquals(1, callbacks.hitTest(45, 20))
         assertEquals(2, callbacks.hitTest(51, 20))
-        assertEquals(1, callbacks.hitTest(510, 20))
+        assertEquals(8, callbacks.hitTest(510, 20))
         assertEquals(9, callbacks.hitTest(555, 20))
-        assertEquals(1, callbacks.hitTest(610, 20))
+        assertEquals(20, callbacks.hitTest(610, 20))
         assertEquals(1, callbacks.hitTest(100, 50))
         callbacks.regions.add(CaptionRegion(CaptionHitTest.Client, 0).apply { bounds = callbacks.caption })
         assertEquals(1, callbacks.hitTest(51, 20))
         assertEquals(9, callbacks.hitTest(555, 20))
+        assertEquals(8, callbacks.hitTest(510, 20))
+        assertEquals(20, callbacks.hitTest(610, 20))
+    }
+
+    @Test
+    fun fullScreenEdgeAndButtonsTakePriorityOverModalInput() {
+        val frame = WindowCallbacks(object : LayoutHitTestOwner {
+            override fun hitTest(x: Float, y: Float): Boolean = error("No Compose hit test in fullscreen")
+        }) {}
+        frame.fullScreenHeight = 48f
+        frame.controls = Rect(0f, 0f, 138f, 32f)
+        frame.close = Rect(0f, 0f, 46f, 32f)
+        frame.maximize = Rect(46f, 0f, 92f, 32f)
+        frame.minimize = Rect(92f, 0f, 138f, 32f)
+        assertEquals(1, frame.hitTest(70, 1))
+        assertFalse(frame.overlay.visible)
+        assertEquals(18, frame.hitTest(300, 0))
+        assertTrue(frame.overlay.visible)
+        assertEquals(20, frame.hitTest(20, 14))
+        assertEquals(19, frame.hitTest(70, 14))
+        assertEquals(8, frame.hitTest(100, 14))
+        assertEquals(1, frame.hitTest(70, 48))
+        assertFalse(frame.overlay.visible)
+        assertEquals(1, frame.hitTest(70, 14))
+    }
+
+    @Test
+    fun modalScrimAllowsCaptionDragButKeepsInteractiveChildren() {
+        if (!System.getProperty("os.name").startsWith("Windows") || GraphicsEnvironment.isHeadless()) return
+        val ready = CountDownLatch(1)
+        lateinit var frame: ComposeWindow
+        lateinit var owner: LayoutHitTestOwner
+        try {
+            EventQueue.invokeAndWait {
+                frame = ComposeWindow()
+                frame.setBounds(-30000, -30000, 640, 480)
+                frame.isAutoRequestFocus = false
+                frame.setContent {
+                    owner = rememberLayoutHitTestOwner()
+                    Box(Modifier.fillMaxSize().pointerInput(Unit) {}) {
+                        Popup(alignment = Alignment.TopStart, properties = PopupProperties(focusable = true)) {
+                            Box(Modifier.fillMaxSize().pointerInput(Unit) {}) {
+                                Box(Modifier.size(32.dp).pointerInput(Unit) {}
+                                    .onGloballyPositioned { ready.countDown() })
+                            }
+                        }
+                    }
+                }
+                frame.isVisible = true
+            }
+            assertTrue(ready.await(10, TimeUnit.SECONDS))
+            assertFalse(owner.hitTest(250f, 12f), "The modal scrim must not block caption drag")
+            assertTrue(owner.hitTest(10f, 12f), "Keep interactive popup children clickable")
+        } finally {
+            EventQueue.invokeAndWait { frame.dispose() }
+        }
     }
 
     @Test

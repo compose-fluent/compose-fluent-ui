@@ -84,17 +84,20 @@ JNIEXPORT jstring JNICALL Java_io_github_composefluent_window_NativeWindow_xamlC
     return label;
 }
 
+static BOOL snapFlyoutEnabled(void) {
+    DWORD snap = 1, size = sizeof(snap);
+    return RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+        L"EnableSnapAssistFlyout", RRF_RT_REG_DWORD, NULL, &snap, &size) != ERROR_SUCCESS || snap != 0;
+}
+
 JNIEXPORT jintArray JNICALL Java_io_github_composefluent_window_NativeWindow_tooltipSettings(
     JNIEnv *env, jobject self) {
     UINT hover = 400, duration = 5;
     SystemParametersInfoW(SPI_GETMOUSEHOVERTIME, 0, &hover, 0);
     SystemParametersInfoW(SPI_GETMESSAGEDURATION, 0, &duration, 0);
-    DWORD snap = 1, size = sizeof(snap);
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
-        L"EnableSnapAssistFlyout", RRF_RT_REG_DWORD, NULL, &snap, &size)) snap = 1;
     BOOL motion = TRUE;
     SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &motion, 0);
-    jint values[] = { (jint)hover, (jint)duration, (jint)snap, motion };
+    jint values[] = { (jint)hover, (jint)duration, snapFlyoutEnabled(), motion };
     jintArray result = (*env)->NewIntArray(env, 4);
     if (result) (*env)->SetIntArrayRegion(env, result, 0, 4, values);
     return result;

@@ -63,8 +63,12 @@ internal fun FrameWindowScope.WindowsWindowFrame(
         }
     }
     val direction = LocalLayoutDirection.current
+    val density = LocalDensity.current
     SideEffect {
         callbacks.captionHitTest = captionHitTest
+        callbacks.onCloseRequest = onCloseRequest
+        callbacks.onExitFullScreenClick = onExitFullScreenClick
+        callbacks.fullScreenHeight = if (isFullScreen) with(density) { captionBarHeight.toPx() } else 0f
         callbacks.rtl = direction == LayoutDirection.Rtl
     }
     val style = CaptionStyle(
@@ -80,8 +84,8 @@ internal fun FrameWindowScope.WindowsWindowFrame(
     }
     LaunchedEffect(installed, handle, isFullScreen) {
         if (installed) {
-            callbacks.maximize = Rect.Zero
-            callbacks.maximizeState(0)
+            if (isFullScreen) callbacks.caption = Rect.Zero
+            callbacks.buttonState(0, 0)
             NativeWindow.setFullScreen(handle, isFullScreen, state.placement != WindowPlacement.Fullscreen)
         }
     }
@@ -126,17 +130,14 @@ internal fun FrameWindowScope.WindowsWindowFrame(
         withFrameNanos { }
         NativeWindow.hideCaptionFill(handle)
     }
-    val overlay = remember(window, isFullScreen) { FullScreenCaption() }
-    val observeEdge = if (isFullScreen) {
-        LaunchedEffect(style.active) { if (!style.active) overlay.hide() }
-        Modifier.fillMaxSize().observeCaptionEdge(overlay, captionBarHeight)
-    } else Modifier
+    val overlay = callbacks.overlay
+    LaunchedEffect(isFullScreen, style.active) { if (!isFullScreen || !style.active) overlay.hide() }
     CompositionLocalProvider(
         LocalCaptionRegions provides callbacks.regions,
         LocalWindowsBackdrop provides backdrop
     ) {
         val menu = callbacks.menu
-        Box(observeEdge) {
+        Box(if (isFullScreen) Modifier.fillMaxSize() else Modifier) {
             val progress = when {
                 isFullScreen -> animateFloatAsState(if (overlay.visible) 1f else 0f, tween(160)).value
                 installed -> 1f
@@ -151,22 +152,31 @@ internal fun FrameWindowScope.WindowsWindowFrame(
                 Modifier.onGloballyPositioned { callbacks.caption = it.boundsInWindow() }
             }
             TitleBar(captionBarHeight, title, icon, foreground, leading, barModifier) {
-                Row(Modifier.align(Alignment.Top).onGloballyPositioned {
+                Row(Modifier.align(Alignment.Top).captionButtonOverlay(window).onGloballyPositioned {
                     callbacks.controls = it.boundsInWindow()
                 }) {
-                    hints.CaptionButton(Action.Minimize, style) { state.isMinimized = true }
+                    hints.CaptionButton(Action.Minimize, style,
+                        nativeState = callbacks.interactionFor(Action.Minimize),
+                        modifier = Modifier.onGloballyPositioned { callbacks.minimize = it.boundsInWindow() }
+                    ) { state.isMinimized = true }
                     if (isFullScreen) {
-                        hints.CaptionButton(Action.ExitFullScreen, style, onClick = onExitFullScreenClick)
+                        hints.CaptionButton(Action.ExitFullScreen, style,
+                            nativeState = callbacks.interactionFor(Action.ExitFullScreen),
+                            modifier = Modifier.onGloballyPositioned { callbacks.maximize = it.boundsInWindow() },
+                            onClick = onExitFullScreenClick)
                     } else {
                         hints.CaptionButton(if (maximized) Action.Restore else Action.Maximize, style,
-                            enabled = window.isResizable, nativeState = callbacks.maximizeInteraction,
+                            enabled = window.isResizable, nativeState = callbacks.interactionFor(Action.Maximize),
                             modifier = Modifier.onGloballyPositioned {
                                 callbacks.maximize = if (window.isResizable) it.boundsInWindow() else Rect.Zero
                             }) {
                             state.placement = if (maximized) WindowPlacement.Floating else WindowPlacement.Maximized
                         }
                     }
-                    hints.CaptionButton(Action.Close, style, onClick = onCloseRequest)
+                    hints.CaptionButton(Action.Close, style,
+                        nativeState = callbacks.interactionFor(Action.Close),
+                        modifier = Modifier.onGloballyPositioned { callbacks.close = it.boundsInWindow() },
+                        onClick = onCloseRequest)
                 }
             }
         }

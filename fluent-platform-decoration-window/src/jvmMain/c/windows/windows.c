@@ -16,10 +16,10 @@ typedef struct {
     HWND frame;
     WNDPROC previous;
     jobject callbacks;
-    jmethodID hitTest, colorsChanged, maximizeState, windowMenu, menuPointer;
+    jmethodID hitTest, colorsChanged, buttonState, captionClick, windowMenu, menuPointer;
     jfieldID rtl;
-    int state;
-    BOOL tracking, pressed;
+    int button, state, pressed;
+    BOOL tracking, snapFlyout;
     LONG originalCaptionStyle;
     BOOL backdropActive;
     HWND skiaCanvas;
@@ -49,7 +49,8 @@ static JNIEnv *environment(void) {
 static int hitTest(Decoration *d, LPARAM position) {
     POINT p = { GET_X_LPARAM(position), GET_Y_LPARAM(position) };
     ScreenToClient(d->frame, &p);
-    if (!IsZoomed(d->frame) && (GetWindowLongW(d->frame, GWL_STYLE) & WS_THICKFRAME)) {
+    if (!GetPropW(d->frame, fullScreenProperty) && !IsZoomed(d->frame) &&
+        (GetWindowLongW(d->frame, GWL_STYLE) & WS_THICKFRAME)) {
         RECT bounds;
         GetClientRect(d->frame, &bounds);
         int border = GetSystemMetricsForDpi(SM_CYFRAME, GetDpiForWindow(d->frame));
@@ -70,12 +71,18 @@ static int hitTest(Decoration *d, LPARAM position) {
     return HTCLIENT;
 }
 
-static void updateMaximize(Decoration *d, int state) {
-    if (state == d->state) return;
+static BOOL isCaptionButton(WPARAM hit) {
+    // The internal HTOBJECT action is Exit Full Screen.
+    return hit == HTMINBUTTON || hit == HTMAXBUTTON || hit == HTCLOSE || hit == HTOBJECT;
+}
+
+static void updateButton(Decoration *d, int button, int state) {
+    if (button == d->button && state == d->state) return;
+    d->button = button;
     d->state = state;
     JNIEnv *env = environment();
     if (env) {
-        (*env)->CallVoidMethod(env, d->callbacks, d->maximizeState, state);
+        (*env)->CallVoidMethod(env, d->callbacks, d->buttonState, button, state);
         if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     }
 }
@@ -314,7 +321,6 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 1;
             }
         }
-        if (msg == WM_NCHITTEST && GetPropW(d->frame, fullScreenProperty)) return HTCLIENT;
         if (msg == WM_NCCALCSIZE && hwnd == d->frame && GetPropW(hwnd, fullScreenProperty)) return 0;
         if (msg == WM_NCCALCSIZE && wp && hwnd == d->frame) {
             // Keep Windows' side/bottom sizing borders and maximized work area.
@@ -348,49 +354,69 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             int hit = hitTest(d, lp);
             // Let the frame handle dragging and resizing through the Skia canvas.
             if (hwnd != d->frame && hit != HTCLIENT) return HTTRANSPARENT;
+            // Standard caption hit codes also start the system's classic tooltip.
+            // Expose only the one the shell needs to open Snap Layouts.
+            if (isCaptionButton(hit) && !(hit == HTMAXBUTTON && d->snapFlyout)) return HTOBJECT;
             return hit;
         }
-        // Snap flyouts are owned by the top-level HWND. Keep non-client hover
-        // traffic there and mirror just the visual state to Compose.
+        // Resolve the actual button behind the generic non-client hit before
+        // hover or capture. Keep the original action through button release.
+        if (hwnd == d->frame && wp == HTOBJECT &&
+            (msg == WM_NCMOUSEMOVE || msg == WM_NCLBUTTONDOWN || msg == WM_NCLBUTTONDBLCLK)) {
+            int button = hitTest(d, lp);
+            if (!isCaptionButton(button)) return 0;
+            wp = button;
+        }
         if (hwnd == d->frame && msg == WM_NCMOUSEMOVE) {
-            if (wp == HTMAXBUTTON) {
+            if (isCaptionButton(wp)) {
                 if (!d->tracking) {
                     TRACKMOUSEEVENT track = {sizeof(track), TME_LEAVE | TME_NONCLIENT, hwnd, 0};
                     d->tracking = TrackMouseEvent(&track);
                 }
-                updateMaximize(d, 1);
-                return DefWindowProcW(hwnd, msg, wp, lp);
+                updateButton(d, (int)wp, 1);
+                return 0;
             }
-            updateMaximize(d, 0);
+            updateButton(d, 0, 0);
         }
         if (msg == WM_NCMOUSELEAVE) {
             d->tracking = FALSE;
-            if (!d->pressed) updateMaximize(d, 0);
+            if (!d->pressed) updateButton(d, 0, 0);
         }
-        if (msg == WM_NCLBUTTONDOWN && wp == HTMAXBUTTON) {
+        if ((msg == WM_NCLBUTTONDOWN || msg == WM_NCLBUTTONDBLCLK) && isCaptionButton(wp)) {
             SetCapture(hwnd);
-            d->pressed = TRUE;
-            updateMaximize(d, 2);
+            d->pressed = (int)wp;
+            updateButton(d, d->pressed, 2);
             return 0;
         }
         if (d->pressed && (msg == WM_MOUSEMOVE || msg == WM_LBUTTONUP)) {
             POINT p = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
             ClientToScreen(hwnd, &p);
-            BOOL over = hitTest(d, MAKELPARAM(p.x, p.y)) == HTMAXBUTTON;
+            int button = d->pressed;
+            BOOL over = hitTest(d, MAKELPARAM(p.x, p.y)) == button;
             if (msg == WM_LBUTTONUP) {
-                d->pressed = FALSE;
-                updateMaximize(d, 0);
+                d->pressed = 0;
+                updateButton(d, 0, 0);
                 ReleaseCapture();
-                if (over) PostMessageW(hwnd, WM_SYSCOMMAND, IsZoomed(hwnd) ? SC_RESTORE : SC_MAXIMIZE, 0);
-            } else updateMaximize(d, over ? 2 : 0);
+                if (over && (button == HTCLOSE || button == HTOBJECT)) {
+                    JNIEnv *env = environment();
+                    if (env) {
+                        (*env)->CallVoidMethod(env, d->callbacks, d->captionClick, button);
+                        if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+                    }
+                } else if (over) {
+                    UINT command = button == HTMINBUTTON ? SC_MINIMIZE : (IsZoomed(hwnd) ? SC_RESTORE : SC_MAXIMIZE);
+                    PostMessageW(hwnd, WM_SYSCOMMAND, command, 0);
+                }
+            } else updateButton(d, button, over ? 2 : 0);
             return 0;
         }
         if (msg == WM_CAPTURECHANGED && d->pressed) {
-            d->pressed = FALSE;
-            updateMaximize(d, 0);
+            d->pressed = 0;
+            updateButton(d, 0, 0);
         }
         BOOL colorsChanged = msg == WM_SETTINGCHANGE || msg == WM_DWMCOLORIZATIONCOLORCHANGED;
         if (hwnd == d->frame && colorsChanged) {
+            if (msg == WM_SETTINGCHANGE) d->snapFlyout = !usesLegacyFrame(hwnd) && snapFlyoutEnabled();
             JNIEnv *env = environment();
             if (env) {
                 (*env)->CallVoidMethod(env, d->callbacks, d->colorsChanged);
@@ -511,13 +537,15 @@ JNIEXPORT jboolean JNICALL Java_io_github_composefluent_window_NativeWindow_inst
     if (!IsWindow(hwnd) || GetPropW(hwnd, property)) return JNI_FALSE;
     jclass type = (*env)->GetObjectClass(env, callbacks);
     Decoration d = { .frame = hwnd, .callbacks = callbacks,
+        .snapFlyout = !usesLegacyFrame(hwnd) && snapFlyoutEnabled(),
         .hitTest = (*env)->GetMethodID(env, type, "hitTest", "(II)I"),
         .rtl = (*env)->GetFieldID(env, type, "rtl", "Z"),
-        .maximizeState = (*env)->GetMethodID(env, type, "maximizeState", "(I)V"),
+        .buttonState = (*env)->GetMethodID(env, type, "buttonState", "(II)V"),
+        .captionClick = (*env)->GetMethodID(env, type, "captionClick", "(I)V"),
         .windowMenu = (*env)->GetMethodID(env, type, "windowMenu", "([IZ[Ljava/lang/String;I)Z"),
         .menuPointer = (*env)->GetMethodID(env, type, "menuPointer", "(III)V"),
         .colorsChanged = (*env)->GetMethodID(env, type, "colorsChanged", "()V") };
-    if (!d.rtl || !d.hitTest || !d.maximizeState || !d.windowMenu || !d.menuPointer ||
+    if (!d.rtl || !d.hitTest || !d.buttonState || !d.captionClick || !d.windowMenu || !d.menuPointer ||
         !d.colorsChanged || !attach(hwnd, (LPARAM)&d)) return JNI_FALSE;
     LONG style = GetWindowLongW(hwnd, GWL_STYLE);
     // Keep the sizing and maximize styles for Snap, suppress the native caption buttons.

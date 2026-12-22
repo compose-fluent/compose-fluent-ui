@@ -6,10 +6,6 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Density
 import kotlin.math.roundToInt
@@ -41,19 +37,3 @@ internal class FullScreenCaption {
 
     fun hide() { visible = false }
 }
-
-// Observe without consuming any input meant for the fullscreen application.
-internal fun Modifier.observeCaptionEdge(caption: FullScreenCaption, height: Dp): Modifier =
-    pointerInput(caption, height) {
-        awaitPointerEventScope {
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                val point = event.changes.firstOrNull()?.position ?: continue
-                when (event.type) {
-                    PointerEventType.Exit -> caption.hide()
-                    PointerEventType.Enter, PointerEventType.Move, PointerEventType.Press ->
-                        caption.move(point.y, height.toPx())
-                }
-            }
-        }
-    }
