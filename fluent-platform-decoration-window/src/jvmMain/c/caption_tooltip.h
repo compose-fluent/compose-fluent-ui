@@ -1,0 +1,127 @@
+// Included by windows.c. Create and destroy owned popups on the AWT HWND thread.
+static LRESULT CALLBACK tooltipProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCHITTEST) return HTTRANSPARENT;
+    if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static HWND createTooltip(HWND owner) {
+    WNDCLASSW wc = {
+        .lpfnWndProc = tooltipProc,
+        .hInstance = GetModuleHandleW(NULL),
+        .lpszClassName = L"ComposeFluent.CaptionTooltip"
+    };
+    if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return NULL;
+    return CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_LAYERED,
+        wc.lpszClassName, NULL, WS_POPUP, 0, 0, 0, 0, owner, NULL, wc.hInstance, NULL);
+}
+
+JNIEXPORT jstring JNICALL Java_io_github_composefluent_window_NativeWindow_captionString(
+    JNIEnv *env, jobject self, jint id) {
+    const WCHAR *value = NULL;
+    int length = LoadStringW(GetModuleHandleW(L"user32.dll"), id, (LPWSTR)&value, 0);
+    return length ? (*env)->NewString(env, (const jchar *)value, length) : NULL;
+}
+
+JNIEXPORT jintArray JNICALL Java_io_github_composefluent_window_NativeWindow_tooltipSettings(
+    JNIEnv *env, jobject self) {
+    UINT hover = 400, duration = 5;
+    SystemParametersInfoW(SPI_GETMOUSEHOVERTIME, 0, &hover, 0);
+    SystemParametersInfoW(SPI_GETMESSAGEDURATION, 0, &duration, 0);
+    DWORD snap = 1, size = sizeof(snap);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+        L"EnableSnapAssistFlyout", RRF_RT_REG_DWORD, NULL, &snap, &size)) snap = 1;
+    BOOL motion = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &motion, 0);
+    jint values[] = { (jint)hover, (jint)duration, (jint)snap, motion };
+    jintArray result = (*env)->NewIntArray(env, 4);
+    if (result) (*env)->SetIntArrayRegion(env, result, 0, 4, values);
+    return result;
+}
+
+JNIEXPORT jlong JNICALL Java_io_github_composefluent_window_NativeWindow_tooltipAnchor(
+    JNIEnv *env, jobject self, jlong handle) {
+    HWND owner = (HWND)(intptr_t)handle;
+    POINT p;
+    if (!GetCursorPos(&p) || GetAncestor(WindowFromPoint(p), GA_ROOT) != owner) return 0;
+    ScreenToClient(owner, &p);
+    return ((jlong)(DWORD)p.x << 32) | (DWORD)p.y;
+}
+
+JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_hideTooltip(
+    JNIEnv *env, jobject self, jlong handle) {
+    SendMessageW((HWND)(intptr_t)handle, tooltipMessage, 0, 0);
+}
+
+JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_tooltipOpacity(
+    JNIEnv *env, jobject self, jlong handle, jint alpha) {
+    HWND tip = (HWND)SendMessageW((HWND)(intptr_t)handle, tooltipMessage, 1, 0);
+    if (tip) SetLayeredWindowAttributes(tip, 0, (BYTE)alpha, LWA_ALPHA);
+}
+
+JNIEXPORT jboolean JNICALL Java_io_github_composefluent_window_NativeWindow_prepareTooltip(
+    JNIEnv *env, jobject self, jlong handle, jboolean darkMode) {
+    HWND tip = (HWND)SendMessageW((HWND)(intptr_t)handle, tooltipMessage, 1, 0);
+    if (!tip) return JNI_FALSE;
+    BOOL dark = darkMode;
+    DWORD corner = 3; // DWMWCP_ROUNDSMALL
+    DWORD border = 0xfffffffe; // DWMWA_COLOR_NONE: Compose paints the translucent flyout stroke.
+    DwmSetWindowAttribute(tip, 20, &dark, sizeof(dark));
+    DwmSetWindowAttribute(tip, 33, &corner, sizeof(corner));
+    DwmSetWindowAttribute(tip, 34, &border, sizeof(border));
+    // Non-activating popups can receive a solid inactive backdrop even when
+    // DWMWA_SYSTEMBACKDROP_TYPE succeeds. Use the popup acrylic policy here.
+    typedef struct { int state, flags; DWORD tint, animation; } AccentPolicy;
+    typedef struct { int attribute; void *data; SIZE_T size; } AttributeData;
+    typedef BOOL (WINAPI *SetAttribute)(HWND, AttributeData *);
+    SetAttribute apply = (SetAttribute)GetProcAddress(GetModuleHandleW(L"user32.dll"),
+        "SetWindowCompositionAttribute");
+    if (!apply) return JNI_FALSE;
+    HIGHCONTRASTW contrast = { .cbSize = sizeof(contrast) };
+    DWORD transparency = 1, size = sizeof(transparency);
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+        L"EnableTransparency", RRF_RT_REG_DWORD, NULL, &transparency, &size);
+    BOOL enabled = transparency && !(SystemParametersInfoW(SPI_GETHIGHCONTRAST,
+        sizeof(contrast), &contrast, 0) && (contrast.dwFlags & HCF_HIGHCONTRASTON));
+    // WCA_ACCENT_POLICY uses AABBGGRR. Disable any previous blur on settings changes.
+    AccentPolicy acrylic = {enabled ? 4 : 0, 0, dark ? 0xb32c2c2c : 0xc4ffffff, 0};
+    AttributeData config = {19, &acrylic, sizeof(acrylic)};
+    return apply(tip, &config) && enabled;
+}
+
+JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_drawTooltip(
+    JNIEnv *env, jobject self, jlong handle, jint x, jint y, jint width, jint height, jintArray pixels) {
+    HWND owner = (HWND)(intptr_t)handle;
+    if (width <= 0 || height <= 0 || (jlong)width * height != (*env)->GetArrayLength(env, pixels)) return;
+    HWND tip = (HWND)SendMessageW(owner, tooltipMessage, 1, 0);
+    if (!tip || IsIconic(owner) || !IsWindowVisible(owner)) return;
+    POINT p = {x, y};
+    ClientToScreen(owner, &p);
+    MONITORINFO monitor = { .cbSize = sizeof(monitor) };
+    if (GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &monitor)) {
+        RECT r = monitor.rcWork;
+        p.x = max(r.left, min(p.x - width / 2, r.right - width));
+        p.y = max(r.top, min(p.y, r.bottom - height));
+    }
+    UINT flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
+    if (IsWindowVisible(tip)) flags |= SWP_NOZORDER;
+    SetWindowPos(tip, HWND_TOP, p.x, p.y, width, height, flags);
+    HDC dc = GetDC(tip);
+    if (!dc) return;
+    BITMAPINFO info = { .bmiHeader = {
+        .biSize = sizeof(BITMAPINFOHEADER), .biWidth = width, .biHeight = -height,
+        .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB
+    }};
+    jint *data = (*env)->GetIntArrayElements(env, pixels, NULL);
+    if (data) {
+        // Compose readPixels produces straight ARGB. DWM consumes premultiplied BGRA.
+        for (int i = 0; i < width * height; i++) {
+            DWORD c = data[i], a = c >> 24;
+            if (a != 255) data[i] = (a << 24) | (((c >> 16 & 255) * a / 255) << 16) |
+                (((c >> 8 & 255) * a / 255) << 8) | ((c & 255) * a / 255);
+        }
+        SetDIBitsToDevice(dc, 0, 0, width, height, 0, 0, 0, height, data, &info, DIB_RGB_COLORS);
+        (*env)->ReleaseIntArrayElements(env, pixels, data, JNI_ABORT);
+    }
+    ReleaseDC(tip, dc);
+}

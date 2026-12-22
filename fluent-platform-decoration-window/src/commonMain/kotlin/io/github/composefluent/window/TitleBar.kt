@@ -8,39 +8,40 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
-import kotlinx.coroutines.delay
 
 internal val CaptionButtonWidth = 46.dp
 internal val CaptionButtonHeight = 32.dp
 
 internal enum class Action(val glyph: Char) {
     Minimize('\uE921'), Maximize('\uE922'), Restore('\uE923'), ExitFullScreen('\uE73F'), Close('\uE8BB')
+}
+
+internal class CaptionHints(val labels: Map<Action, String>) {
+    var hoveredAction by mutableStateOf<Action?>(null)
 }
 
 internal data class CaptionStyle(
@@ -58,7 +59,7 @@ internal data class CaptionStyle(
 }
 
 @Composable
-internal fun CaptionButton(
+internal fun CaptionHints.CaptionButton(
     action: Action,
     style: CaptionStyle,
     enabled: Boolean = true,
@@ -66,7 +67,7 @@ internal fun CaptionButton(
     nativeState: Int = 0,
     onClick: () -> Unit
 ) {
-    val label = if (action == Action.ExitFullScreen) "Exit full screen" else action.name
+    val label = labels.getValue(action)
     val source = remember { MutableInteractionSource() }
     val hover by source.collectIsHoveredAsState()
     val press by source.collectIsPressedAsState()
@@ -91,12 +92,12 @@ internal fun CaptionButton(
     }
     val bounds = modifier.size(CaptionButtonWidth, CaptionButtonHeight).background(background)
     Box(
-        bounds.clickable(source, null, enabled, label, Role.Button, onClick),
+        bounds.semantics { contentDescription = label }.clickable(source, null, enabled, label, Role.Button, onClick),
         contentAlignment = Alignment.Center
     ) {
-        // The system owns the maximize/restore flyout. Do not cover it with a tooltip.
-        if (hovered && !pressed && action != Action.Maximize && action != Action.Restore) {
-            CaptionTooltip(label, style)
+        if (hovered && !pressed) DisposableEffect(this@CaptionButton, action) {
+            hoveredAction = action
+            onDispose { if (hoveredAction == action) hoveredAction = null }
         }
         if (style.font != null) {
             BasicText(action.glyph.toString(), style = TextStyle(
@@ -105,26 +106,6 @@ internal fun CaptionButton(
         } else {
             FallbackGlyph(action, ink)
         }
-    }
-}
-
-@Composable
-private fun CaptionTooltip(label: String, style: CaptionStyle) {
-    val visible = remember { mutableStateOf(false) }
-    LaunchedEffect(label) {
-        delay(500)
-        visible.value = true
-    }
-    if (!visible.value) return
-    val offset = with(LocalDensity.current) { 36.dp.roundToPx() }
-    Popup(alignment = Alignment.TopCenter, offset = IntOffset(0, offset)) {
-        val shape = RoundedCornerShape(4.dp)
-        BasicText(
-            label, Modifier.shadow(4.dp, shape)
-                .background(if (style.dark) Color(0xff2c2c2c) else Color(0xfff9f9f9), shape)
-                .padding(horizontal = 8.dp, vertical = 5.dp),
-            style = TextStyle(color = style.foreground, fontSize = 12.sp, lineHeight = 16.sp)
-        )
     }
 }
 

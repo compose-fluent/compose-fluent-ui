@@ -43,6 +43,13 @@ internal object NativeWindow {
     external fun setFullScreen(handle: Long, enabled: Boolean, manageBounds: Boolean)
     external fun uninstall(handle: Long)
     external fun frameAccent(): Int
+    external fun captionString(id: Int): String?
+    external fun tooltipSettings(): IntArray
+    external fun tooltipAnchor(handle: Long): Long
+    external fun prepareTooltip(handle: Long, darkMode: Boolean): Boolean
+    external fun drawTooltip(handle: Long, x: Int, y: Int, width: Int, height: Int, pixels: IntArray)
+    external fun hideTooltip(handle: Long)
+    external fun tooltipOpacity(handle: Long, alpha: Int)
     external fun needsTopBorder(handle: Long): Boolean
     external fun setCanvasInset(handle: Long, canvas: Long, enabled: Boolean): Int
     external fun clearFrameRow(handle: Long)
@@ -194,6 +201,10 @@ fun FrameWindowScope.WindowFrame(
     }
     val maximized = state.placement == WindowPlacement.Maximized
     val legacyFrame = remember(installed, handle) { installed && NativeWindow.needsTopBorder(handle) }
+    val hints = remember(handle) { CaptionHints(windowsCaptionLabels()) }
+    if (installed && style.active) {
+        WindowsCaptionTooltip(handle, hints, darkMode, legacyFrame)
+    }
     if (legacyFrame && !maximized && !isFullScreen) DisposableEffect(window, handle) {
         val canvas = window.findSkiaLayer()?.takeIf { it.isDisplayable }?.contentHandle ?: 0L
         val root = window.rootPane
@@ -256,11 +267,11 @@ fun FrameWindowScope.WindowFrame(
                 Row(Modifier.align(Alignment.Top).onGloballyPositioned {
                     callbacks.controls = it.boundsInWindow()
                 }) {
-                    CaptionButton(Action.Minimize, style) { state.isMinimized = true }
+                    hints.CaptionButton(Action.Minimize, style) { state.isMinimized = true }
                     if (isFullScreen) {
-                        CaptionButton(Action.ExitFullScreen, style, onClick = onExitFullScreenClick)
+                        hints.CaptionButton(Action.ExitFullScreen, style, onClick = onExitFullScreenClick)
                     } else {
-                        CaptionButton(if (maximized) Action.Restore else Action.Maximize, style,
+                        hints.CaptionButton(if (maximized) Action.Restore else Action.Maximize, style,
                             enabled = window.isResizable, nativeState = callbacks.maximizeInteraction,
                             modifier = Modifier.onGloballyPositioned {
                                 callbacks.maximize = if (window.isResizable) it.boundsInWindow() else Rect.Zero
@@ -268,7 +279,7 @@ fun FrameWindowScope.WindowFrame(
                             state.placement = if (maximized) WindowPlacement.Floating else WindowPlacement.Maximized
                         }
                     }
-                    CaptionButton(Action.Close, style, onClick = onCloseRequest)
+                    hints.CaptionButton(Action.Close, style, onClick = onCloseRequest)
                 }
             }
         }

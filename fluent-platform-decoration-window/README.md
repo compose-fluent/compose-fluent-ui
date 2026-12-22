@@ -3,6 +3,15 @@
 A Compose Foundation title bar for Compose Desktop on Windows and macOS, with a
 macOS arm64 Kotlin/Native target. No Fluent theme or icon dependency is needed.
 
+Windows caption buttons use localized USER32 labels for accessibility and
+tooltips, with English fallbacks. Exit fullscreen has English and Chinese
+labels. A non-activating popup displays Compose content over DWM Acrylic
+where supported, with an opaque fallback. Timing follows the Windows hover
+and accessibility settings. An open tooltip slides and resizes between
+buttons over 250 ms when Windows animations are enabled. With Snap Layouts
+enabled, hovering maximize or restore directly leaves the flyout to Windows.
+An existing tooltip fades away if the pointer stops on either button.
+
 ```kotlin
 import io.github.composefluent.window.WindowFrame
 

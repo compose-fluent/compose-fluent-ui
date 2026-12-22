@@ -7,6 +7,7 @@
 static const WCHAR property[] = L"ComposeFluent.Window";
 static const WCHAR fullScreenProperty[] = L"ComposeFluent.FullScreen";
 static UINT detachMessage;
+static UINT tooltipMessage;
 static JavaVM *vm;
 
 typedef struct {
@@ -19,6 +20,7 @@ typedef struct {
     LONG originalCaptionStyle;
     BOOL backdropActive;
     HWND skiaCanvas;
+    HWND tooltip;
     BOOL minimized;
     WINDOWPLACEMENT restore;
 } Decoration;
@@ -26,7 +28,8 @@ typedef struct {
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *java, void *reserved) {
     vm = java;
     detachMessage = RegisterWindowMessageW(L"ComposeFluent.DetachWindow");
-    return detachMessage ? JNI_VERSION_1_8 : JNI_ERR;
+    tooltipMessage = RegisterWindowMessageW(L"ComposeFluent.CaptionTooltip");
+    return detachMessage && tooltipMessage ? JNI_VERSION_1_8 : JNI_ERR;
 }
 
 // AWT owns the window thread and already attaches it to the JVM.
@@ -123,11 +126,14 @@ static void clearTopBorder(HWND frame) {
     }
 }
 
+#include "caption_tooltip.h"
+
 static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     Decoration *d = GetPropW(hwnd, property);
     if (!d) return DefWindowProcW(hwnd, msg, wp, lp);
     WNDPROC previous = d->previous;
     if (msg == WM_NCDESTROY || msg == detachMessage) {
+        if (d->tooltip && msg == detachMessage) DestroyWindow(d->tooltip);
         if (hwnd == d->skiaCanvas) {
             Decoration *owner = GetPropW(d->frame, property);
             if (owner && owner->skiaCanvas == hwnd) owner->skiaCanvas = NULL;
@@ -149,6 +155,14 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (msg == detachMessage) return 0;
     } else if (d->callbacks) {
+        if (hwnd == d->frame && msg == tooltipMessage) {
+            if (!wp) {
+                if (d->tooltip) ShowWindow(d->tooltip, SW_HIDE);
+                return 0;
+            }
+            if (!d->tooltip) d->tooltip = createTooltip(hwnd);
+            return (LRESULT)d->tooltip;
+        }
         if (hwnd == d->frame && msg == WM_SIZE) {
             BOOL restoring = d->minimized && wp == SIZE_RESTORED;
             d->minimized = wp == SIZE_MINIMIZED;

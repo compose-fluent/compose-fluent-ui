@@ -31,6 +31,52 @@ import kotlin.test.assertTrue
 
 class WindowFrameTest {
     @Test
+    fun tooltipSlideUsesCubicEaseOut() {
+        assertEquals(0f, CaptionSlideEasing.transform(0f))
+        assertEquals(.875f, CaptionSlideEasing.transform(.5f))
+        assertEquals(1f, CaptionSlideEasing.transform(1f))
+    }
+
+    @Test
+    fun tooltipResumesFromInterruptedSnapFadeWithoutFlashing() {
+        assertEquals(1f, captionSlideOpacity(1f, .5f, snapTarget = true))
+        val interrupted = captionSlideOpacity(1f, .875f, snapTarget = true)
+        assertEquals(.375f, interrupted)
+        assertEquals(interrupted, captionSlideOpacity(interrupted, 0f, snapTarget = false))
+        assertEquals(1f, captionSlideOpacity(interrupted, 1f, snapTarget = false))
+        assertEquals(0f, captionSlideOpacity(1f, 1f, snapTarget = true))
+    }
+
+    @Test
+    fun onlySnapTargetsDeferToTheEnabledWindows11Flyout() {
+        for (action in Action.entries) {
+            assertFalse(action.usesSnapFlyout(legacyFrame = true, snapEnabled = true))
+            assertFalse(action.usesSnapFlyout(legacyFrame = false, snapEnabled = false))
+            assertEquals(action == Action.Maximize || action == Action.Restore,
+                action.usesSnapFlyout(legacyFrame = false, snapEnabled = true))
+        }
+    }
+
+    @Test
+    fun tooltipUsesSystemHoverTimeAndShorterReshowDelay() {
+        assertEquals(600L, tooltipDelay(400, 199))
+        assertEquals(800L, tooltipDelay(400, 200))
+        assertEquals(500L, tooltipDelay(250, 1000))
+    }
+
+    @Test
+    fun windowsCaptionLabelsAndSettingsAreAvailable() {
+        if (!System.getProperty("os.name").startsWith("Windows")) return
+        assertTrue(NativeWindow.loaded)
+        val labels = windowsCaptionLabels()
+        assertEquals(Action.entries.toSet(), labels.keys)
+        assertTrue(labels.values.all { it.isNotBlank() })
+        val (hover, seconds, _) = NativeWindow.tooltipSettings()
+        assertTrue(hover >= 0)
+        assertTrue(seconds > 0)
+    }
+
+    @Test
     fun nativeChecksumsMatchBundledLibraries() {
         for (arch in listOf("x86_64", "aarch64")) {
             for (resource in listOf("windows-$arch/fluent-window.dll", "macos-$arch/libfluent-window.dylib")) {
