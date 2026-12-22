@@ -1,6 +1,7 @@
 -dontwarn com.sun.jna.internal.Cleaner
 -keep class com.sun.jna.** { *; }
 -keep class * implements com.sun.jna.** { *; }
+-keepclasseswithmembernames class io.github.composefluent.shades.WindowsShades { native <methods>; }
 
 # LayoutHitTestOwner ProGuard rules
 -keep class androidx.compose.foundation.HoverableNode { *; }

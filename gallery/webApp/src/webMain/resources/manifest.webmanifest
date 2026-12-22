@@ -1,0 +1,23 @@
+{
+  "id": "./",
+  "name": "Compose Fluent Design Gallery",
+  "short_name": "Fluent Gallery",
+  "description": "Explore Fluent Design controls, colors and interactive examples for Compose Multiplatform.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f3f3f3",
+  "theme_color": "#f3f3f3",
+  "icons": [
+    {
+      "src": "./composeResources/io.github.composefluent.gallery.resources/drawable/icon.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

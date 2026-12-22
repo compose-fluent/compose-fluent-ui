@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -87,6 +88,7 @@ import java.awt.Window
 @Composable
 fun FrameWindowScope.WindowsWindowFrame(
     onCloseRequest: () -> Unit,
+    onSystemColorsChanged: () -> Unit,
     icon: Painter? = null,
     title: String = "",
     state: WindowState,
@@ -109,6 +111,7 @@ fun FrameWindowScope.WindowsWindowFrame(
     val procedure = remember(window) {
         ComposeWindowProcedure(
             window = window,
+            onSystemColorsChanged = onSystemColorsChanged,
             hitTest = { x, y ->
                 when {
                     maxButtonRect.value.contains(x, y) -> HTMAXBUTTON

@@ -9,16 +9,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.window.WindowScope
+import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.component.NavigationDisplayMode
 import io.github.composefluent.gallery.GalleryTheme
 import io.github.composefluent.gallery.LocalStore
 import io.github.composefluent.gallery.applyBackdrop
 import io.github.composefluent.gallery.window.manager.WindowManager
+import io.github.composefluent.shades.rememberSystemShades
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.debounce
+import platform.AppKit.NSSystemColorsDidChangeNotification
 import platform.AppKit.NSWindowWillEnterFullScreenNotification
 import platform.AppKit.NSWindowWillExitFullScreenNotification
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 
+@OptIn(ExperimentalFluentApi::class, FlowPreview::class)
 @Composable
 fun WindowScope.WindowFrame(
     backButtonVisible: Boolean,
@@ -29,7 +37,17 @@ fun WindowScope.WindowFrame(
     onBackButtonClick: () -> Unit,
     content: @Composable (windowInset: WindowInsets, captionBarInset: WindowInsets) -> Unit
 ) {
-    GalleryTheme( displayMicaLayer = false) {
+    val changes = remember {
+        // AppKit can notify before controlAccentColor settles when leaving Graphite.
+        callbackFlow<Unit> {
+            val center = NSNotificationCenter.defaultCenter
+            val observer = center.addObserverForName(
+                NSSystemColorsDidChangeNotification, null, NSOperationQueue.mainQueue
+            ) { trySend(Unit) }
+            awaitClose { center.removeObserver(observer) }
+        }.debounce(100)
+    }
+    GalleryTheme(displayMicaLayer = false, shades = rememberSystemShades(changes)) {
         val isCollapsed = LocalStore.current.navigationDisplayMode == NavigationDisplayMode.LeftCollapsed
 
         WindowFrameInternal(

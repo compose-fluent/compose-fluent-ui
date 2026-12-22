@@ -64,16 +64,18 @@ if (target == "macosArm64") {
 
     //Workaround for https://youtrack.jetbrains.com/issue/CMP-9568
     val syncComposeResourceForDebug by tasks.registering(Sync::class) {
+        dependsOn("${target}AggregateResources")
         group = "build"
         into(layout.buildDirectory.dir("bin/${target}/debugExecutable/compose-resources/composeResources"))
         from(layout.buildDirectory.dir("kotlin-multiplatform-resources/aggregated-resources/${target}/composeResources"))
     }
 
+    val runDebug = tasks.named("runDebugExecutable${target.uppercaseFirstChar()}") {
+        dependsOn(syncComposeResourceForDebug)
+    }
     tasks.register("desktopNativeRun") {
         group = "run"
-        dependsOn(tasks.named("runDebugExecutable${target.uppercaseFirstChar()}") {
-            dependsOn(syncComposeResourceForDebug)
-        })
+        dependsOn(runDebug)
     }
 
     tasks.named("linkDebugExecutable${getTarget().uppercaseFirstChar()}") {

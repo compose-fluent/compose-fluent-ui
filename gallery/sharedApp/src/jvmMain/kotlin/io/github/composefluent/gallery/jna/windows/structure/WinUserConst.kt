@@ -50,6 +50,7 @@ object WinUserConst {
 
     // setting changed message
     const val WM_SETTINGCHANGE: Int = 0x001A
+    const val WM_DWMCOLORIZATIONCOLORCHANGED: Int = 0x0320
 
     // window active event
     const val WM_ACTIVATE: Int = 0x0006

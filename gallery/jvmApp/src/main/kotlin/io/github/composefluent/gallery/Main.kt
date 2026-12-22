@@ -1,5 +1,7 @@
 package io.github.composefluent.gallery
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -14,7 +16,11 @@ import io.github.composefluent.gallery.window.WindowFrame
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.skiko.hostOs
 
-fun main() = application {
+fun main(args: Array<String>) = application {
+    if ("--shades-preview" in args) {
+        val visible = remember { mutableStateOf(true) }
+        if (visible.value) ShadesPreview { visible.value = false }
+    }
     val state = rememberWindowState(
         position = WindowPosition(Alignment.Center),
         size = DpSize(1280.dp, 720.dp)

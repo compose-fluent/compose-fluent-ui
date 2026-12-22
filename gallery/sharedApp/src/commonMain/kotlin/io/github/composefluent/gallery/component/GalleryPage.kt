@@ -19,9 +19,6 @@ import androidx.compose.ui.unit.dp
 import io.github.composefluent.Colors
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.component.scrollbar
-import io.github.composefluent.darkColors
-import io.github.composefluent.gallery.LocalStore
-import io.github.composefluent.lightColors
 
 @Composable
 fun GalleryPage(
@@ -109,15 +106,11 @@ class GalleryPageScope(columnScope: ColumnScope, private val inverseTheme: () ->
 
     @Composable
     fun Section(content: @Composable (colors: Colors) -> Unit) {
-        val currentThemeMode = LocalStore.current.darkMode
-        val inverseThemeMode = inverseTheme()
-        content(
-            when {
-                inverseThemeMode && currentThemeMode -> lightColors()
-                inverseThemeMode && !currentThemeMode -> darkColors()
-                else -> FluentTheme.colors
-            }
-        )
+        val colors = FluentTheme.colors
+        val sectionColors = if (inverseTheme()) {
+            remember(colors.shades, colors.darkMode) { Colors(colors.shades, !colors.darkMode) }
+        } else colors
+        content(sectionColors)
     }
 
 }
