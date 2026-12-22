@@ -1,4 +1,4 @@
-package io.github.composefluent.window
+package io.github.composefluent.window.windows
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -29,6 +29,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import io.github.composefluent.window.NativeWindow
+import io.github.composefluent.window.WindowMenuItem
 import kotlin.math.roundToInt
 
 // Keep this order in sync with windowCommands in windows.c.

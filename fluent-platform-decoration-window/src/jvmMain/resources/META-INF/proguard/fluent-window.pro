@@ -1,5 +1,5 @@
 -keep class io.github.composefluent.window.NativeWindow { *; }
--keep class io.github.composefluent.window.WindowCallbacks { *; }
+-keep class io.github.composefluent.window.windows.WindowCallbacks { *; }
 
 # LayoutHitTestOwner ProGuard rules
 -keep class androidx.compose.foundation.HoverableNode { *; }

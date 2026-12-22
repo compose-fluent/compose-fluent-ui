@@ -2,14 +2,12 @@ package io.github.composefluent.window
 
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
-import java.util.concurrent.CopyOnWriteArrayList
+import io.github.composefluent.window.windows.CaptionRegion
+import io.github.composefluent.window.windows.LocalCaptionRegions
 
 /** How Windows should handle a point in the custom title bar. */
 enum class CaptionHitTest {
@@ -20,8 +18,6 @@ enum class CaptionHitTest {
     /** Leave the point to the application, even if no pointer input is detected. */
     Client
 }
-
-internal val LocalCaptionRegions = staticCompositionLocalOf<CaptionRegions?> { null }
 
 /**
  * Override [WindowFrame]'s hit test within this component's clipped bounds on Windows.
@@ -37,28 +33,4 @@ fun Modifier.captionHitTest(behavior: CaptionHitTest, priority: Int = 0): Modifi
         onDispose { regions.remove(region) }
     }
     onGloballyPositioned { region.bounds = it.boundsInWindow() }
-}
-
-internal class CaptionRegion(val behavior: CaptionHitTest, val priority: Int) {
-    @Volatile var bounds = Rect.Zero
-}
-
-// Compose publishes rectangles on the EDT. The native window thread never reads
-// LayoutCoordinates or waits for the EDT to resolve explicitly marked regions.
-internal class CaptionRegions {
-    private val regions = CopyOnWriteArrayList<CaptionRegion>()
-
-    fun add(region: CaptionRegion) { regions.add(region) }
-    fun remove(region: CaptionRegion) { regions.remove(region) }
-
-    fun at(point: Offset): CaptionHitTest? {
-        var best: CaptionRegion? = null
-        for (region in regions) {
-            if (point !in region.bounds) continue
-            if (best == null || region.priority > best.priority ||
-                (region.priority == best.priority && region.behavior > best.behavior)
-            ) best = region
-        }
-        return best?.behavior
-    }
 }

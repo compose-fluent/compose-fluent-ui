@@ -1,6 +1,6 @@
 @file:Suppress("UNCHECKED_CAST", "INVISIBLE_MEMBER", "INVISIBLE_REFERENCE", "DEPRECATED")
 
-package io.github.composefluent.window
+package io.github.composefluent.window.windows
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember

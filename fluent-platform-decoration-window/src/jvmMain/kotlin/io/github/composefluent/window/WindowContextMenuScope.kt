@@ -1,6 +1,8 @@
 package io.github.composefluent.window
 
 import androidx.compose.ui.graphics.painter.Painter
+import io.github.composefluent.window.windows.WindowCommand
+import io.github.composefluent.window.windows.WindowMenuRequest
 
 /** Builds the Windows caption menu in declaration order each time it opens. */
 class WindowContextMenuScope internal constructor(private val request: WindowMenuRequest) {

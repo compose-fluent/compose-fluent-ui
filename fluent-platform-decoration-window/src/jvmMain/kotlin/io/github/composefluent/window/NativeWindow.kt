@@ -1,0 +1,33 @@
+package io.github.composefluent.window
+
+import io.github.composefluent.platform.NativeLibraryLoader
+import io.github.composefluent.window.windows.WindowCallbacks
+
+internal object NativeWindow {
+    val loaded = NativeLibraryLoader.load("window", javaClass)
+
+    // Windows
+    external fun install(handle: Long, callbacks: WindowCallbacks): Boolean
+    external fun setBackdrop(handle: Long, type: Int, darkMode: Boolean): Boolean
+    external fun setFullScreen(handle: Long, enabled: Boolean, manageBounds: Boolean)
+    external fun uninstall(handle: Long)
+    external fun frameAccent(): Int
+    external fun windowCommand(handle: Long, index: Int)
+    external fun menuInput(handle: Long, open: Boolean)
+    external fun captionString(id: Int): String?
+    external fun tooltipSettings(): IntArray
+    external fun tooltipAnchor(handle: Long): Long
+    external fun preparePopup(handle: Long, darkMode: Boolean, menu: Boolean = false): Boolean
+    external fun drawPopup(handle: Long, x: Int, y: Int, width: Int, height: Int, pixels: IntArray, menu: Boolean = false)
+    external fun hideTooltip(handle: Long)
+    external fun popupOpacity(handle: Long, alpha: Int, menu: Boolean = false)
+    external fun needsTopBorder(handle: Long): Boolean
+    external fun setCanvasInset(handle: Long, canvas: Long, enabled: Boolean): Int
+    external fun clearFrameRow(handle: Long)
+    external fun hideCaptionFill(handle: Long)
+
+    // macOS
+    external fun colorRevision(): Int
+    external fun setMacBackdrop(handle: Long, material: Int, dark: Boolean): Boolean
+    external fun macButtonsOnRight(): Boolean
+}

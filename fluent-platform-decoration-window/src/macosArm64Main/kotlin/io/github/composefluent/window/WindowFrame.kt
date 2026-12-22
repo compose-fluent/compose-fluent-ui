@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.window.WindowScope
+import io.github.composefluent.window.macos.MacTitleBarFrame
 import platform.AppKit.NSWindowWillEnterFullScreenNotification
 import platform.AppKit.NSWindowWillExitFullScreenNotification
 import platform.Foundation.NSNotificationCenter

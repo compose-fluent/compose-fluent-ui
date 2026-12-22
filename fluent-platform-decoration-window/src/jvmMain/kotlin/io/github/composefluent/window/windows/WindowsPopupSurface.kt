@@ -1,4 +1,4 @@
-package io.github.composefluent.window
+package io.github.composefluent.window.windows
 
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset

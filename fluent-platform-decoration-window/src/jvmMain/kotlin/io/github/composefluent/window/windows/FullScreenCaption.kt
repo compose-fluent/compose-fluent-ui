@@ -1,4 +1,4 @@
-package io.github.composefluent.window
+package io.github.composefluent.window.windows
 
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides

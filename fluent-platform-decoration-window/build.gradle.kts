@@ -43,16 +43,18 @@ for (arch in listOf("x86_64", "aarch64")) {
         val name = if (windows) "fluent-window.dll" else "libfluent-window.dylib"
         val compile = tasks.register<Exec>("compileWindow-$os-$arch") {
             val source = layout.projectDirectory.dir("src/jvmMain/c")
+            val platformSource = source.dir(os)
             val output = layout.buildDirectory.file("native/$os-$arch/$name")
             val checksum = layout.buildDirectory.file("native/$os-$arch/$name.sha256")
             val jni = header
             val compiler = zig
             inputs.files(compiler, jni)
-            inputs.dir(source)
+            inputs.file(source.file("jni_md.h"))
+            inputs.dir(platformSource)
             outputs.files(output, checksum)
             doFirst {
                 commandLine(compiler.get(), "cc", "-target", target, "-Os", "-shared",
-                    "-I${jni.get().asFile.parent}", "-I$source", source.file(if (windows) "windows.c" else "macos.m"))
+                    "-I${jni.get().asFile.parent}", "-I$source", platformSource.file(if (windows) "windows.c" else "macos.m"))
                 if (windows) args("-s", "-luser32", "-lgdi32", "-ldwmapi", "-ladvapi32", "-limm32")
                 else args("-Wl,-undefined,dynamic_lookup")
                 args("-o", output.get().asFile)

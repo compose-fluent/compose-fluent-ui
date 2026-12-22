@@ -1,4 +1,4 @@
-package io.github.composefluent.window
+package io.github.composefluent.window.windows
 
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.LinearEasing
@@ -18,11 +18,12 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.lerp
-import kotlinx.coroutines.delay
+import androidx.compose.ui.unit.sp
+import io.github.composefluent.window.NativeWindow
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 internal fun windowsCaptionLabels(): Map<Action, String> {
     val locale = Locale.getDefault(Locale.Category.DISPLAY)
