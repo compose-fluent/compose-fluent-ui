@@ -17,6 +17,10 @@ typedef struct {
     int state;
     BOOL tracking, pressed;
     LONG originalCaptionStyle;
+    BOOL backdropActive;
+    HWND skiaCanvas;
+    BOOL minimized;
+    WINDOWPLACEMENT restore;
 } Decoration;
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *java, void *reserved) {
@@ -47,6 +51,9 @@ static int hitTest(Decoration *d, LPARAM position) {
     }
     JNIEnv *env = environment();
     if (!env || !d->callbacks) return HTCLIENT;
+    // Resize grips are frame-relative, Compose hit regions are canvas-relative.
+    Decoration *frame = GetPropW(d->frame, property);
+    if (frame && frame->skiaCanvas) MapWindowPoints(d->frame, frame->skiaCanvas, &p, 1);
     int hit = (*env)->CallIntMethod(env, d->callbacks, d->hitTest, p.x, p.y);
     if (!(*env)->ExceptionCheck(env)) return hit;
     (*env)->ExceptionClear(env);
@@ -83,11 +90,50 @@ static void showSystemMenu(HWND hwnd, int x, int y) {
     if (command) PostMessageW(hwnd, WM_SYSCOMMAND, command, 0);
 }
 
+static BOOL isCanvas(HWND hwnd) {
+    WCHAR name[64];
+    return GetClassNameW(hwnd, name, 64) && !lstrcmpW(name, L"SunAwtCanvas");
+}
+
+static void setCaptionFill(HWND hwnd, BOOL hidden) {
+    // Suppress only the caption fill, leaving the user's accent border intact.
+    DWORD color = hidden ? 0xfffffffe : 0xffffffff; // DWMWA_COLOR_NONE / DEFAULT
+    DwmSetWindowAttribute(hwnd, 35, &color, sizeof(color)); // DWMWA_CAPTION_COLOR
+}
+
+// As in WinUI's CWindowChrome, leave the first physical row of the extended
+// frame uncovered. Moving the top-level client rect restores the Win10 caption.
+static BOOL positionCanvas(HWND frame, HWND layer, int inset) {
+    RECT r;
+    if (!GetClientRect(frame, &r) || r.bottom <= inset || IsIconic(frame)) return FALSE;
+    POINT p = {0, inset};
+    MapWindowPoints(frame, GetParent(layer), &p, 1);
+    return SetWindowPos(layer, NULL, p.x, p.y, r.right, r.bottom - inset,
+                        SWP_NOACTIVATE | SWP_NOZORDER);
+}
+
+// Zero the AWT backing pixel so DWM supplies the active/inactive frame color.
+static void clearTopBorder(HWND frame) {
+    RECT r;
+    if (!GetClientRect(frame, &r)) return;
+    HDC dc = GetDC(frame);
+    if (dc) {
+        PatBlt(dc, 0, 0, r.right, 1, BLACKNESS);
+        ReleaseDC(frame, dc);
+    }
+}
+
 static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     Decoration *d = GetPropW(hwnd, property);
     if (!d) return DefWindowProcW(hwnd, msg, wp, lp);
     WNDPROC previous = d->previous;
     if (msg == WM_NCDESTROY || msg == detachMessage) {
+        if (hwnd == d->skiaCanvas) {
+            Decoration *owner = GetPropW(d->frame, property);
+            if (owner && owner->skiaCanvas == hwnd) owner->skiaCanvas = NULL;
+            d->skiaCanvas = NULL;
+            if (msg == detachMessage) positionCanvas(d->frame, hwnd, 0);
+        }
         JNIEnv *env = environment();
         if (d->callbacks && env) (*env)->DeleteGlobalRef(env, d->callbacks);
         d->callbacks = NULL;
@@ -103,6 +149,47 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (msg == detachMessage) return 0;
     } else if (d->callbacks) {
+        if (hwnd == d->frame && msg == WM_SIZE) {
+            BOOL restoring = d->minimized && wp == SIZE_RESTORED;
+            d->minimized = wp == SIZE_MINIMIZED;
+            if (restoring && d->skiaCanvas) {
+                // Minimized AWT layouts bypass the canvas position constraint.
+                LRESULT result = CallWindowProcW(previous, hwnd, msg, wp, lp);
+                if (GetPropW(hwnd, property) == d && d->skiaCanvas) {
+                    positionCanvas(hwnd, d->skiaCanvas, 1);
+                    clearTopBorder(hwnd);
+                }
+                return result;
+            }
+        }
+        // AWT may lay out the heavyweight canvas again on every resize.
+        if (hwnd == d->skiaCanvas && msg == WM_WINDOWPOSCHANGING) {
+            WINDOWPOS *pos = (WINDOWPOS *)lp;
+            RECT r;
+            if (!IsIconic(d->frame) && GetClientRect(d->frame, &r) && r.bottom > 1) {
+                if (!(pos->flags & SWP_NOSIZE)) pos->cy = r.bottom - 1;
+                if (!(pos->flags & SWP_NOMOVE)) {
+                    POINT p = {0, 1};
+                    MapWindowPoints(d->frame, GetParent(hwnd), &p, 1);
+                    pos->y = p.y;
+                }
+            }
+        }
+        if (hwnd == d->frame && d->skiaCanvas && (msg == WM_PAINT || msg == WM_ERASEBKGND)) {
+            LRESULT result = CallWindowProcW(previous, hwnd, msg, wp, lp);
+            if (GetPropW(hwnd, property) == d && d->skiaCanvas) clearTopBorder(hwnd);
+            return result;
+        }
+        if (msg == WM_ERASEBKGND) {
+            Decoration *frame = GetPropW(d->frame, property);
+            if (frame && frame->backdropActive && (hwnd == d->frame || isCanvas(hwnd))) {
+                // A zero GDI pixel leaves the DWM material visible under DirectComposition.
+                RECT r;
+                GetClientRect(hwnd, &r);
+                PatBlt((HDC)wp, 0, 0, r.right, r.bottom, BLACKNESS);
+                return 1;
+            }
+        }
         if (msg == WM_NCHITTEST && GetPropW(d->frame, fullScreenProperty)) return HTCLIENT;
         if (msg == WM_NCCALCSIZE && hwnd == d->frame && GetPropW(hwnd, fullScreenProperty)) return 0;
         if (msg == WM_NCCALCSIZE && wp && hwnd == d->frame) {
@@ -177,12 +264,22 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             d->pressed = FALSE;
             updateMaximize(d, 0);
         }
-        if (hwnd == d->frame && (msg == WM_SETTINGCHANGE || msg == WM_DWMCOLORIZATIONCOLORCHANGED)) {
+        BOOL colorsChanged = msg == WM_SETTINGCHANGE || msg == WM_DWMCOLORIZATIONCOLORCHANGED;
+        if (hwnd == d->frame && colorsChanged) {
             JNIEnv *env = environment();
             if (env) {
                 (*env)->CallVoidMethod(env, d->callbacks, d->colorsChanged);
                 if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
             }
+        }
+        // The default procedure can restore the accent strip on activation or a theme change.
+        if (hwnd == d->frame && (colorsChanged || msg == WM_THEMECHANGED || msg == WM_NCACTIVATE)) {
+            LRESULT result = CallWindowProcW(previous, hwnd, msg, wp, lp);
+            if (GetPropW(hwnd, property) == d) {
+                if (d->skiaCanvas) clearTopBorder(hwnd);
+                if (msg != WM_NCACTIVATE || wp) setCaptionFill(hwnd, TRUE);
+            }
+            return result;
         }
     }
     return CallWindowProcW(previous, hwnd, msg, wp, lp);
@@ -213,13 +310,76 @@ static BOOL CALLBACK detach(HWND hwnd, LPARAM param) {
 }
 
 static void refresh(HWND hwnd, int top) {
-    DWORD border = top ? 0xfffffffe : 0xffffffff; // DWMWA_COLOR_NONE / DEFAULT
-    DWORD backdrop = top ? 2 : 0; // DWMSBT_MAINWINDOW / AUTO
-    DwmSetWindowAttribute(hwnd, 35, &border, sizeof(border));
+    DWORD backdrop = top ? 1 : 0; // DWMSBT_NONE / AUTO
     DwmSetWindowAttribute(hwnd, 38, &backdrop, sizeof(backdrop));
+    if (!top) {
+        BOOL dark = FALSE;
+        DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
+    }
     MARGINS margins = {0, 0, top, 0};
     DwmExtendFrameIntoClientArea(hwnd, &margins);
+    setCaptionFill(hwnd, top != 0);
     SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+JNIEXPORT jboolean JNICALL Java_io_github_composefluent_window_NativeWindow_setBackdrop(
+    JNIEnv *env, jobject self, jlong handle, jint type, jboolean darkMode) {
+    HWND hwnd = (HWND)(intptr_t)handle;
+    Decoration *d = GetPropW(hwnd, property);
+    if (!d) return JNI_FALSE;
+    BOOL dark = darkMode;
+    DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark)); // DWMWA_USE_IMMERSIVE_DARK_MODE
+    DWORD backdrop = type;
+    MARGINS glass = {-1, -1, -1, -1};
+    if (type != 1 && SUCCEEDED(DwmSetWindowAttribute(hwnd, 38, &backdrop, sizeof(backdrop))) &&
+        SUCCEEDED(DwmExtendFrameIntoClientArea(hwnd, &glass))) {
+        d->backdropActive = TRUE;
+        setCaptionFill(hwnd, TRUE);
+        return JNI_TRUE;
+    }
+    d->backdropActive = FALSE;
+    backdrop = 1;
+    DwmSetWindowAttribute(hwnd, 38, &backdrop, sizeof(backdrop));
+    MARGINS caption = {0, 0, 1, 0};
+    DwmExtendFrameIntoClientArea(hwnd, &caption);
+    setCaptionFill(hwnd, TRUE);
+    return JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_io_github_composefluent_window_NativeWindow_needsTopBorder(
+    JNIEnv *env, jobject self, jlong handle) {
+    // DWMWA_VISIBLE_FRAME_BORDER_THICKNESS is available starting with Windows 11.
+    UINT thickness;
+    return FAILED(DwmGetWindowAttribute((HWND)(intptr_t)handle, 37, &thickness, sizeof(thickness)));
+}
+
+JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_hideCaptionFill(
+    JNIEnv *env, jobject self, jlong handle) {
+    HWND frame = (HWND)(intptr_t)handle;
+    if (GetPropW(frame, property)) setCaptionFill(frame, TRUE);
+}
+
+JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_clearFrameRow(
+    JNIEnv *env, jobject self, jlong handle) {
+    HWND frame = (HWND)(intptr_t)handle;
+    if (!IsIconic(frame) && !IsZoomed(frame) && GetPropW(frame, property)) clearTopBorder(frame);
+}
+
+JNIEXPORT jint JNICALL Java_io_github_composefluent_window_NativeWindow_setCanvasInset(
+    JNIEnv *env, jobject self, jlong handle, jlong canvas, jboolean enabled) {
+    HWND frame = (HWND)(intptr_t)handle, layer = (HWND)(intptr_t)canvas;
+    Decoration *d = GetPropW(layer, property);
+    Decoration *owner = GetPropW(frame, property);
+    if (!owner || !d || d->frame != frame || !isCanvas(layer)) return -1;
+    owner->skiaCanvas = d->skiaCanvas = enabled ? layer : NULL;
+    if (!positionCanvas(frame, layer, enabled ? 1 : 0)) return -1;
+    POINT origin = {0};
+    if (enabled) clearTopBorder(frame);
+    MapWindowPoints(layer, frame, &origin, 1);
+    RECT outer, inner;
+    if (!GetClientRect(frame, &outer) || !GetClientRect(layer, &inner) ||
+        origin.y + inner.bottom != outer.bottom || inner.right != outer.right) return -1;
+    return origin.y;
 }
 
 JNIEXPORT jboolean JNICALL Java_io_github_composefluent_window_NativeWindow_install(
@@ -241,14 +401,41 @@ JNIEXPORT jboolean JNICALL Java_io_github_composefluent_window_NativeWindow_inst
     return JNI_TRUE;
 }
 
+static void setFullScreen(HWND hwnd, Decoration *d, BOOL enabled, BOOL manageBounds) {
+    UINT flags = SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE;
+    if (enabled) {
+        if (GetPropW(hwnd, fullScreenProperty)) return;
+        MONITORINFO monitor = { .cbSize = sizeof(monitor) };
+        if (manageBounds) {
+            d->restore.length = sizeof(WINDOWPLACEMENT);
+            if (!GetWindowPlacement(hwnd, &d->restore) ||
+                !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) return;
+        }
+        if (!SetPropW(hwnd, fullScreenProperty, (HANDLE)1)) return;
+        if (manageBounds) {
+            // Keep the same DWM-composited HWND. AWT exclusive fullscreen bypasses the backdrop.
+            // A zoomed frame is constrained to the work area, which excludes the taskbar.
+            if (IsZoomed(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+            RECT r = monitor.rcMonitor;
+            SetWindowPos(hwnd, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, flags);
+            return;
+        }
+    } else {
+        if (!RemovePropW(hwnd, fullScreenProperty)) return;
+        if (d->restore.length) {
+            if (!IsWindowVisible(hwnd)) d->restore.showCmd = SW_HIDE;
+            SetWindowPlacement(hwnd, &d->restore);
+            d->restore.length = 0;
+        }
+    }
+    SetWindowPos(hwnd, NULL, 0, 0, 0, 0, flags | SWP_NOMOVE | SWP_NOSIZE);
+}
+
 JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_setFullScreen(
-    JNIEnv *env, jobject self, jlong handle, jboolean enabled) {
+    JNIEnv *env, jobject self, jlong handle, jboolean enabled, jboolean manageBounds) {
     HWND hwnd = (HWND)(intptr_t)handle;
-    if (!GetPropW(hwnd, property)) return;
-    if (enabled) SetPropW(hwnd, fullScreenProperty, (HANDLE)1);
-    else if (!RemovePropW(hwnd, fullScreenProperty)) return;
-    // Recalculate the client area without restoring a system caption over AWT fullscreen.
-    SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    Decoration *d = GetPropW(hwnd, property);
+    if (d) setFullScreen(hwnd, d, enabled, manageBounds);
 }
 
 JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_uninstall(
@@ -256,6 +443,8 @@ JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_uninstal
     HWND hwnd = (HWND)(intptr_t)handle;
     Decoration *d = GetPropW(hwnd, property);
     if (!d) return;
+    setFullScreen(hwnd, d, FALSE, FALSE);
+    d->backdropActive = FALSE;
     LONG style = GetWindowLongW(hwnd, GWL_STYLE) & ~(WS_CAPTION | WS_SYSMENU);
     SetWindowLongW(hwnd, GWL_STYLE, style | d->originalCaptionStyle);
     EnumChildWindows(hwnd, detach, 0);

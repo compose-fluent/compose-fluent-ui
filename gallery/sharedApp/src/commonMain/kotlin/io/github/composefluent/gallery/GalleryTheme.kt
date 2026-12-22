@@ -70,30 +70,7 @@ fun GalleryTheme(
             compactMode = store.compactMode
         ) {
             if (displayMicaLayer) {
-                val gradient = if (store.darkMode) {
-                    listOf(
-                        Color(0xff282C51),
-                        Color(0xff2A344A),
-                    )
-                } else {
-                    listOf(
-                        Color(0xffB1D0ED),
-                        Color(0xffDAE3EC),
-                    )
-                }
-
-                Mica(
-                    background = {
-                        Image(
-                            painter = BrushPainter(Brush.linearGradient(gradient)),
-                            contentDescription = null,
-                            contentScale = ContentScale.FillBounds
-                        )
-                    },
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    content()
-                }
+                GalleryMicaBackground(content)
             } else {
                 CompositionLocalProvider(
                     LocalContentColor provides FluentTheme.colors.text.text.primary,
@@ -101,5 +78,33 @@ fun GalleryTheme(
                 )
             }
         }
+    }
+}
+
+@Composable
+internal fun GalleryMicaBackground(content: @Composable () -> Unit = {}) {
+    val gradient = if (LocalStore.current.darkMode) {
+        listOf(
+            Color(0xff282C51),
+            Color(0xff2A344A),
+        )
+    } else {
+        listOf(
+            Color(0xffB1D0ED),
+            Color(0xffDAE3EC),
+        )
+    }
+
+    Mica(
+        background = {
+            Image(
+                painter = BrushPainter(Brush.linearGradient(gradient)),
+                contentDescription = null,
+                contentScale = ContentScale.FillBounds
+            )
+        },
+        modifier = Modifier.fillMaxSize()
+    ) {
+        content()
     }
 }

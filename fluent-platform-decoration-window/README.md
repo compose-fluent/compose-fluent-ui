@@ -38,7 +38,11 @@ pixel slides the transparent caption over the page. Leaving the bar hides it.
 The middle button invokes `onExitFullScreenClick` instead of maximizing.
 By default it returns to `WindowPlacement.Floating`. Supply a callback to
 restore the previous placement or update an app-owned fullscreen state.
-The Gallery main window and TabView Window each bind F11 to toggle fullscreen.
+For a composited Windows fullscreen window, toggle an app-owned boolean passed
+to `isFullScreen` and reset it in `onExitFullScreenClick`. Leave `state.placement`
+unchanged. The frame fills the current monitor and restores the saved Windows
+placement on exit. The Gallery main window and TabView Window use this approach
+for F11. AWT exclusive fullscreen can bypass desktop composition.
 
 ## Windows caption hit testing
 
@@ -80,6 +84,17 @@ then Segoe MDL2 Assets, with Canvas paths as a fallback when both are absent. Hi
 uses internal Compose scene APIs, so check dragging and interactive tabs when
 upgrading Compose. The JVM jar includes shrinker rules in
 `META-INF/proguard/fluent-window.pro`.
+
+For Windows system backdrops, start the JVM with `-Dcompose.interop.blending=true`
+and `-Dsun.java2d.d3d=false`. The latter selects GDI for Java2D across the JVM
+so Swing repaints preserve the DWM material. Skiko still uses Direct3D for
+Compose. Keep the AWT window decorated and opaque.
+Pass `windowsBackdrop = WindowsBackdrop.Mica` and your theme's `darkMode` to
+`WindowFrame`. Other options are `MicaAlt`, `Acrylic` and `None` (default).
+Leave the Compose root clear where the material should show through. Paint
+an opaque fallback when `LocalWindowsBackdrop.current == WindowsBackdrop.None`,
+including with missing startup flags, unsupported Windows versions or non-Direct3D Skiko renderers.
+Windows controls the material's appearance and may substitute a solid color.
 
 macOS keeps its native traffic lights. The JVM target uses AWT full-window
 content and Skiko's JNI header layout where supported, plus JNI for system

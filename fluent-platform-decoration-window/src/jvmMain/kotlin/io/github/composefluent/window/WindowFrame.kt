@@ -28,6 +28,11 @@ import androidx.compose.ui.window.WindowState
 import kotlinx.coroutines.delay
 import org.jetbrains.skiko.disableTitleBar
 import org.jetbrains.skiko.hostOs
+import java.awt.Component
+import java.awt.EventQueue
+import java.awt.Graphics
+import javax.swing.border.AbstractBorder
+import javax.swing.border.CompoundBorder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.FileAlreadyExistsException
@@ -69,9 +74,14 @@ internal object NativeWindow {
     }.onFailure { System.err.println("Window decoration unavailable: $it") }.isSuccess
 
     external fun install(handle: Long, callbacks: WindowCallbacks): Boolean
-    external fun setFullScreen(handle: Long, enabled: Boolean)
+    external fun setBackdrop(handle: Long, type: Int, darkMode: Boolean): Boolean
+    external fun setFullScreen(handle: Long, enabled: Boolean, manageBounds: Boolean)
     external fun uninstall(handle: Long)
     external fun frameAccent(): Int
+    external fun needsTopBorder(handle: Long): Boolean
+    external fun setCanvasInset(handle: Long, canvas: Long, enabled: Boolean): Int
+    external fun clearFrameRow(handle: Long)
+    external fun hideCaptionFill(handle: Long)
     external fun colorRevision(): Int
 }
 
@@ -148,6 +158,9 @@ fun FrameWindowScope.WindowFrame(
     captionBarHeight: Dp = 48.dp,
     foreground: Color = if (isSystemInDarkTheme()) Color.White else Color(0xE4000000),
     onSystemColorsChanged: () -> Unit = {},
+    windowsBackdrop: WindowsBackdrop = WindowsBackdrop.None,
+    darkMode: Boolean = isSystemInDarkTheme(),
+    windowsBackdropFallbackColor: Color = if (darkMode) Color(0xFF202020) else Color(0xFFF3F3F3),
     isFullScreen: Boolean = state.placement == WindowPlacement.Fullscreen,
     onExitFullScreenClick: () -> Unit = { state.placement = WindowPlacement.Floating },
     content: @Composable (windowInset: WindowInsets, captionBarInset: WindowInsets) -> Unit
@@ -211,16 +224,55 @@ fun FrameWindowScope.WindowFrame(
         if (installed) {
             callbacks.maximize = Rect.Zero
             callbacks.maximizeState(0)
-            NativeWindow.setFullScreen(handle, isFullScreen)
+            NativeWindow.setFullScreen(handle, isFullScreen, state.placement != WindowPlacement.Fullscreen)
         }
     }
     val maximized = state.placement == WindowPlacement.Maximized
+    val legacyFrame = remember(installed, handle) { installed && NativeWindow.needsTopBorder(handle) }
+    if (legacyFrame && !maximized && !isFullScreen) DisposableEffect(window, handle) {
+        val canvas = window.findSkiaLayer()?.takeIf { it.isDisplayable }?.contentHandle ?: 0L
+        val root = window.rootPane
+        val original = root.border
+        // Swing blits its back buffer after WM_PAINT has returned. Observe the
+        // paint without changing layout and clear the DWM row after the blit.
+        val observer = object : AbstractBorder() {
+            var pending = false
+            var disposed = false
+            override fun paintBorder(c: Component, g: Graphics, x: Int, y: Int, width: Int, height: Int) {
+                if (pending || !g.hitClip(x, y, width, 1)) return
+                pending = true
+                EventQueue.invokeLater {
+                    pending = false
+                    if (!disposed && window.isShowing) NativeWindow.clearFrameRow(handle)
+                }
+            }
+        }
+        val border = CompoundBorder(observer, original)
+        if (canvas != 0L) {
+            NativeWindow.setCanvasInset(handle, canvas, true)
+            root.border = border
+        }
+        onDispose {
+            observer.disposed = true
+            if (root.border === border) root.border = original
+            if (canvas != 0L) NativeWindow.setCanvasInset(handle, canvas, false)
+        }
+    }
+    val backdrop = rememberWindowsBackdrop(window, installed, handle, windowsBackdrop, darkMode, windowsBackdropFallbackColor)
+    // DWM can reinstate its caption fill while presenting the first active frame.
+    if (installed && !legacyFrame && style.active) LaunchedEffect(handle, backdrop) {
+        withFrameNanos { }
+        NativeWindow.hideCaptionFill(handle)
+    }
     val overlay = remember(window, isFullScreen) { FullScreenCaption() }
     val observeEdge = if (isFullScreen) {
         LaunchedEffect(style.active) { if (!style.active) overlay.hide() }
         Modifier.fillMaxSize().observeCaptionEdge(overlay, captionBarHeight)
     } else Modifier
-    CompositionLocalProvider(LocalCaptionRegions provides callbacks.regions) {
+    CompositionLocalProvider(
+        LocalCaptionRegions provides callbacks.regions,
+        LocalWindowsBackdrop provides backdrop
+    ) {
         Box(observeEdge) {
             val progress = when {
                 isFullScreen -> animateFloatAsState(if (overlay.visible) 1f else 0f, tween(160)).value

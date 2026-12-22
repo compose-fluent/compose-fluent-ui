@@ -23,6 +23,7 @@ import io.github.composefluent.component.Text
 import io.github.composefluent.gallery.LocalStore
 import io.github.composefluent.gallery.component.GalleryPageScope
 import io.github.composefluent.gallery.window.WindowFrame
+import io.github.composefluent.window.WindowsBackdrop
 import io.github.composefluent.gallery.window.rememberGalleryFullScreen
 import io.github.composefluent.gallery.resources.Res
 import io.github.composefluent.gallery.resources.icon
@@ -46,7 +47,7 @@ internal actual fun GalleryPageScope.PlatformTabViewSection() {
                 }
             )
             val windowState = rememberWindowState(width = 1600.dp, height = 1000.dp)
-            val fullScreen = rememberGalleryFullScreen(windowState)
+            val fullScreen = rememberGalleryFullScreen()
             val closeWindow = {
                 if (fullScreen.isFullScreen) fullScreen.exit()
                 windowVisible.value = false
@@ -71,6 +72,7 @@ internal actual fun GalleryPageScope.PlatformTabViewSection() {
                         state = windowState,
                         backButtonVisible = false,
                         captionBarHeight = 40.dp,
+                        windowsBackdrop = WindowsBackdrop.MicaAlt,
                     ) { _, captionBarInset ->
                         val windowStore = LocalStore.current
                         LaunchedEffect(colors.darkMode) {

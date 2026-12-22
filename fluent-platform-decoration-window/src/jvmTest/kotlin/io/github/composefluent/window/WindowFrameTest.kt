@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.text.platform.FontLoadResult
 import androidx.compose.ui.window.rememberWindowState
 import java.awt.EventQueue
+import java.awt.Frame
 import java.awt.GraphicsEnvironment
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -185,6 +186,58 @@ class WindowFrameTest {
     }
 
     @Test
+    fun borderlessFullScreenRestoresWindowPlacement() {
+        if (!System.getProperty("os.name").startsWith("Windows") || GraphicsEnvironment.isHeadless()) return
+        assertTrue(NativeWindow.loaded)
+        lateinit var frame: ComposeWindow
+        EventQueue.invokeAndWait {
+            frame = ComposeWindow()
+            frame.setBounds(75, 83, 654, 481)
+            frame.isVisible = true
+            assertTrue(NativeWindow.install(frame.windowHandle, callbacks))
+        }
+        try {
+            for (placement in listOf(Frame.NORMAL, Frame.MAXIMIZED_BOTH, Frame.NORMAL)) {
+                EventQueue.invokeAndWait { frame.extendedState = placement }
+                java.awt.Toolkit.getDefaultToolkit().sync()
+                EventQueue.invokeAndWait {
+                    val before = frame.bounds
+                    val handle = frame.windowHandle
+                    NativeWindow.setFullScreen(handle, true, true)
+                    assertEquals(frame.graphicsConfiguration.bounds, frame.bounds)
+                    NativeWindow.setFullScreen(handle, false, true)
+                    assertEquals(before, frame.bounds)
+                    assertEquals(placement, frame.extendedState)
+                }
+            }
+        } finally {
+            EventQueue.invokeAndWait { frame.dispose() }
+        }
+    }
+
+    @Test
+    fun skikoClientOriginTracksNativeInset() {
+        if (!System.getProperty("os.name").startsWith("Windows") || GraphicsEnvironment.isHeadless()) return
+        EventQueue.invokeAndWait {
+            val frame = ComposeWindow()
+            try {
+                frame.setBounds(-30000, -30000, 640, 480)
+                frame.isAutoRequestFocus = false
+                frame.setContent { Box(Modifier.size(40.dp)) }
+                frame.isVisible = true
+                val handle = frame.windowHandle
+                val canvas = requireNotNull(frame.findSkiaLayer()).contentHandle
+                assertTrue(NativeWindow.install(handle, callbacks))
+                assertEquals(1, NativeWindow.setCanvasInset(handle, canvas, true))
+                assertEquals(0, NativeWindow.setCanvasInset(handle, canvas, false))
+                NativeWindow.uninstall(handle)
+            } finally {
+                frame.dispose()
+            }
+        }
+    }
+
+    @Test
     fun nativeWindowLifecycle() {
         val os = System.getProperty("os.name")
         if (os.startsWith("Mac")) {
@@ -203,7 +256,13 @@ class WindowFrameTest {
                 val handle = frame.windowHandle
                 assertTrue(NativeWindow.install(handle, callbacks))
                 assertFalse(NativeWindow.install(handle, callbacks))
+                val supported = NativeWindow.setBackdrop(handle, WindowsBackdrop.Mica.nativeType, false)
+                for (material in listOf(WindowsBackdrop.MicaAlt, WindowsBackdrop.Acrylic)) {
+                    assertEquals(supported, NativeWindow.setBackdrop(handle, material.nativeType, true))
+                }
+                assertFalse(NativeWindow.setBackdrop(handle, WindowsBackdrop.None.nativeType, false))
                 NativeWindow.uninstall(handle)
+                assertFalse(NativeWindow.setBackdrop(handle, WindowsBackdrop.Mica.nativeType, false))
                 assertTrue(NativeWindow.install(handle, callbacks))
             } finally {
                 frame.dispose()

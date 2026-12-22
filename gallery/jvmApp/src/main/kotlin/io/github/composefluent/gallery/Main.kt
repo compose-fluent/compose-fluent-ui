@@ -18,7 +18,16 @@ import io.github.composefluent.gallery.window.rememberGalleryFullScreen
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.skiko.hostOs
 
-fun main(args: Array<String>) = application {
+fun main(args: Array<String>) {
+    if (hostOs.isWindows) {
+        // Keep the AWT backing surface on GDI. Skiko still renders Compose using Direct3D.
+        System.getProperties().putIfAbsent("sun.java2d.d3d", "false")
+        System.getProperties().putIfAbsent("compose.interop.blending", "true")
+    }
+    runGallery(args)
+}
+
+private fun runGallery(args: Array<String>) = application {
     if ("--shades-preview" in args) {
         val visible = remember { mutableStateOf(true) }
         if (visible.value) ShadesPreview { visible.value = false }
@@ -29,7 +38,7 @@ fun main(args: Array<String>) = application {
     )
     val title = "Compose Fluent Design Gallery"
     val icon = painterResource(Res.drawable.icon)
-    val fullScreen = rememberGalleryFullScreen(state)
+    val fullScreen = rememberGalleryFullScreen()
     Window(
         onPreviewKeyEvent = fullScreen::onPreviewKeyEvent,
         onCloseRequest = ::exitApplication,

@@ -1,10 +1,17 @@
 package io.github.composefluent.gallery.window
 
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import io.github.composefluent.window.CaptionHitTest
+import io.github.composefluent.window.WindowsBackdrop
+import io.github.composefluent.window.LocalWindowsBackdrop
+import io.github.composefluent.gallery.GalleryMicaBackground
 import io.github.composefluent.window.captionHitTest
 import org.jetbrains.skiko.hostOs
 import io.github.composefluent.window.WindowFrame as DecorationFrame
@@ -34,6 +41,7 @@ fun FrameWindowScope.WindowFrame(
     backButtonEnabled: Boolean = false,
     backButtonClick: () -> Unit = {},
     captionBarHeight: Dp = 48.dp,
+    windowsBackdrop: WindowsBackdrop = WindowsBackdrop.Mica,
     isFullScreen: Boolean = state.placement == WindowPlacement.Fullscreen,
     onExitFullScreenClick: () -> Unit = { state.placement = WindowPlacement.Floating },
     content: @Composable (windowInset: WindowInsets, captionBarInset: WindowInsets) -> Unit
@@ -41,8 +49,9 @@ fun FrameWindowScope.WindowFrame(
     val changes = remember(window) {
         MutableSharedFlow<Unit>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     }
-    GalleryTheme(shades = rememberSystemShades(changes)) {
+    GalleryTheme(displayMicaLayer = false, shades = rememberSystemShades(changes)) {
         val store = LocalStore.current
+        val fallback = if (store.darkMode) Color(0xFF282830) else Color(0xFFF5F9FD)
         val collapsed = store.navigationDisplayMode == NavigationDisplayMode.LeftCollapsed
         DecorationFrame(
             onCloseRequest = onCloseRequest,
@@ -63,7 +72,19 @@ fun FrameWindowScope.WindowFrame(
             captionBarHeight = captionBarHeight,
             foreground = if (store.darkMode) Color.White else Color(0xE4000000),
             onSystemColorsChanged = { changes.tryEmit(Unit) },
-            content = content
-        )
+            windowsBackdrop = windowsBackdrop,
+            windowsBackdropFallbackColor = fallback,
+            darkMode = store.darkMode
+        ) { windowInset, captionBarInset ->
+            if (LocalWindowsBackdrop.current == WindowsBackdrop.None) {
+                if (hostOs.isWindows) {
+                    // Avoid blurring a full-window gradient on every software-rendered resize.
+                    val start = if (store.darkMode) Color(0xFF202232) else Color(0xFFEAF4FE)
+                    val end = if (store.darkMode) Color(0xFF23252D) else Color(0xFFF1F3F5)
+                    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(start, end))))
+                } else GalleryMicaBackground()
+            }
+            content(windowInset, captionBarInset)
+        }
     }
 }
