@@ -131,6 +131,85 @@ This runs synchronously on the Windows message thread. Avoid blocking or
 reading live layout objects. Only `Auto` queries Compose pointer input.
 macOS uses AppKit for title bar interaction.
 
+## macOS backdrops
+
+On both JVM and Kotlin/Native, pass `macBackdrop = MacOSBackdrop.Sidebar` to
+`WindowFrame` to use Gallery's material. The default, `MacOSBackdrop.None`,
+disables the effect. Keep the Compose background transparent wherever you
+want the AppKit material to show through.
+
+`MacOSBackdrop` exposes 14 AppKit materials in addition to `None`:
+
+`Titlebar`, `Selection`, `Menu`, `Popover`, `Sidebar`, `HeaderView`,
+`Sheet`, `WindowBackground`, `HudWindow`, `FullScreenUI`, `ToolTip`,
+`ContentBackground`, `UnderWindowBackground`, and `UnderPageBackground`.
+
+AppKit controls the final appearance and blending. Pass your theme's
+`darkMode` or omit it to follow the system. You can change the material at
+runtime by passing the current value of a Compose state to `macBackdrop`.
+
+### JVM
+
+Inside the decorated `Window` shown above, use the same `state` for both
+`Window` and `WindowFrame`. Read `LocalMacBackdrop.current` inside the frame
+to decide when to paint an opaque fallback.
+
+```kotlin
+import io.github.composefluent.window.LocalMacBackdrop
+import io.github.composefluent.window.MacOSBackdrop
+import io.github.composefluent.window.WindowFrame
+
+val dark = isSystemInDarkTheme()
+WindowFrame(
+    onCloseRequest = ::exitApplication,
+    state = state,
+    title = "Example",
+    macBackdrop = MacOSBackdrop.Sidebar,
+    darkMode = dark
+) { bar, _ ->
+    val background = when {
+        LocalMacBackdrop.current != MacOSBackdrop.None -> Color.Transparent
+        dark -> Color(0xFF202020)
+        else -> Color(0xFFF3F3F3)
+    }
+    Box(Modifier.fillMaxSize().background(background).windowInsetsPadding(bar)) {
+        // App content
+    }
+}
+```
+
+### Kotlin/Native (macOS arm64)
+
+Call `WindowFrame` in a `WindowScope`. It installs the AppKit effect beneath
+the Compose layer and clears the opaque frame before drawing the content.
+
+```kotlin
+import io.github.composefluent.window.MacOSBackdrop
+import io.github.composefluent.window.WindowFrame
+
+val dark = isSystemInDarkTheme()
+WindowFrame(
+    title = "Example",
+    icon = null,
+    captionBarHeight = 48.dp,
+    foreground = if (dark) Color.White else Color.Black,
+    macBackdrop = MacOSBackdrop.Sidebar,
+    darkMode = dark
+) { bar, _ ->
+    Box(Modifier.fillMaxSize().windowInsetsPadding(bar)) {
+        // App content
+    }
+}
+```
+
+If a blur source such as Haze records the frame's content, call
+`MacBackdrop(material = MacOSBackdrop.Sidebar, darkMode = dark)` from
+`io.github.composefluent.window` **before** the blur source, in the same
+`WindowScope`. Leave `WindowFrame.macBackdrop` at `None` so the clear
+operation stays outside the recorded layer. This keeps the text behind
+blurred popups from showing through sharply. The standalone `MacBackdrop`
+helper defaults to `Sidebar`.
+
 ## Platform details
 
 Windows retains system resize borders and uses JNI for non-client hit testing.
@@ -170,3 +249,5 @@ a Windows desktop and the notification bridge on macOS.
 
 Thanks to HO-COOH and the [WinUIEssentials](https://github.com/HO-COOH/WinUIEssentials)
 contributors for inspiring the customizable Windows title bar context menu.
+
+Special thanks to [**janbarari**](https://github.com/janbarari).
