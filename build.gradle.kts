@@ -1,4 +1,5 @@
 import io.github.composefluent.plugin.build.BuildConfig
+import org.jetbrains.compose.internal.de.undercouch.gradle.tasks.download.Download
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform) apply false
@@ -15,6 +16,14 @@ plugins {
 }
 
 group = BuildConfig.group
+
+// Compose's offline WiX check calls Task.project to log a cache hit.
+// Suppress that message while keeping the check for a missing archive.
+if (gradle.startParameter.isOffline) {
+    tasks.withType<Download>().configureEach {
+        if (name == "downloadWix") quiet(true)
+    }
+}
 
 allprojects {
     repositories {

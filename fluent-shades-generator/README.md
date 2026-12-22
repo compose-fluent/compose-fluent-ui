@@ -1,6 +1,12 @@
 # Fluent shades generator
 
-Add `implementation(project(":fluent-shades-generator"))` to the common source set.
+Add the generator to your common or JVM dependencies.
+
+```kotlin
+implementation("io.github.compose-fluent:fluent-shades-generator:$version")
+```
+
+Within this repository, use `implementation(project(":fluent-shades-generator"))`.
 All entry points return `io.github.composefluent.Shades` in the same order for
 light and dark themes. The theme selects the appropriate variant.
 
@@ -54,12 +60,15 @@ Color.Unspecified selects the default blue preset.
 
 ## Windows JVM runtime
 
-The JVM artifact depends on `fluent-shades-generator-runtime` at runtime.
-Gradle consumers that set `OperatingSystemFamily` and `MachineArchitecture`
-on their runtime classpath select a Windows x64 or ARM64 JAR, or no DLL on
-Linux and macOS. See [Gallery's desktop build](../gallery/jvmApp/build.gradle.kts).
-Consumers without platform attributes and Maven POM consumers get a universal
-runtime JAR containing both DLLs. Only the DLL for the running JVM is loaded.
+The JVM artifact brings in `fluent-shades-generator-runtime` transitively.
+No separate runtime dependency, architecture setting or DLL copy task is required.
+By default, JVM consumers get a universal runtime JAR containing both Windows DLLs.
+On Windows, the loader extracts and loads only the DLL for the running JVM.
+
+To reduce the package size, [Gallery's desktop build](../gallery/jvmApp/build.gradle.kts)
+sets `OperatingSystemFamily` and `MachineArchitecture` on its runtime classpath.
+Gradle then selects a Windows x64 or ARM64 JAR, or no DLL on Linux and macOS.
+This selection happens during dependency resolution, before packaging.
 
 The Windows loader checks the directory specified by `-Dcomposefluent.shades.library.path`
 first. Without an override, it looks for `fluent-shades.dll` in `java.home/bin`.
