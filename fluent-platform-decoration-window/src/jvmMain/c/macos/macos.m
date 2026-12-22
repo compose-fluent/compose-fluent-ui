@@ -1,15 +1,16 @@
 #include <jni.h>
-#include <stdatomic.h>
 
 // AppKit posts NSSystemColorsDidChangeNotification to the local CF center.
-// No JVM calls on the AppKit thread. Each window observes its own revision.
+// One weak listener for the JVM. Its run() only schedules work on the EDT.
 typedef const void *Ref;
 extern Ref CFNotificationCenterGetLocalCenter(void);
 extern Ref CFStringCreateWithCString(Ref, const char *, unsigned int);
 extern void CFRelease(Ref);
 extern void CFNotificationCenterAddObserver(Ref, void *, void (*)(Ref, void *, Ref, Ref, Ref), Ref, Ref, long);
 extern void CFNotificationCenterRemoveEveryObserver(Ref, void *);
-static _Atomic jint revision;
+static JavaVM *jvm;
+static jweak colorListener;
+static jmethodID runListener;
 
 // AppKit owns the traffic lights, independently of Compose's layout direction.
 // Cross-compiled by Zig without the Apple SDK. Declare only the AppKit API used here.
@@ -87,22 +88,43 @@ JNIEXPORT jboolean JNICALL Java_io_github_composefluent_window_NativeWindow_macB
 }
 
 static void changed(Ref center, void *observer, Ref name, Ref object, Ref info) {
-    atomic_fetch_add(&revision, 1);
+    JNIEnv *env = NULL;
+    jint status = (*jvm)->GetEnv(jvm, (void **)&env, JNI_VERSION_1_8);
+    if (status == JNI_EDETACHED) {
+        if ((*jvm)->AttachCurrentThreadAsDaemon(jvm, (void **)&env, NULL) != JNI_OK) return;
+    } else if (status != JNI_OK) return;
+    jobject listener = (*env)->NewLocalRef(env, colorListener);
+    if (listener) {
+        (*env)->CallVoidMethod(env, listener, runListener);
+        (*env)->DeleteLocalRef(env, listener);
+    }
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (status == JNI_EDETACHED) (*jvm)->DetachCurrentThread(jvm);
 }
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
-    Ref name = CFStringCreateWithCString(NULL, "NSSystemColorsDidChangeNotification", 0x08000100);
-    CFNotificationCenterAddObserver(CFNotificationCenterGetLocalCenter(), &revision, changed, name, NULL, 4);
-    CFRelease(name);
+    jvm = vm;
     return JNI_VERSION_1_8;
 }
 
-JNIEXPORT void JNICALL JNI_OnUnload(JavaVM *vm, void *reserved) {
-    CFNotificationCenterRemoveEveryObserver(CFNotificationCenterGetLocalCenter(), &revision);
+JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_observeMacColors(
+    JNIEnv *env, jobject self, jobject listener) {
+    if (colorListener) return;
+    runListener = (*env)->GetMethodID(env, (*env)->GetObjectClass(env, listener), "run", "()V");
+    if (!runListener) return;
+    colorListener = (*env)->NewWeakGlobalRef(env, listener);
+    if (!colorListener) return;
+    Ref name = CFStringCreateWithCString(NULL, "NSSystemColorsDidChangeNotification", 0x08000100);
+    CFNotificationCenterAddObserver(CFNotificationCenterGetLocalCenter(), &colorListener, changed, name, NULL, 4);
+    CFRelease(name);
 }
 
-JNIEXPORT jint JNICALL Java_io_github_composefluent_window_NativeWindow_colorRevision(JNIEnv *env, jobject self) {
-    return atomic_load(&revision);
+JNIEXPORT void JNICALL JNI_OnUnload(JavaVM *vm, void *reserved) {
+    if (!colorListener) return;
+    CFNotificationCenterRemoveEveryObserver(CFNotificationCenterGetLocalCenter(), &colorListener);
+    JNIEnv *env = NULL;
+    if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_8) == JNI_OK)
+        (*env)->DeleteWeakGlobalRef(env, colorListener);
 }
 
 // Keep the effect owned by its window, even while AppKit reparents views for fullscreen.

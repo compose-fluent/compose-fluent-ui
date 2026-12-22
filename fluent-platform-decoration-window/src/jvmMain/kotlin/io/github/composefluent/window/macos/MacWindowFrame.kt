@@ -13,7 +13,8 @@ import io.github.composefluent.window.MacOSBackdrop
 import io.github.composefluent.window.NativeWindow
 import io.github.composefluent.window.findSkiaLayer
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import java.awt.EventQueue
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.withContext
 import org.jetbrains.skiko.disableTitleBar
 
@@ -54,16 +55,9 @@ internal fun FrameWindowScope.MacWindowFrame(
             window.findSkiaLayer()?.disableTitleBar(captionBarHeight.value)
         }
     }
-    LaunchedEffect(window) {
-        if (NativeWindow.loaded) {
-            var revision = NativeWindow.colorRevision()
-            while (true) {
-                delay(350)
-                val next = NativeWindow.colorRevision()
-                if (revision != next) colorsChanged()
-                revision = next
-            }
-        }
+    if (NativeWindow.loaded) DisposableEffect(window) {
+        val remove = macColorNotifications.subscribe { colorsChanged() }
+        onDispose { remove() }
     }
     val backdrop = if (NativeWindow.loaded && macBackdrop != MacOSBackdrop.None) {
         rememberMacBackdrop(window, macBackdrop, darkMode)
@@ -72,5 +66,29 @@ internal fun FrameWindowScope.MacWindowFrame(
     val fullscreen = isFullScreen || state.placement == WindowPlacement.Fullscreen
     CompositionLocalProvider(LocalMacBackdrop provides backdrop) {
         MacTitleBarFrame(fullscreen, leading, title, icon, captionBarHeight, foreground, buttonsOnRight, content)
+    }
+}
+
+// The native observer lives for the lifetime of the library. Only the EDT
+// accesses window listeners, and a burst of notifications schedules one pass.
+internal val macColorNotifications by lazy {
+    MacColorNotifications().also { NativeWindow.observeMacColors(it) }
+}
+
+internal class MacColorNotifications : Runnable {
+    private val listeners = mutableSetOf<() -> Unit>()
+    private val scheduled = AtomicBoolean()
+
+    fun subscribe(listener: () -> Unit): () -> Unit {
+        listeners.add(listener)
+        return { listeners.remove(listener) }
+    }
+
+    override fun run() {
+        if (!scheduled.compareAndSet(false, true)) return
+        EventQueue.invokeLater {
+            scheduled.set(false)
+            listeners.toList().forEach { it() }
+        }
     }
 }

@@ -9,6 +9,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -59,6 +60,8 @@ internal fun Modifier.captionButtonOverlay(window: ComposeWindow): Modifier {
         }
     }
     return onGloballyPositioned { overlay.position = it.positionInWindow() }
+        // Isolate the recording from repainting content behind the title bar.
+        .graphicsLayer()
         .drawWithContent {
             if (skia.renderDelegate === overlay) {
                 buttons.record { this@drawWithContent.drawContent() }

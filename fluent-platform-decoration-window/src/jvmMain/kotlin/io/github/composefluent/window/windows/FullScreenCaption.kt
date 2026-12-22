@@ -1,8 +1,7 @@
 package io.github.composefluent.window.windows
 
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.only
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -11,17 +10,23 @@ import androidx.compose.ui.unit.Density
 import kotlin.math.roundToInt
 
 /** Derive the layout and translation from the same rounded pixel edge. */
-internal class CaptionGeometry(density: Density, height: Dp, progress: Float) {
+internal class CaptionGeometry(density: Density, height: Dp, private val progress: () -> Float) {
     private val fullHeight = with(density) { height.roundToPx() }
-    val visibleHeight = (fullHeight * progress).roundToInt()
-    val offset = visibleHeight - fullHeight
-    val windowInsets = WindowInsets(top = visibleHeight)
-    val buttonInsets = with(density) {
-        val width = (CaptionButtonWidth.roundToPx() * 3 * progress).roundToInt()
-        WindowInsets(
-            top = (minOf(CaptionButtonHeight.roundToPx(), fullHeight) + offset).coerceAtLeast(0),
-            left = width, right = width
-        ).only(WindowInsetsSides.Top + WindowInsetsSides.End)
+    private val buttonHeight = with(density) { minOf(CaptionButtonHeight.roundToPx(), fullHeight) }
+    private val buttonWidth = with(density) { CaptionButtonWidth.roundToPx() * 3 }
+    val visibleHeight get() = (fullHeight * progress()).roundToInt()
+    val offset get() = visibleHeight - fullHeight
+
+    // Insets consumers such as windowInsetsPadding read the animation during layout.
+    val windowInsets: WindowInsets = object : WindowInsets by WindowInsets(0) {
+        override fun getTop(density: Density) = visibleHeight
+    }
+    val buttonInsets: WindowInsets = object : WindowInsets by WindowInsets(0) {
+        override fun getTop(density: Density) = (buttonHeight + offset).coerceAtLeast(0)
+        override fun getLeft(density: Density, layoutDirection: LayoutDirection) =
+            if (layoutDirection == LayoutDirection.Rtl) (buttonWidth * progress()).roundToInt() else 0
+        override fun getRight(density: Density, layoutDirection: LayoutDirection) =
+            if (layoutDirection == LayoutDirection.Ltr) (buttonWidth * progress()).roundToInt() else 0
     }
 }
 

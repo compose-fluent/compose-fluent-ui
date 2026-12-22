@@ -11,11 +11,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.nativeCanvas
+import org.jetbrains.skia.Image
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalDensity
@@ -190,6 +189,7 @@ internal fun WindowsWindowMenu(
     font: FontFamily?,
     dark: Boolean,
     legacyFrame: Boolean,
+    motion: Boolean,
     onDismiss: () -> Unit,
     onCommand: (WindowMenuItem) -> Unit
 ) {
@@ -200,7 +200,6 @@ internal fun WindowsWindowMenu(
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
     val measurer = rememberTextMeasurer()
-    val motion = remember { NativeWindow.tooltipSettings()[3] != 0 }
     val reveal = remember { Animatable(if (motion) .5f else 1f) }
     val currentCommand by rememberUpdatedState(onCommand)
     val currentDismiss by rememberUpdatedState(onDismiss)
@@ -258,63 +257,95 @@ internal fun WindowsWindowMenu(
         val line = with(density) { 1.dp.roundToPx().coerceAtLeast(1) }
         val layout = WindowMenuLayout(entries, row, pad, line, request.workArea.height)
         val position = WindowMenuPosition(request.position, request.workArea, IntSize(width, layout.height), direction)
-        val scope = CanvasDrawScope()
         menu.layout = layout
-        snapshotFlow { Triple(reveal.value, menu.selected, menu.pressed) to layout.scroll }.collect { (frame, scroll) ->
-            val (progress, _, pressed) = frame
-            val visible = (layout.height * progress).roundToInt().coerceAtLeast(1)
-            val offset = position.contentOffset(visible) - scroll
-            menu.hitTest = { x, y ->
-                if (x in 0 until width && y in 0 until visible) layout.at(y - offset) else null
-            }
-            menu.updateReveal(progress < 1f, position.top(visible) - position.y)
-            val selected = menu.selected
-            val bitmap = ImageBitmap(width, visible)
-            scope.draw(density, direction, Canvas(bitmap), Size(width.toFloat(), visible.toFloat())) {
-                drawWindowsPopupSurface(dark, if (legacyFrame) 0.dp else 8.dp) {
-                    if (!acrylic) drawRect(if (dark) Color(0xff2c2c2c) else Color(0xfffcfcfc))
-                    entries.forEachIndexed { index, item ->
-                        val top = offset + layout.tops[index]
-                        if (top + row <= 0 || top - line >= visible) return@forEachIndexed
-                        if (item.separatorBefore) {
-                            drawRect(if (dark) Color(0x15ffffff) else Color(0x0f000000),
-                                Offset(0f, (top - line).toFloat()), Size(size.width, line.toFloat()))
-                        }
-                        val center = top + row / 2
-                        if (item == selected) {
-                            val fill = if (dark) Color(0x0fffffff) else Color(0x09000000)
-                            drawRoundRect(if (pressed == item) fill.copy(alpha = fill.alpha * .65f) else fill,
-                                Offset(5.dp.toPx(), top + 2.dp.toPx()), Size(size.width - 10.dp.toPx(), row - 4.dp.toPx()),
-                                CornerRadius(4.dp.toPx()))
-                        }
-                        val iconX = position.fromStart(if (iconAndCheck) 40.dp.toPx() else 20.dp.toPx())
-                        icons[index]?.let { drawText(it, topLeft = Offset(iconX - it.size.width / 2f,
-                            center - it.size.height / 2f)) }
-                        item.icon?.let { painter ->
-                            val side = 16.dp.toPx()
-                            translate(iconX - side / 2f, center - side / 2f) {
-                                with(painter) { draw(Size(side, side), alpha = if (item.enabled) 1f else .36f) }
+        PopupRaster(width, layout.height, density, direction).use { raster ->
+            var content: Image? = null
+            var lastScroll = -1
+            var lastHeight = 0
+            var lastIndex = -1
+            try {
+                snapshotFlow { Triple(reveal.value, menu.selected, menu.pressed) to layout.scroll }.collect { (frame, scroll) ->
+                    val (progress, _, pressed) = frame
+                    val visible = (layout.height * progress).roundToInt().coerceAtLeast(1)
+                    val shift = position.contentOffset(visible)
+                    menu.hitTest = { x, y ->
+                        if (x in 0 until width && y in 0 until visible) layout.at(y - shift + scroll) else null
+                    }
+                    menu.updateReveal(progress < 1f, position.top(visible) - position.y)
+                    val selected = menu.selected
+                    val index = if (selected == null) -1 else entries.indexOf(selected)
+                    val refresh = scroll != lastScroll
+                    if (refresh) {
+                        // Cache just the viewport, even for an arbitrarily long custom menu.
+                        content?.close()
+                        content = null
+                        raster.draw {
+                            entries.forEachIndexed { index, item ->
+                                val top = layout.tops[index] - scroll
+                                if (top + row <= 0 || top - line >= layout.height) return@forEachIndexed
+                                if (item.separatorBefore) {
+                                    drawRect(if (dark) Color(0x15ffffff) else Color(0x0f000000),
+                                        Offset(0f, (top - line).toFloat()), Size(size.width, line.toFloat()))
+                                }
+                                val center = top + row / 2
+                                val iconX = position.fromStart(if (iconAndCheck) 40.dp.toPx() else 20.dp.toPx())
+                                icons[index]?.let { drawText(it, topLeft = Offset(iconX - it.size.width / 2f,
+                                    center - it.size.height / 2f)) }
+                                item.icon?.let { painter ->
+                                    val side = 16.dp.toPx()
+                                    translate(iconX - side / 2f, center - side / 2f) {
+                                        with(painter) { draw(Size(side, side), alpha = if (item.enabled) 1f else .36f) }
+                                    }
+                                }
+                                if (item.checked == true) {
+                                    val color = if (item.enabled) ink else disabled
+                                    val checkX = position.fromStart(20.dp.toPx())
+                                    val turn = Offset(checkX - 2.dp.toPx(), center + 4.dp.toPx())
+                                    drawLine(color, Offset(checkX - 6.dp.toPx(), center.toFloat()), turn, 1.5.dp.toPx(), StrokeCap.Round)
+                                    drawLine(color, turn, Offset(checkX + 6.dp.toPx(), center - 4.dp.toPx()), 1.5.dp.toPx(), StrokeCap.Round)
+                                }
+                                val label = labels[index]
+                                drawText(label, topLeft = Offset(position.fromStart(labelX.toFloat(), label.size.width),
+                                    center - label.size.height / 2f))
+                                shortcuts[index]?.let { drawText(it, topLeft = Offset(
+                                    position.fromStart(size.width - trailing - it.size.width, it.size.width),
+                                    center - it.size.height / 2f)) }
                             }
                         }
-                        if (item.checked == true) {
-                            val color = if (item.enabled) ink else disabled
-                            val checkX = position.fromStart(20.dp.toPx())
-                            val turn = Offset(checkX - 2.dp.toPx(), center + 4.dp.toPx())
-                            drawLine(color, Offset(checkX - 6.dp.toPx(), center.toFloat()), turn, 1.5.dp.toPx(), StrokeCap.Round)
-                            drawLine(color, turn, Offset(checkX + 6.dp.toPx(), center - 4.dp.toPx()), 1.5.dp.toPx(), StrokeCap.Round)
-                        }
-                        val label = labels[index]
-                        drawText(label, topLeft = Offset(position.fromStart(labelX.toFloat(), label.size.width),
-                            center - label.size.height / 2f))
-                        shortcuts[index]?.let { drawText(it, topLeft = Offset(
-                            position.fromStart(size.width - trailing - it.size.width, it.size.width),
-                            center - it.size.height / 2f)) }
+                        content = raster.snapshot()
+                        lastScroll = scroll
                     }
+                    fun paint(top: Int, bottom: Int) {
+                        raster.draw(width, visible, top, bottom) {
+                            drawWindowsPopupSurface(dark, if (legacyFrame) 0.dp else 8.dp) {
+                                if (!acrylic) drawRect(if (dark) Color(0xff2c2c2c) else Color(0xfffcfcfc))
+                                if (index >= 0) {
+                                    val y = shift + layout.tops[index] - scroll
+                                    val fill = if (dark) Color(0x0fffffff) else Color(0x09000000)
+                                    drawRoundRect(if (pressed == selected) fill.copy(alpha = fill.alpha * .65f) else fill,
+                                        Offset(5.dp.toPx(), y + 2.dp.toPx()), Size(size.width - 10.dp.toPx(), row - 4.dp.toPx()),
+                                        CornerRadius(4.dp.toPx()))
+                                }
+                                drawContext.canvas.nativeCanvas.drawImage(checkNotNull(content), 0f, shift.toFloat())
+                            }
+                        }
+                        raster.present(handle, position.x, position.top(visible), width, visible, true, top, bottom)
+                    }
+                    fun paintRow(i: Int) {
+                        if (i < 0) return
+                        val y = shift + layout.tops[i] - scroll
+                        if (y < visible && y + row > 0) paint(maxOf(0, y), minOf(visible, y + row))
+                    }
+                    if (refresh || visible != lastHeight) paint(0, visible) else {
+                        if (lastIndex != index) paintRow(lastIndex)
+                        paintRow(index)
+                    }
+                    lastHeight = visible
+                    lastIndex = index
                 }
+            } finally {
+                content?.close()
             }
-            val pixels = IntArray(width * visible)
-            bitmap.readPixels(pixels)
-            NativeWindow.drawPopup(handle, position.x, position.top(visible), width, visible, pixels, menu = true)
         }
     }
 }

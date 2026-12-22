@@ -6,6 +6,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import io.github.composefluent.window.CaptionHitTest
+import io.github.composefluent.window.NativeWindow
 import java.awt.EventQueue
 
 internal class WindowCallbacks(
@@ -56,16 +57,47 @@ internal class WindowCallbacks(
     }
 
     @JvmField @Volatile var rtl = false
+    // Only layout callbacks on the EDT publish geometry. The window thread
+    // copies the rectangles on demand once per revision, never per mouse move.
+    @JvmField @Volatile var hitRevision = 1
     @Volatile var caption = Rect.Zero
+        set(value) { if (field != value) { field = value; hitRevision++ } }
     @Volatile var minimize = Rect.Zero
+        set(value) { if (field != value) { field = value; hitRevision++ } }
     @Volatile var maximize = Rect.Zero
+        set(value) { if (field != value) { field = value; hitRevision++ } }
     @Volatile var close = Rect.Zero
+        set(value) { if (field != value) { field = value; hitRevision++ } }
     @Volatile var controls = Rect.Zero
+        set(value) { if (field != value) { field = value; hitRevision++ } }
     @Volatile var captionHitTest: (Offset) -> CaptionHitTest = { CaptionHitTest.Auto }
     val regions = CaptionRegions()
 
     // Called by the AWT native window procedure. Never wait for the EDT here.
-    fun colorsChanged() = onColorsChanged()
+    @Volatile private var settings: IntArray? = null
+    fun tooltipSettings(): IntArray = settings ?: NativeWindow.tooltipSettings().also { settings = it }
+
+    fun colorsChanged() {
+        settings = null
+        onColorsChanged()
+    }
+
+    // Match the HitRect ordering in windows.c.
+    fun hitGeometry(): FloatArray {
+        val result = FloatArray(20)
+        fun put(index: Int, rect: Rect) {
+            result[index] = rect.left
+            result[index + 1] = rect.top
+            result[index + 2] = rect.right
+            result[index + 3] = rect.bottom
+        }
+        put(0, caption)
+        put(4, controls)
+        put(8, minimize)
+        put(12, maximize)
+        put(16, close)
+        return result
+    }
 
     fun hitTest(x: Int, y: Int): Int {
         val point = Offset(x.toFloat(), y.toFloat())

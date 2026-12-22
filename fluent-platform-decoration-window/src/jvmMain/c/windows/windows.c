@@ -12,12 +12,25 @@ static UINT tooltipMessage;
 static UINT menuInputMessage;
 static JavaVM *vm;
 
+enum HitRect { Caption, Controls, Minimize, Maximize, CloseButton, RectCount };
+typedef struct {
+    jfloat bounds[RectCount][4];
+    jint revision;
+    LPARAM point;
+    LONG time;
+    int hit;
+    BOOL forwarded;
+} CaptionHits;
+
 typedef struct {
     HWND frame;
     WNDPROC previous;
     jobject callbacks;
     jmethodID hitTest, colorsChanged, buttonState, captionClick, windowMenu, menuPointer;
-    jfieldID rtl;
+    jfieldID rtl, hitRevision;
+    jmethodID hitGeometry;
+    CaptionHits hits;
+    BOOL menuOpen;
     int button, state, pressed;
     BOOL tracking, snapFlyout;
     LONG originalCaptionStyle;
@@ -46,10 +59,33 @@ static JNIEnv *environment(void) {
     return env;
 }
 
+static BOOL containsPoint(const jfloat r[4], POINT p) {
+    return p.x >= r[0] && p.x < r[2] && p.y >= r[1] && p.y < r[3];
+}
+
+static BOOL refreshHits(JNIEnv *env, Decoration *frame) {
+    CaptionHits *hits = &frame->hits;
+    jint revision = (*env)->GetIntField(env, frame->callbacks, frame->hitRevision);
+    if (revision == hits->revision) return TRUE;
+    jfloatArray rects = (*env)->CallObjectMethod(env, frame->callbacks, frame->hitGeometry);
+    if (rects) {
+        (*env)->GetFloatArrayRegion(env, rects, 0, RectCount * 4, &hits->bounds[0][0]);
+        (*env)->DeleteLocalRef(env, rects);
+    }
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        return FALSE;
+    }
+    if (!rects) return FALSE;
+    hits->revision = revision;
+    return TRUE;
+}
+
 static int hitTest(Decoration *d, LPARAM position) {
     POINT p = { GET_X_LPARAM(position), GET_Y_LPARAM(position) };
     ScreenToClient(d->frame, &p);
-    if (!GetPropW(d->frame, fullScreenProperty) && !IsZoomed(d->frame) &&
+    BOOL fullscreen = GetPropW(d->frame, fullScreenProperty) != NULL;
+    if (!fullscreen && !IsZoomed(d->frame) &&
         (GetWindowLongW(d->frame, GWL_STYLE) & WS_THICKFRAME)) {
         RECT bounds;
         GetClientRect(d->frame, &bounds);
@@ -64,7 +100,18 @@ static int hitTest(Decoration *d, LPARAM position) {
     if (!env || !d->callbacks) return HTCLIENT;
     // Resize grips are frame-relative, Compose hit regions are canvas-relative.
     Decoration *frame = GetPropW(d->frame, property);
-    if (frame && frame->skiaCanvas) MapWindowPoints(d->frame, frame->skiaCanvas, &p, 1);
+    if (!frame || !frame->callbacks || frame->menuOpen) return HTCLIENT;
+    if (frame->skiaCanvas) MapWindowPoints(d->frame, frame->skiaCanvas, &p, 1);
+    // Fullscreen also observes the one-pixel edge and pointer departure.
+    // Keep those transitions, custom policies and Auto hit testing in Kotlin.
+    if (!fullscreen && refreshHits(env, frame)) {
+        const jfloat (*bounds)[4] = frame->hits.bounds;
+        if (!containsPoint(bounds[Caption], p)) return HTCLIENT;
+        if (containsPoint(bounds[Minimize], p)) return HTMINBUTTON;
+        if (containsPoint(bounds[Maximize], p)) return HTMAXBUTTON;
+        if (containsPoint(bounds[CloseButton], p)) return HTCLOSE;
+        if (containsPoint(bounds[Controls], p)) return HTCLIENT;
+    }
     int hit = (*env)->CallIntMethod(env, d->callbacks, d->hitTest, p.x, p.y);
     if (!(*env)->ExceptionCheck(env)) return hit;
     (*env)->ExceptionClear(env);
@@ -261,6 +308,7 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (msg == detachMessage) return 0;
     } else if (d->callbacks) {
         if (hwnd == d->frame && msg == menuInputMessage) {
+            d->menuOpen = wp != 0;
             menuInput(d, wp != 0);
             if (!wp) closeCaptionPopup(&d->menuPopup);
             return 0;
@@ -351,9 +399,22 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 GetClientRect(hwnd, &client);
                 if (!PtInRect(&client, point)) return DefWindowProcW(hwnd, msg, wp, lp);
             }
-            int hit = hitTest(d, lp);
-            // Let the frame handle dragging and resizing through the Skia canvas.
-            if (hwnd != d->frame && hit != HTCLIENT) return HTTRANSPARENT;
+            Decoration *frame = hwnd == d->frame ? d : GetPropW(d->frame, property);
+            if (!frame) return HTCLIENT;
+            CaptionHits *hits = &frame->hits;
+            // The canvas and frame see the same mouse message after HTTRANSPARENT.
+            // Consume that answer once. Never cache an Auto result across input events.
+            LONG time = GetMessageTime();
+            BOOL reuse = hwnd == d->frame && hits->forwarded && hits->point == lp && hits->time == time;
+            hits->forwarded = FALSE;
+            int hit = reuse ? hits->hit : hitTest(d, lp);
+            hits->point = lp;
+            hits->time = time;
+            hits->hit = hit;
+            if (hwnd != d->frame && hit != HTCLIENT) {
+                hits->forwarded = TRUE;
+                return HTTRANSPARENT;
+            }
             // Standard caption hit codes also start the system's classic tooltip.
             // Expose only the one the shell needs to open Snap Layouts.
             if (isCaptionButton(hit) && !(hit == HTMAXBUTTON && d->snapFlyout)) return HTOBJECT;
@@ -363,7 +424,8 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         // hover or capture. Keep the original action through button release.
         if (hwnd == d->frame && wp == HTOBJECT &&
             (msg == WM_NCMOUSEMOVE || msg == WM_NCLBUTTONDOWN || msg == WM_NCLBUTTONDBLCLK)) {
-            int button = hitTest(d, lp);
+            int button = msg == WM_NCMOUSEMOVE && d->hits.point == lp && d->hits.time == GetMessageTime()
+                ? d->hits.hit : hitTest(d, lp);
             if (!isCaptionButton(button)) return 0;
             wp = button;
         }
@@ -539,13 +601,16 @@ JNIEXPORT jboolean JNICALL Java_io_github_composefluent_window_NativeWindow_inst
     Decoration d = { .frame = hwnd, .callbacks = callbacks,
         .snapFlyout = !usesLegacyFrame(hwnd) && snapFlyoutEnabled(),
         .hitTest = (*env)->GetMethodID(env, type, "hitTest", "(II)I"),
+        .hitRevision = (*env)->GetFieldID(env, type, "hitRevision", "I"),
+        .hitGeometry = (*env)->GetMethodID(env, type, "hitGeometry", "()[F"),
         .rtl = (*env)->GetFieldID(env, type, "rtl", "Z"),
         .buttonState = (*env)->GetMethodID(env, type, "buttonState", "(II)V"),
         .captionClick = (*env)->GetMethodID(env, type, "captionClick", "(I)V"),
         .windowMenu = (*env)->GetMethodID(env, type, "windowMenu", "([IZ[Ljava/lang/String;I)Z"),
         .menuPointer = (*env)->GetMethodID(env, type, "menuPointer", "(III)V"),
         .colorsChanged = (*env)->GetMethodID(env, type, "colorsChanged", "()V") };
-    if (!d.rtl || !d.hitTest || !d.buttonState || !d.captionClick || !d.windowMenu || !d.menuPointer ||
+    if (!d.rtl || !d.hitTest || !d.hitRevision || !d.hitGeometry ||
+        !d.buttonState || !d.captionClick || !d.windowMenu || !d.menuPointer ||
         !d.colorsChanged || !attach(hwnd, (LPARAM)&d)) return JNI_FALSE;
     LONG style = GetWindowLongW(hwnd, GWL_STYLE);
     // Keep the sizing and maximize styles for Snap, suppress the native caption buttons.

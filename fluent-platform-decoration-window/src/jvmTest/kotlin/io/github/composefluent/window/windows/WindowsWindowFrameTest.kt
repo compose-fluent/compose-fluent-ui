@@ -40,6 +40,40 @@ import kotlin.test.assertTrue
 
 class WindowsWindowFrameTest {
     @Test
+    fun popupRasterPreservesCachedContentAndClearsOnlyDirtyRows() {
+        PopupRaster(64, 40, Density(1f), LayoutDirection.Ltr).use { raster ->
+            raster.draw { drawRect(androidx.compose.ui.graphics.Color.Red) }
+            raster.snapshot().use { original ->
+                raster.draw(w = 32, h = 36, top = 8, bottom = 16) {}
+                raster.snapshot().use { updated ->
+                    checkNotNull(updated.peekPixels()).use { pixels ->
+                        assertEquals(org.jetbrains.skia.ColorType.BGRA_8888, pixels.info.colorType)
+                        assertEquals(org.jetbrains.skia.ColorAlphaType.PREMUL, pixels.info.colorAlphaType)
+                        assertEquals(0, pixels.getColor(12, 8))
+                        assertEquals(0xffff0000.toInt(), pixels.getColor(12, 7))
+                        assertEquals(0xffff0000.toInt(), pixels.getColor(12, 16))
+                        assertEquals(0xffff0000.toInt(), pixels.getColor(32, 10))
+                    }
+                }
+                checkNotNull(original.peekPixels()).use { assertEquals(0xffff0000.toInt(), it.getColor(12, 8)) }
+            }
+        }
+    }
+
+    @Test
+    fun nativeCaptionBoundsInvalidateOnlyWhenGeometryChanges() {
+        callbacks.close = Rect(20f, 0f, 66f, 32f)
+        val revision = callbacks.hitRevision
+        callbacks.close = Rect(20f, 0f, 66f, 32f)
+        assertEquals(revision, callbacks.hitRevision)
+        val bounds = callbacks.hitGeometry()
+        callbacks.close = Rect.Zero
+        assertTrue(revision != callbacks.hitRevision)
+        assertEquals(listOf(20f, 0f, 66f, 32f), bounds.takeLast(4))
+        assertEquals(List(4) { 0f }, callbacks.hitGeometry().takeLast(4))
+    }
+
+    @Test
     fun tooltipClearsBothTheButtonAndThePointer() {
         val work = IntRect(0, 0, 1920, 1040)
         val size = IntSize(100, 32)
@@ -291,8 +325,13 @@ class WindowsWindowFrameTest {
     @Test
     fun fullScreenInsetsTrackTheSlideAtFractionalScale() {
         val density = Density(1.25f)
+        var progress = 0f
+        val geometry = CaptionGeometry(density, 48.dp) { progress }
+        val bar = geometry.windowInsets
+        val buttons = geometry.buttonInsets
         for (step in 0..10) {
-            val geometry = CaptionGeometry(density, 48.dp, step / 10f)
+            progress = step / 10f
+            assertTrue(bar === geometry.windowInsets && buttons === geometry.buttonInsets)
             assertEquals(step * 6, geometry.windowInsets.getTop(density))
             assertEquals(geometry.offset + 60, geometry.windowInsets.getTop(density))
             assertEquals((step * 6 - 20).coerceAtLeast(0), geometry.buttonInsets.getTop(density))

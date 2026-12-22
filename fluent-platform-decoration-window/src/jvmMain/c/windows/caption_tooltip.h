@@ -160,30 +160,24 @@ JNIEXPORT jboolean JNICALL Java_io_github_composefluent_window_NativeWindow_prep
 }
 
 JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_drawPopup(
-    JNIEnv *env, jobject self, jlong handle, jint x, jint y, jint width, jint height, jintArray pixels, jboolean menu) {
+    JNIEnv *env, jobject self, jlong handle, jint x, jint y, jint width, jint height,
+    jlong pixels, jint stride, jboolean menu, jint top, jint bottom) {
     HWND owner = (HWND)(intptr_t)handle;
-    if (width <= 0 || height <= 0 || (jlong)width * height != (*env)->GetArrayLength(env, pixels)) return;
+    if (!pixels || width <= 0 || stride % 4 || width > stride / 4 ||
+        top < 0 || bottom > height || bottom <= top) return;
     HWND tip = (HWND)SendMessageW(owner, tooltipMessage, menu ? 2 : 1, 0);
     if (!tip || IsIconic(owner) || !IsWindowVisible(owner)) return;
     UINT flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
     if (IsWindowVisible(tip)) flags |= SWP_NOZORDER;
-    SetWindowPos(tip, HWND_TOP, x, y, width, height, flags);
+    if (!top && bottom == height) SetWindowPos(tip, HWND_TOP, x, y, width, height, flags);
     HDC dc = GetDC(tip);
     if (!dc) return;
+    int rows = bottom - top;
     BITMAPINFO info = { .bmiHeader = {
-        .biSize = sizeof(BITMAPINFOHEADER), .biWidth = width, .biHeight = -height,
+        .biSize = sizeof(BITMAPINFOHEADER), .biWidth = stride / 4, .biHeight = -rows,
         .biPlanes = 1, .biBitCount = 32, .biCompression = BI_RGB
     }};
-    jint *data = (*env)->GetIntArrayElements(env, pixels, NULL);
-    if (data) {
-        // Compose readPixels produces straight ARGB. DWM consumes premultiplied BGRA.
-        for (int i = 0; i < width * height; i++) {
-            DWORD c = data[i], a = c >> 24;
-            if (a != 255) data[i] = (a << 24) | (((c >> 16 & 255) * a / 255) << 16) |
-                (((c >> 8 & 255) * a / 255) << 8) | ((c & 255) * a / 255);
-        }
-        SetDIBitsToDevice(dc, 0, 0, width, height, 0, 0, 0, height, data, &info, DIB_RGB_COLORS);
-        (*env)->ReleaseIntArrayElements(env, pixels, data, JNI_ABORT);
-    }
+    const BYTE *data = (const BYTE *)(intptr_t)pixels + (size_t)top * stride;
+    SetDIBitsToDevice(dc, 0, top, width, rows, 0, 0, 0, rows, data, &info, DIB_RGB_COLORS);
     ReleaseDC(tip, dc);
 }

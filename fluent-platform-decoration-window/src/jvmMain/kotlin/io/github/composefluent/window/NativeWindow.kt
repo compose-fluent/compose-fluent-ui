@@ -19,7 +19,8 @@ internal object NativeWindow {
     external fun tooltipSettings(): IntArray
     external fun tooltipScreenInfo(handle: Long): IntArray?
     external fun preparePopup(handle: Long, darkMode: Boolean, menu: Boolean = false): Boolean
-    external fun drawPopup(handle: Long, x: Int, y: Int, width: Int, height: Int, pixels: IntArray, menu: Boolean = false)
+    external fun drawPopup(handle: Long, x: Int, y: Int, width: Int, height: Int,
+                           pixels: Long, stride: Int, menu: Boolean, top: Int, bottom: Int)
     external fun hideTooltip(handle: Long)
     external fun popupOpacity(handle: Long, alpha: Int, menu: Boolean = false)
     external fun needsTopBorder(handle: Long): Boolean
@@ -28,7 +29,7 @@ internal object NativeWindow {
     external fun hideCaptionFill(handle: Long)
 
     // macOS
-    external fun colorRevision(): Int
+    external fun observeMacColors(listener: Runnable)
     external fun setMacBackdrop(handle: Long, material: Int, dark: Boolean): Boolean
     external fun macButtonsOnRight(): Boolean
 }

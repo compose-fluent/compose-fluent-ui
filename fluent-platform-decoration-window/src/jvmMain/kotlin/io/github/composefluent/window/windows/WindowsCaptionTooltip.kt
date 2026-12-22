@@ -6,11 +6,7 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.*
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
@@ -121,7 +117,7 @@ internal fun WindowsCaptionTooltip(
             hide()
             return@LaunchedEffect
         }
-        val (hover, seconds, snap, motion) = NativeWindow.tooltipSettings()
+        val (hover, seconds, snap, motion) = callbacks.tooltipSettings()
         placement.animate = motion != 0
         val snapTarget = action.usesSnapFlyout(legacyFrame, snap != 0)
         // Never open over Snap. An already visible tip may pass through this button.
@@ -157,37 +153,35 @@ internal fun WindowsCaptionTooltip(
         }
         val start = placement.anchor
         val initialWidth = placement.width
-        val scope = CanvasDrawScope()
-        fun draw(progress: Float) {
-            val anchor = lerp(start, target, progress)
-            val w = (initialWidth + (width - initialWidth) * progress).roundToInt()
-            val bitmap = ImageBitmap(w, height)
-            scope.draw(density, direction, Canvas(bitmap), Size(w.toFloat(), height.toFloat())) {
-                drawWindowsPopupSurface(dark, if (legacyFrame) 0.dp else 4.dp) {
-                    if (!acrylic) drawRect(fill)
-                    drawText(text, topLeft = Offset((w - text.size.width) / 2f, 7.dp.roundToPx().toFloat()))
+        PopupRaster(maxOf(initialWidth, width), height, density, direction).use { raster ->
+            fun draw(progress: Float) {
+                val anchor = lerp(start, target, progress)
+                val w = (initialWidth + (width - initialWidth) * progress).roundToInt()
+                raster.draw(w, height) {
+                    drawWindowsPopupSurface(dark, if (legacyFrame) 0.dp else 4.dp) {
+                        if (!acrylic) drawRect(fill)
+                        drawText(text, topLeft = Offset((w - text.size.width) / 2f, 7.dp.roundToPx().toFloat()))
+                    }
                 }
+                raster.present(handle, anchor.x, anchor.y, w, height, menu = false)
+                placement.anchor = anchor
+                placement.width = w
             }
-            val pixels = IntArray(w * height)
-            bitmap.readPixels(pixels)
-            NativeWindow.drawPopup(handle, anchor.x, anchor.y, w, height, pixels)
-            placement.anchor = anchor
-            placement.width = w
-        }
-        if (!placement.animate) {
-            opacity(1f)
-            draw(1f)
-        } else if (initialWidth == 0) {
-            opacity(0f)
-            draw(1f)
-            animate(0f, 1f, animationSpec = tween(150, easing = LinearEasing)) { alpha, _ -> opacity(alpha) }
-        } else {
-            // Cancellation leaves the last rendered position and width for the next button.
-            val fromAlpha = placement.opacity
-            animate(0f, 1f, animationSpec = tween(250, easing = LinearEasing)) { fraction, _ ->
-                val alpha = captionSlideOpacity(fromAlpha, fraction, snapTarget)
-                if (placement.opacity != alpha) opacity(alpha)
-                draw(CaptionSlideEasing.transform(fraction))
+            if (!placement.animate) {
+                opacity(1f)
+                draw(1f)
+            } else if (initialWidth == 0) {
+                opacity(0f)
+                draw(1f)
+                animate(0f, 1f, animationSpec = tween(150, easing = LinearEasing)) { alpha, _ -> opacity(alpha) }
+            } else {
+                // Cancellation leaves the last rendered position and width for the next button.
+                val fromAlpha = placement.opacity
+                animate(0f, 1f, animationSpec = tween(250, easing = LinearEasing)) { fraction, _ ->
+                    val alpha = captionSlideOpacity(fromAlpha, fraction, snapTarget)
+                    if (placement.opacity != alpha) opacity(alpha)
+                    draw(CaptionSlideEasing.transform(fraction))
+                }
             }
         }
         if (!snapTarget) delay(seconds * 1000L)

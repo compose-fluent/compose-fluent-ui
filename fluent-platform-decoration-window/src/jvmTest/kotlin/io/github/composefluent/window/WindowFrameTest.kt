@@ -1,6 +1,8 @@
 package io.github.composefluent.window
 
 import androidx.compose.ui.awt.ComposeWindow
+import io.github.composefluent.window.macos.MacColorNotifications
+import io.github.composefluent.window.macos.macColorNotifications
 import io.github.composefluent.window.windows.LayoutHitTestOwner
 import io.github.composefluent.window.windows.WindowCallbacks
 import java.awt.EventQueue
@@ -34,7 +36,7 @@ class WindowFrameTest {
         val os = System.getProperty("os.name")
         if (os.startsWith("Mac")) {
             assertTrue(NativeWindow.loaded)
-            NativeWindow.colorRevision()
+            macColorNotifications.subscribe {}.invoke()
             return
         }
         if (!os.startsWith("Windows") || GraphicsEnvironment.isHeadless()) return
@@ -60,5 +62,18 @@ class WindowFrameTest {
                 frame.dispose()
             }
         }
+    }
+
+    @Test
+    fun colorNotificationsCoalesceAndRespectWindowDisposal() {
+        val notifications = MacColorNotifications()
+        var calls = 0
+        EventQueue.invokeAndWait {
+            notifications.subscribe { calls++ }
+            val remove = notifications.subscribe { calls += 10 }
+            repeat(5) { notifications.run() }
+            remove()
+        }
+        EventQueue.invokeAndWait { assertEquals(1, calls) }
     }
 }

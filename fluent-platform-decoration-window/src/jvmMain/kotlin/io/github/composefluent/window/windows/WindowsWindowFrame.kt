@@ -138,14 +138,13 @@ internal fun FrameWindowScope.WindowsWindowFrame(
     ) {
         val menu = callbacks.menu
         Box(if (isFullScreen) Modifier.fillMaxSize() else Modifier) {
-            val progress = when {
-                isFullScreen -> animateFloatAsState(if (overlay.visible) 1f else 0f, tween(160)).value
-                installed -> 1f
-                else -> 0f
+            val slide = if (isFullScreen) animateFloatAsState(if (overlay.visible) 1f else 0f, tween(160)) else null
+            val geometry = remember(density, captionBarHeight, slide, installed) {
+                CaptionGeometry(density, captionBarHeight) { slide?.value ?: if (installed) 1f else 0f }
             }
-            val geometry = CaptionGeometry(LocalDensity.current, captionBarHeight, progress)
+            val showCaption by remember(geometry) { derivedStateOf { geometry.visibleHeight > 0 } }
             content(geometry.windowInsets, geometry.buttonInsets)
-            if (geometry.visibleHeight == 0) return@Box
+            if (!showCaption) return@Box
             val barModifier = if (isFullScreen) {
                 Modifier.offset { IntOffset(0, geometry.offset) }
             } else {
@@ -197,6 +196,7 @@ internal fun FrameWindowScope.WindowsWindowFrame(
                         }
                     }
                     WindowsWindowMenu(menu, model, handle, style.font, darkMode, legacyFrame,
+                        motion = callbacks.tooltipSettings()[3] != 0,
                         onDismiss = { callbacks.menu = null }) { item ->
                         callbacks.menu = null
                         when (val command = item.command) {
