@@ -3,7 +3,9 @@ package io.github.composefluent.shades
 import android.os.Build
 import android.util.TypedValue
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import io.github.composefluent.ExperimentalFluentApi
@@ -15,10 +17,15 @@ internal actual fun systemShades(): Shades {
     val accent = if (Build.VERSION.SDK_INT >= 31) {
         colorResource(android.R.color.system_accent1_500)
     } else {
-        val value = TypedValue()
-        if (LocalContext.current.theme.resolveAttribute(android.R.attr.colorAccent, value, true)) {
-            if (value.resourceId != 0) colorResource(value.resourceId) else Color(value.data)
-        } else Color.Unspecified
+        val theme = LocalContext.current.theme
+        val value = remember(theme, LocalConfiguration.current) {
+            TypedValue().takeIf { theme.resolveAttribute(android.R.attr.colorAccent, it, true) }
+        }
+        when {
+            value == null -> Color.Unspecified
+            value.resourceId != 0 -> colorResource(value.resourceId)
+            else -> Color(value.data)
+        }
     }
     return rememberShades(accent)
 }

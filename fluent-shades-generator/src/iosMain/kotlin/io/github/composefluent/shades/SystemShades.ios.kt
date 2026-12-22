@@ -1,6 +1,7 @@
 package io.github.composefluent.shades
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.uikit.LocalUIViewController
 import io.github.composefluent.ExperimentalFluentApi
@@ -16,13 +17,15 @@ import kotlinx.cinterop.value
 @Composable
 internal actual fun systemShades(): Shades {
     val tint = LocalUIViewController.current.view.tintColor
-    val accent = memScoped {
-        val red = alloc<DoubleVar>()
-        val green = alloc<DoubleVar>()
-        val blue = alloc<DoubleVar>()
-        if (tint.getRed(red.ptr, green.ptr, blue.ptr, null)) {
-            Color(red.value.toFloat(), green.value.toFloat(), blue.value.toFloat())
-        } else Color.Unspecified
+    val accent = remember(tint) {
+        memScoped {
+            val red = alloc<DoubleVar>()
+            val green = alloc<DoubleVar>()
+            val blue = alloc<DoubleVar>()
+            if (tint.getRed(red.ptr, green.ptr, blue.ptr, null)) {
+                Color(red.value.toFloat(), green.value.toFloat(), blue.value.toFloat())
+            } else Color.Unspecified
+        }
     }
     return rememberShades(accent)
 }
