@@ -6,7 +6,6 @@ ksp = "2.3.12"
 compose = "1.13.0"
 androidGradlePlugin = "9.5.3"
 androidBuildTools = "31.7.2"
-windowStyler = "0.3.3-SNAPSHOT"
 highlights = "1.0.0"
 kotlinx-datetime = "0.8.0"
 buildKonfig = "0.22.0"
@@ -35,7 +34,6 @@ google-guava = "com.google.guava:guava:33.2.1-jre"
 squareup-kotlinpoet = "com.squareup:kotlinpoet:2.1.0"
 android-tools-common = { module = "com.android.tools:common", version.ref = "androidBuildTools" }
 android-tools-sdk-common = { module = "com.android.tools:sdk-common", version.ref = "androidBuildTools" }
-window-styler = { module = "com.mayakapps.compose:window-styler", version.ref = "windowStyler" }
 highlights = { module = "dev.snipme:highlights", version.ref = "highlights" }
 
 [plugins]
