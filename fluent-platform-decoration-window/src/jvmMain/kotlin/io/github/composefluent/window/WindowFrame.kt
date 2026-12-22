@@ -62,7 +62,7 @@ internal object NativeWindow {
     external fun clearFrameRow(handle: Long)
     external fun hideCaptionFill(handle: Long)
     external fun colorRevision(): Int
-    external fun setMacBackdrop(handle: Long, enabled: Boolean, dark: Boolean): Boolean
+    external fun setMacBackdrop(handle: Long, material: Int, dark: Boolean): Boolean
     external fun macButtonsOnRight(): Boolean
 }
 
@@ -161,7 +161,7 @@ fun FrameWindowScope.WindowFrame(
     windowsBackdropFallbackColor: Color = if (darkMode) Color(0xFF202020) else Color(0xFFF3F3F3),
     isFullScreen: Boolean = state.placement == WindowPlacement.Fullscreen,
     onExitFullScreenClick: () -> Unit = { state.placement = WindowPlacement.Floating },
-    macBackdrop: Boolean = false,
+    macBackdrop: MacOSBackdrop = MacOSBackdrop.None,
     windowContextMenu: (WindowContextMenuScope.() -> Unit)? = null,
     content: @Composable (windowInset: WindowInsets, captionBarInset: WindowInsets) -> Unit
 ) {
@@ -200,7 +200,9 @@ fun FrameWindowScope.WindowFrame(
                 }
             }
         }
-        val backdrop = macBackdrop && NativeWindow.loaded && rememberMacBackdrop(window, darkMode)
+        val backdrop = if (NativeWindow.loaded && macBackdrop != MacOSBackdrop.None) {
+            rememberMacBackdrop(window, macBackdrop, darkMode)
+        } else MacOSBackdrop.None
         // Gallery also supplies a Windows-only F11 flag. AppKit fullscreen is independent.
         val fullscreen = isFullScreen || state.placement == WindowPlacement.Fullscreen
         CompositionLocalProvider(LocalMacBackdrop provides backdrop) {

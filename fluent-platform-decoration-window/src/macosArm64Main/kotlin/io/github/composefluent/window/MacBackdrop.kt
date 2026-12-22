@@ -20,22 +20,24 @@ import platform.AppKit.NSView
 import platform.AppKit.NSViewHeightSizable
 import platform.AppKit.NSViewWidthSizable
 import platform.AppKit.NSVisualEffectBlendingMode
-import platform.AppKit.NSVisualEffectMaterialSidebar
 import platform.AppKit.NSVisualEffectState
 import platform.AppKit.NSVisualEffectView
 
 /**
- * Installs the sidebar material and clears Skiko's opaque frame before content is drawn.
+ * Installs the selected AppKit material and clears Skiko's opaque frame before content is drawn.
  * Call this before a blur source that records its children, instead of enabling
  * [WindowFrame]'s inline backdrop inside the recorded content.
  */
 @OptIn(ExperimentalForeignApi::class)
 @Composable
-fun WindowScope.MacBackdrop(darkMode: Boolean = isSystemInDarkTheme()) {
+fun WindowScope.MacBackdrop(
+    darkMode: Boolean = isSystemInDarkTheme(),
+    material: MacOSBackdrop = MacOSBackdrop.Sidebar
+) {
+    if (material == MacOSBackdrop.None) return
     val content = remember(window) { window.contentView } ?: return
     val effect = remember(window) {
         NSVisualEffectView(content.bounds).apply {
-            material = NSVisualEffectMaterialSidebar
             blendingMode = NSVisualEffectBlendingMode.NSVisualEffectBlendingModeBehindWindow
             state = NSVisualEffectState.NSVisualEffectStateActive
             autoresizingMask = NSViewWidthSizable or NSViewHeightSizable
@@ -65,7 +67,8 @@ fun WindowScope.MacBackdrop(darkMode: Boolean = isSystemInDarkTheme()) {
             }
         }
     }
-    LaunchedEffect(effect, darkMode) {
+    LaunchedEffect(effect, material, darkMode) {
+        effect.material = material.nativeValue.toLong()
         effect.appearance = NSAppearance.appearanceNamed(
             if (darkMode) NSAppearanceNameDarkAqua else NSAppearanceNameAqua
         )

@@ -125,7 +125,8 @@ JNIEXPORT jint JNICALL Java_io_github_composefluent_window_NativeWindow_colorRev
 static char effectKey;
 typedef struct {
     NSWindow *window;
-    jboolean enabled, dark, applied;
+    jint material;
+    jboolean dark, applied;
 } Backdrop;
 
 static void updateBackdrop(void *context) {
@@ -142,7 +143,7 @@ static void updateBackdrop(void *context) {
     NSView *content = [window contentView];
     if (![content superview]) return;
     FluentWindowBackdrop *effect = objc_getAssociatedObject(window, &effectKey);
-    if (!request->enabled) {
+    if (request->material < 0) {
         if (effect) {
             [effect removeFromSuperview];
             [window setBackgroundColor:effect->background];
@@ -156,7 +157,6 @@ static void updateBackdrop(void *context) {
         effect = [[FluentWindowBackdrop alloc] initWithFrame:[content frame]];
         if (!effect) return;
         [effect setWantsLayer:1];
-        [effect setMaterial:7]; // NSVisualEffectMaterialSidebar
         [effect setBlendingMode:0]; // BehindWindow
         [effect setState:1]; // Active
         [effect setTranslatesAutoresizingMaskIntoConstraints:0];
@@ -172,6 +172,7 @@ static void updateBackdrop(void *context) {
         effect->layerOpaque = [[content layer] isOpaque];
         [effect release];
     }
+    [effect setMaterial:request->material];
     [effect setAppearance:[NSAppearance appearanceNamed:request->dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua]];
     [window setOpaque:0];
     [window setBackgroundColor:[NSColor clearColor]];
@@ -180,8 +181,8 @@ static void updateBackdrop(void *context) {
 }
 
 JNIEXPORT jboolean JNICALL Java_io_github_composefluent_window_NativeWindow_setMacBackdrop(
-    JNIEnv *env, jobject self, jlong handle, jboolean enabled, jboolean dark) {
-    Backdrop request = { (NSWindow *)handle, enabled, dark, JNI_FALSE };
+    JNIEnv *env, jobject self, jlong handle, jint material, jboolean dark) {
+    Backdrop request = { (NSWindow *)handle, material, dark, JNI_FALSE };
     if (pthread_main_np()) updateBackdrop(&request);
     else dispatch_sync_f(&_dispatch_main_q, &request, updateBackdrop);
     return request.applied;

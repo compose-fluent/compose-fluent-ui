@@ -22,7 +22,7 @@ fun WindowScope.WindowFrame(
     captionBarHeight: Dp,
     foreground: Color,
     leading: (@Composable () -> Unit)? = null,
-    macBackdrop: Boolean = false,
+    macBackdrop: MacOSBackdrop = MacOSBackdrop.None,
     darkMode: Boolean = isSystemInDarkTheme(),
     content: @Composable (windowInset: WindowInsets, captionBarInset: WindowInsets) -> Unit
 ) {
@@ -57,7 +57,7 @@ fun WindowScope.WindowFrame(
         }
     }
 
-    if (macBackdrop) MacBackdrop(darkMode)
+    MacBackdrop(darkMode, macBackdrop)
     MacTitleBarFrame(
         fullscreen = isFullScreen.value,
         foreground = foreground,

@@ -7,24 +7,29 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.awt.Color
 
-/** True when the window has an active AppKit sidebar material behind Compose. */
-val LocalMacBackdrop = compositionLocalOf { false }
+/** The active AppKit material, or None when the caller should paint a fallback. */
+val LocalMacBackdrop = compositionLocalOf { MacOSBackdrop.None }
 
 @Composable
-internal fun rememberMacBackdrop(window: ComposeWindow, dark: Boolean): Boolean {
-    var active by remember(window) { mutableStateOf(false) }
-    val darkMode by rememberUpdatedState(dark)
+internal fun rememberMacBackdrop(
+    window: ComposeWindow,
+    material: MacOSBackdrop,
+    dark: Boolean
+): MacOSBackdrop {
+    var active by remember(window) { mutableStateOf(MacOSBackdrop.None) }
+    val requested by rememberUpdatedState(material to dark)
     LaunchedEffect(window) {
         val layer = window.findSkiaLayer() ?: return@LaunchedEffect
         val handle = window.windowHandle
         val background = layer.background
         val transparent = layer.transparency
         try {
-            snapshotFlow { darkMode }.collect { isDark ->
+            snapshotFlow { requested }.collect { (backdrop, isDark) ->
                 active = withContext(Dispatchers.IO) {
-                    NativeWindow.setMacBackdrop(handle, true, isDark)
+                    if (NativeWindow.setMacBackdrop(handle, backdrop.nativeValue, isDark)) backdrop
+                    else MacOSBackdrop.None
                 }
-                if (active) {
+                if (active != MacOSBackdrop.None) {
                     layer.background = Color(0, 0, 0, 0)
                     layer.transparency = true
                     window.repaint()
@@ -34,7 +39,7 @@ internal fun rememberMacBackdrop(window: ComposeWindow, dark: Boolean): Boolean 
             layer.background = background
             layer.transparency = transparent
             withContext(NonCancellable + Dispatchers.IO) {
-                NativeWindow.setMacBackdrop(handle, false, false)
+                NativeWindow.setMacBackdrop(handle, MacOSBackdrop.None.nativeValue, false)
             }
         }
     }
