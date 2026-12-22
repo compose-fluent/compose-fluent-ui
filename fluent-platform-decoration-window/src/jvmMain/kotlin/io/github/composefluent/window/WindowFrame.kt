@@ -320,7 +320,7 @@ fun FrameWindowScope.WindowFrame(
                             NativeWindow.menuInput(handle, false)
                         }
                     }
-                    WindowsWindowMenu(menu, model, handle, style.font, darkMode,
+                    WindowsWindowMenu(menu, model, handle, style.font, darkMode, legacyFrame,
                         onDismiss = { callbacks.menu = null }) { item ->
                         callbacks.menu = null
                         when (val command = item.command) {

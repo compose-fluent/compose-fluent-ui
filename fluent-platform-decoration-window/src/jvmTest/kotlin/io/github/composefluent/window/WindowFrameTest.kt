@@ -38,18 +38,28 @@ import kotlin.test.assertTrue
 
 class WindowFrameTest {
     @Test
-    fun menuBorderMatchesFlyoutAndClipsContentAtFractionalScales() {
+    fun menuBorderMatchesFlyoutAndClipsContentAtFractionalScales() = checkPopupBorder(8.dp)
+
+    @Test
+    fun tooltipBorderMatchesFlyoutAndClipsContentAtFractionalScales() = checkPopupBorder(4.dp)
+
+    @Test
+    fun windows10PopupHasSquareOpaqueCorners() = checkPopupBorder(0.dp)
+
+    private fun checkPopupBorder(radius: androidx.compose.ui.unit.Dp) {
         for (scale in listOf(1f, 1.25f, 1.5f, 2f, 2.5f, 3f)) {
             for (dark in listOf(false, true)) {
                 val bitmap = ImageBitmap(100, 100)
                 CanvasDrawScope().draw(Density(scale), LayoutDirection.Ltr, Canvas(bitmap), Size(100f, 100f)) {
-                    drawWindowMenuSurface(dark) { drawRect(androidx.compose.ui.graphics.Color.Red) }
+                    drawWindowsPopupSurface(dark, radius) { drawRect(androidx.compose.ui.graphics.Color.Red) }
                 }
                 val pixels = IntArray(100 * 100)
                 bitmap.readPixels(pixels)
                 val edge = kotlin.math.ceil(scale).toInt()
                 val border = if (dark) 0xff242424.toInt() else 0xffd6d6d6.toInt()
-                assertEquals(0, pixels[0])
+                for (corner in listOf(0, 99, 9900, 9999)) {
+                    assertEquals(if (radius == 0.dp) border else 0, pixels[corner])
+                }
                 for (i in 0 until 100) {
                     val expected = if (i in edge until 100 - edge) 0xffff0000.toInt() else border
                     assertEquals(expected, pixels[5000 + i], "horizontal scan, scale=$scale x=$i")
@@ -74,6 +84,33 @@ class WindowFrameTest {
         assertEquals(WindowCommand.Minimize, menu.next(items.first(), 1)?.command)
         assertEquals(WindowCommand.Close, menu.next(items.first(), -1)?.command)
         assertEquals(WindowCommand.Restore, menu.next(items.last(), 1)?.command)
+    }
+
+    @Test
+    fun menuHoverWaitsForFinalGeometryAndRespectsPointerLeave() {
+        val request = WindowMenuRequest(IntOffset.Zero, IntRect.Zero, false, menuLabels, 0b111111)
+        val items = WindowContextMenuScope(request).build(null)
+        for (above in listOf(false, true)) {
+            val menu = WindowMenuState(items, false)
+            menu.hitTest = { _, y -> items[y / 32] }
+            menu.updateReveal(true, if (above) 64 else 0)
+            menu.pointer(10, 5, 0)
+            assertEquals(null, menu.selected)
+            menu.updateReveal(true, if (above) 32 else 0)
+            menu.pointer(10, 37, 0)
+            assertEquals(null, menu.selected)
+            menu.updateReveal(false, 0)
+            assertEquals(items[if (above) 2 else 1], menu.selected)
+            menu.pointer(10, 5, 0)
+            assertEquals(items.first(), menu.selected)
+        }
+        val menu = WindowMenuState(items, false)
+        menu.hitTest = { _, _ -> items.first() }
+        menu.updateReveal(true, 0)
+        menu.pointer(10, 5, 0)
+        menu.pointer(0, 0, 3)
+        menu.updateReveal(false, 0)
+        assertEquals(null, menu.selected)
     }
 
     @Test

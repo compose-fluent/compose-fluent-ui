@@ -245,20 +245,23 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     } else if (d->callbacks) {
         if (hwnd == d->frame && msg == menuInputMessage) {
             menuInput(d, wp != 0);
-            if (!wp && d->menuPopup) ShowWindow(d->menuPopup, SW_HIDE);
+            if (!wp) closeCaptionPopup(&d->menuPopup);
             return 0;
         }
         if (hwnd == d->frame && msg == tooltipMessage) {
-            if (wp == 2) {
-                if (!d->menuPopup) d->menuPopup = createCaptionPopup(hwnd, TRUE);
-                return (LRESULT)d->menuPopup;
-            }
             if (!wp) {
-                if (d->tooltip) ShowWindow(d->tooltip, SW_HIDE);
+                closeCaptionPopup(&d->tooltip);
                 return 0;
             }
-            if (!d->tooltip) d->tooltip = createCaptionPopup(hwnd, FALSE);
-            return (LRESULT)d->tooltip;
+            // Only preparePopup creates a window. Late animation frames must not reopen it.
+            HWND *slot = wp == 2 ? &d->menuPopup : &d->tooltip;
+            if (lp && !*slot && !IsIconic(hwnd)) *slot = createCaptionPopup(hwnd, wp == 2);
+            return (LRESULT)*slot;
+        }
+        // A minimized owner can restore a visible owned popup without a mouse-leave event.
+        if (hwnd == d->frame && d->tooltip && (msg == WM_SIZE || msg == WM_MOVE ||
+            (msg == WM_SHOWWINDOW && !wp) || (msg == WM_ACTIVATE && LOWORD(wp) == WA_INACTIVE))) {
+            closeCaptionPopup(&d->tooltip);
         }
         if (hwnd == d->frame && msg == WM_SIZE) {
             BOOL restoring = d->minimized && wp == SIZE_RESTORED;
@@ -460,9 +463,7 @@ JNIEXPORT jboolean JNICALL Java_io_github_composefluent_window_NativeWindow_setB
 
 JNIEXPORT jboolean JNICALL Java_io_github_composefluent_window_NativeWindow_needsTopBorder(
     JNIEnv *env, jobject self, jlong handle) {
-    // DWMWA_VISIBLE_FRAME_BORDER_THICKNESS is available starting with Windows 11.
-    UINT thickness;
-    return FAILED(DwmGetWindowAttribute((HWND)(intptr_t)handle, 37, &thickness, sizeof(thickness)));
+    return usesLegacyFrame((HWND)(intptr_t)handle);
 }
 
 JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_hideCaptionFill(

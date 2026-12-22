@@ -10,17 +10,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalDensity
@@ -33,7 +28,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
-import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 // Keep this order in sync with windowCommands in windows.c.
@@ -94,6 +88,15 @@ internal class WindowMenuState(val items: List<WindowMenuItem>, keyboard: Boolea
     var closing by mutableStateOf(false)
     var command: WindowMenuItem? = null
     var hitTest: (Int, Int) -> WindowMenuItem? = { _, _ -> null }
+    private var revealing = false
+    private var topOffset = 0
+    private var pendingHover: IntOffset? = null
+
+    fun updateReveal(inProgress: Boolean, offsetFromFinalTop: Int) {
+        revealing = inProgress
+        topOffset = offsetFromFinalTop
+        if (!revealing) pendingHover?.let { pointer(it.x, it.y, 0) }
+    }
 
     fun mnemonic(key: Char) = items.firstOrNull {
         it.enabled && it.mnemonic?.uppercaseChar() == key.uppercaseChar()
@@ -110,6 +113,13 @@ internal class WindowMenuState(val items: List<WindowMenuItem>, keyboard: Boolea
 
     fun pointer(x: Int, y: Int, action: Int) {
         if (closing) return
+        // Resizing the popup generates mouse moves even under a stationary cursor.
+        // Defer only hover, keeping the cursor relative to the fully opened menu.
+        if (action == 0 && revealing) {
+            pendingHover = IntOffset(x, y + topOffset)
+            return
+        }
+        pendingHover = null
         if (action == 4 || action == 5) {
             layout?.wheel(if (action == 4) -1 else 1)
             selected = null
@@ -135,6 +145,7 @@ internal class WindowMenuState(val items: List<WindowMenuItem>, keyboard: Boolea
 
     fun key(event: KeyEvent): Boolean {
         if (event.type != KeyEventType.KeyDown || closing) return true
+        pendingHover = null
         when (event.key) {
             Key.Escape -> dismiss()
             Key.F4 -> if (event.isAltPressed) items.firstOrNull { it.command == WindowCommand.Close }?.let(::dismiss)
@@ -161,30 +172,6 @@ internal class WindowMenuPosition(point: IntOffset, work: IntRect, val size: Int
     fun contentOffset(visibleHeight: Int) = if (above) 0 else visibleHeight - size.height
 }
 
-// Match Flyout's InnerBorderEdge geometry without depending on :fluent.
-// DWM supplies the acrylic behind the bitmap, so the rim must mask it completely.
-internal fun DrawScope.drawWindowMenuSurface(dark: Boolean, content: DrawScope.() -> Unit) {
-    val edge = ceil(1.dp.toPx())
-    val radius = 8.dp.toPx()
-    val outline = if (dark) Color(0xff242424) else Color(0xffd6d6d6)
-    if (size.minDimension <= 2 * edge) {
-        // The reveal animation starts with a single scanline.
-        drawRoundRect(outline, cornerRadius = CornerRadius(radius))
-        return
-    }
-    val inner = Path().apply {
-        addRoundRect(RoundRect(edge, edge, size.width - edge, size.height - edge, CornerRadius(radius - edge)))
-    }
-    clipPath(inner, block = content)
-    drawRoundRect(
-        color = outline,
-        topLeft = Offset(edge / 2, edge / 2),
-        size = Size(size.width - edge, size.height - edge),
-        cornerRadius = CornerRadius(radius - edge / 2),
-        style = Stroke(width = edge)
-    )
-}
-
 @Composable
 internal fun WindowsWindowMenu(
     request: WindowMenuRequest,
@@ -192,6 +179,7 @@ internal fun WindowsWindowMenu(
     handle: Long,
     font: FontFamily?,
     dark: Boolean,
+    legacyFrame: Boolean,
     onDismiss: () -> Unit,
     onCommand: (WindowMenuItem) -> Unit
 ) {
@@ -218,7 +206,7 @@ internal fun WindowsWindowMenu(
             reveal.animateTo(1f, tween(250, easing = CubicBezierEasing(0f, 0f, 0f, 1f)))
         }
     }
-    LaunchedEffect(handle, menu, dark, density, font, measurer) {
+    LaunchedEffect(handle, menu, dark, density, font, measurer, legacyFrame) {
         val acrylic = NativeWindow.preparePopup(handle, dark, menu = true)
         NativeWindow.popupOpacity(handle, 255, menu = true)
         val ink = if (dark) Color.White else Color(0xe4000000)
@@ -262,15 +250,17 @@ internal fun WindowsWindowMenu(
         val scope = CanvasDrawScope()
         menu.layout = layout
         snapshotFlow { Triple(reveal.value, menu.selected, menu.pressed) to layout.scroll }.collect { (frame, scroll) ->
-            val (progress, selected, pressed) = frame
+            val (progress, _, pressed) = frame
             val visible = (layout.height * progress).roundToInt().coerceAtLeast(1)
             val offset = position.contentOffset(visible) - scroll
             menu.hitTest = { x, y ->
                 if (x in 0 until width && y in 0 until visible) layout.at(y - offset) else null
             }
+            menu.updateReveal(progress < 1f, position.top(visible) - position.y)
+            val selected = menu.selected
             val bitmap = ImageBitmap(width, visible)
             scope.draw(density, LayoutDirection.Ltr, Canvas(bitmap), Size(width.toFloat(), visible.toFloat())) {
-                drawWindowMenuSurface(dark) {
+                drawWindowsPopupSurface(dark, if (legacyFrame) 0.dp else 8.dp) {
                     if (!acrylic) drawRect(if (dark) Color(0xff2c2c2c) else Color(0xfffcfcfc))
                     entries.forEachIndexed { index, item ->
                         val top = offset + layout.tops[index]

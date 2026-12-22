@@ -1,5 +1,11 @@
 // Included by windows.c. Create and destroy owned popups on the AWT HWND thread.
 static LRESULT CALLBACK captionPopupProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    // Keep the DWM frame for its shadow, with the entire popup as client area.
+    if (msg == WM_NCCALCSIZE && (GetWindowLongW(hwnd, GWL_STYLE) & WS_THICKFRAME)) return 0;
+    if (msg == WM_GETMINMAXINFO) {
+        ((MINMAXINFO *)lp)->ptMinTrackSize = (POINT){1, 1};
+        return 0;
+    }
     if (msg == WM_NCHITTEST)
         return (GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT) ? HTTRANSPARENT : HTCLIENT;
     if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
@@ -28,15 +34,33 @@ static LRESULT CALLBACK captionPopupProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
+static void closeCaptionPopup(HWND *slot) {
+    HWND popup = *slot;
+    *slot = NULL;
+    if (popup) DestroyWindow(popup);
+}
+
+static BOOL usesLegacyFrame(HWND owner) {
+    // DWMWA_VISIBLE_FRAME_BORDER_THICKNESS is available starting with Windows 11.
+    UINT thickness;
+    return FAILED(DwmGetWindowAttribute(owner, 37, &thickness, sizeof(thickness)));
+}
+
 static HWND createCaptionPopup(HWND owner, BOOL menu) {
+    BOOL legacy = usesLegacyFrame(owner);
     WNDCLASSW wc = {
         .lpfnWndProc = captionPopupProc,
         .hInstance = GetModuleHandleW(NULL),
         .lpszClassName = L"ComposeFluent.CaptionPopup"
     };
     if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return NULL;
-    return CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | (menu ? 0 : WS_EX_TRANSPARENT) | WS_EX_LAYERED,
-        wc.lpszClassName, NULL, WS_POPUP, 0, 0, 0, 0, owner, NULL, wc.hInstance, NULL);
+    HWND popup = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | (menu ? 0 : WS_EX_TRANSPARENT) | WS_EX_LAYERED,
+        wc.lpszClassName, NULL, WS_POPUP | (legacy ? WS_THICKFRAME : 0), 0, 0, 0, 0, owner, NULL, wc.hInstance, NULL);
+    if (legacy && popup) {
+        MARGINS frame = {1, 1, 1, 1};
+        DwmExtendFrameIntoClientArea(popup, &frame);
+    }
+    return popup;
 }
 
 JNIEXPORT jstring JNICALL Java_io_github_composefluent_window_NativeWindow_captionString(
@@ -84,7 +108,7 @@ JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_popupOpa
 
 JNIEXPORT jboolean JNICALL Java_io_github_composefluent_window_NativeWindow_preparePopup(
     JNIEnv *env, jobject self, jlong handle, jboolean darkMode, jboolean menu) {
-    HWND tip = (HWND)SendMessageW((HWND)(intptr_t)handle, tooltipMessage, menu ? 2 : 1, 0);
+    HWND tip = (HWND)SendMessageW((HWND)(intptr_t)handle, tooltipMessage, menu ? 2 : 1, TRUE);
     if (!tip) return JNI_FALSE;
     BOOL dark = darkMode;
     DWORD corner = menu ? 2 : 3; // DWMWCP_ROUND / DWMWCP_ROUNDSMALL
