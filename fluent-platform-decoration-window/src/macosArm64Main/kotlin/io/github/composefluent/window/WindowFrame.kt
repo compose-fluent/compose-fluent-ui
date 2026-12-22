@@ -16,6 +16,20 @@ import platform.AppKit.NSWindowWillExitFullScreenNotification
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 
+/**
+ * Draws a title bar alongside the native macOS traffic lights.
+ *
+ * Use the first inset passed to [content] to place content below the title bar.
+ * For content in the bar, use the second inset to avoid the traffic lights on
+ * their physical side. Fullscreen hides the bar and clears both insets.
+ *
+ * [macBackdrop] defaults to [MacOSBackdrop.None]. Pass [MacOSBackdrop.Sidebar]
+ * to match Gallery and leave the Compose background transparent where the
+ * material should be visible. [darkMode] defaults to the system appearance.
+ *
+ * If a blur source such as Haze records this frame, call [MacBackdrop] before
+ * the source and leave [macBackdrop] at [MacOSBackdrop.None].
+ */
 @Composable
 fun WindowScope.WindowFrame(
     title: String,

@@ -1,8 +1,15 @@
 package io.github.composefluent.window
 
 /**
- * AppKit window materials. The values match NSVisualEffectMaterial, not enum ordinals.
- * AppKit controls the resulting appearance and may substitute a blending mode.
+ * AppKit materials for the window background on macOS JVM and Kotlin/Native.
+ *
+ * Pass a value to the `macBackdrop` parameter of `WindowFrame`. [Sidebar] matches the
+ * Gallery window. [None] disables the effect and is the default for `WindowFrame`.
+ * Changing the selected material during recomposition updates the existing window.
+ *
+ * Choose a material by its intended role. AppKit determines the final appearance
+ * and may substitute a blending mode. The enum ordinals are unrelated to the
+ * native `NSVisualEffectMaterial` values.
  */
 enum class MacOSBackdrop(internal val nativeValue: Int) {
     None(-1),

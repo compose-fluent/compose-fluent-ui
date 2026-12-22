@@ -24,9 +24,16 @@ import platform.AppKit.NSVisualEffectState
 import platform.AppKit.NSVisualEffectView
 
 /**
- * Installs the selected AppKit material and clears Skiko's opaque frame before content is drawn.
- * Call this before a blur source that records its children, instead of enabling
- * [WindowFrame]'s inline backdrop inside the recorded content.
+ * Installs an AppKit material beneath the Compose layer on Kotlin/Native and
+ * clears Skiko's opaque frame before the window content draws.
+ *
+ * Call this in the window scope before a blur source such as Haze records its
+ * children. Keep [WindowFrame]'s inline backdrop disabled so the clear operation
+ * stays outside the recorded layer and blurred popups retain their background.
+ *
+ * [material] defaults to [MacOSBackdrop.Sidebar]. Switching to [MacOSBackdrop.None]
+ * removes the effect and stops clearing the frame. [darkMode] follows the system
+ * unless the app supplies its own theme setting.
  */
 @OptIn(ExperimentalForeignApi::class)
 @Composable

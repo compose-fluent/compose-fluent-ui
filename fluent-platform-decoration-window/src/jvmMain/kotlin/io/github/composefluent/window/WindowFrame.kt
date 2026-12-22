@@ -17,13 +17,26 @@ import io.github.composefluent.window.windows.WindowsWindowFrame
 import org.jetbrains.skiko.hostOs
 
 /**
- * Overlay a desktop title bar. The two insets reserve the bar and its system buttons respectively.
- * In Windows fullscreen, [isFullScreen] hides the bar until the pointer reaches the top pixel.
+ * Overlays a title bar on a decorated desktop window. Pass the same [state] and
+ * [onCloseRequest] as the enclosing window. [leading] appears before the icon and title.
+ *
+ * The first inset passed to [content] reserves the full title bar. Use the second
+ * inset for content alongside the window buttons, such as a row of tabs. On macOS
+ * the inset follows the physical location of the traffic lights. Both insets are
+ * zero in macOS fullscreen and on unsupported platforms.
+ *
+ * On Windows, [isFullScreen] hides the bar until the pointer reaches the top pixel.
  * [onExitFullScreenClick] replaces maximize in the overlay. Both insets follow the slide.
- * [leading] supplies application content before the icon and title.
- * [windowContextMenu] replaces the default six-command Windows menu. It is evaluated on each open.
- * On Windows, [captionHitTest] receives window-relative pixels on the native window thread.
+ * [windowContextMenu] replaces the default six-command menu and runs each time it opens.
+ * [captionHitTest] receives window-relative pixels on the native window thread.
  * Keep it fast and non-blocking. Explicit [Modifier.captionHitTest] regions take precedence.
+ *
+ * Set [macBackdrop] or [windowsBackdrop] to request a system material. Both default
+ * to no effect. [darkMode] follows the system unless overridden by the app.
+ * Leave the Compose background transparent where the material should show through.
+ * Inside [content], check [LocalMacBackdrop] and [LocalWindowsBackdrop] to decide
+ * whether to draw an opaque fallback. [windowsBackdropFallbackColor] supplies the
+ * AWT background while a requested Windows material is unavailable.
  */
 @Composable
 fun FrameWindowScope.WindowFrame(
