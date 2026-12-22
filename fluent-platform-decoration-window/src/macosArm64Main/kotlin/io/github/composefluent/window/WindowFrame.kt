@@ -1,5 +1,6 @@
 package io.github.composefluent.window
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -21,6 +22,8 @@ fun WindowScope.WindowFrame(
     captionBarHeight: Dp,
     foreground: Color,
     leading: (@Composable () -> Unit)? = null,
+    macBackdrop: Boolean = false,
+    darkMode: Boolean = isSystemInDarkTheme(),
     content: @Composable (windowInset: WindowInsets, captionBarInset: WindowInsets) -> Unit
 ) {
     val windowManager = remember(window) { WindowManager(window) }
@@ -54,6 +57,7 @@ fun WindowScope.WindowFrame(
         }
     }
 
+    if (macBackdrop) MacBackdrop(darkMode)
     MacTitleBarFrame(
         fullscreen = isFullScreen.value,
         foreground = foreground,

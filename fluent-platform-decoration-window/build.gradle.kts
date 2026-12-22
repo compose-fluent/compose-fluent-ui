@@ -52,7 +52,7 @@ for (arch in listOf("x86_64", "aarch64")) {
             outputs.files(output, checksum)
             doFirst {
                 commandLine(compiler.get(), "cc", "-target", target, "-Os", "-shared",
-                    "-I${jni.get().asFile.parent}", "-I$source", source.file("$os.c"))
+                    "-I${jni.get().asFile.parent}", "-I$source", source.file(if (windows) "windows.c" else "macos.m"))
                 if (windows) args("-s", "-luser32", "-lgdi32", "-ldwmapi", "-ladvapi32", "-limm32")
                 else args("-Wl,-undefined,dynamic_lookup")
                 args("-o", output.get().asFile)

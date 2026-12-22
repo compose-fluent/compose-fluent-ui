@@ -78,6 +78,7 @@ internal actual fun GalleryPageScope.PlatformTabViewSection() {
                         LaunchedEffect(colors.darkMode) {
                             windowStore.darkMode = colors.darkMode
                         }
+                        val tabSpacing = WindowInsets(right = if (hostOs.isMacOS) 0.dp else 8.dp)
                         TabViewWindowContent(
                             paddingInsets = WindowInsets(0),
                             header = {
@@ -87,7 +88,7 @@ internal actual fun GalleryPageScope.PlatformTabViewSection() {
                                     ).windowInsetsPadding(
                                         captionBarInset.only(
                                             WindowInsetsSides.Start
-                                        ).add(WindowInsets(right = if (!hostOs.isMacOS ) 8.dp else 0.dp))
+                                        ).add(tabSpacing)
                                     )
                                 )
                             },
@@ -98,7 +99,7 @@ internal actual fun GalleryPageScope.PlatformTabViewSection() {
                                     ).windowInsetsPadding(
                                         captionBarInset.only(
                                             WindowInsetsSides.End
-                                        ).add(WindowInsets(right = 8.dp))
+                                        ).add(tabSpacing)
                                     )
                                 )
                             }

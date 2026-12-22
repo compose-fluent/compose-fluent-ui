@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.Color
 import io.github.composefluent.window.CaptionHitTest
 import io.github.composefluent.window.WindowsBackdrop
 import io.github.composefluent.window.LocalWindowsBackdrop
+import io.github.composefluent.window.LocalMacBackdrop
 import io.github.composefluent.gallery.GalleryMicaBackground
 import io.github.composefluent.window.captionHitTest
 import org.jetbrains.skiko.hostOs
@@ -72,11 +73,12 @@ fun FrameWindowScope.WindowFrame(
             captionBarHeight = captionBarHeight,
             foreground = if (store.darkMode) Color.White else Color(0xE4000000),
             onSystemColorsChanged = { changes.tryEmit(Unit) },
+            macBackdrop = hostOs.isMacOS,
             windowsBackdrop = windowsBackdrop,
             windowsBackdropFallbackColor = fallback,
             darkMode = store.darkMode
         ) { windowInset, captionBarInset ->
-            if (LocalWindowsBackdrop.current == WindowsBackdrop.None) {
+            if (!LocalMacBackdrop.current && LocalWindowsBackdrop.current == WindowsBackdrop.None) {
                 if (hostOs.isWindows) {
                     // Avoid blurring a full-window gradient on every software-rendered resize.
                     val start = if (store.darkMode) Color(0xFF202232) else Color(0xFFEAF4FE)

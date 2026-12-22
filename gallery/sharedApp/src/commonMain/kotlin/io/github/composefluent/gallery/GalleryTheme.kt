@@ -46,6 +46,7 @@ class Store(
 fun GalleryTheme(
     displayMicaLayer: Boolean = true,
     shades: Shades = rememberSystemShades(),
+    windowBackground: @Composable () -> Unit = {},
     content: @Composable () -> Unit
 ) {
     val systemDarkMode = isSystemInDarkTheme()
@@ -64,6 +65,8 @@ fun GalleryTheme(
     CompositionLocalProvider(
         LocalStore provides store
     ) {
+        // Keep native window clears out of the acrylic source recorded by FluentTheme.
+        windowBackground()
         FluentTheme(
             colors = remember(shades, store.darkMode) { Colors(shades, store.darkMode) },
             useAcrylicPopup = store.enabledAcrylicPopup,

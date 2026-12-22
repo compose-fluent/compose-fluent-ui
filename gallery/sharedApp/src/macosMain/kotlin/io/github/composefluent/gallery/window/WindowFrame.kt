@@ -2,7 +2,6 @@ package io.github.composefluent.gallery.window
 
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.unit.Dp
@@ -12,7 +11,7 @@ import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.component.NavigationDisplayMode
 import io.github.composefluent.gallery.GalleryTheme
 import io.github.composefluent.gallery.LocalStore
-import io.github.composefluent.gallery.applyBackdrop
+import io.github.composefluent.window.MacBackdrop
 import io.github.composefluent.window.WindowFrame as DecorationFrame
 import androidx.compose.ui.graphics.Color
 import io.github.composefluent.shades.rememberSystemShades
@@ -45,11 +44,14 @@ fun WindowScope.WindowFrame(
             awaitClose { center.removeObserver(observer) }
         }.debounce(100)
     }
-    GalleryTheme(displayMicaLayer = false, shades = rememberSystemShades(changes)) {
+    GalleryTheme(
+        displayMicaLayer = false,
+        shades = rememberSystemShades(changes),
+        windowBackground = { MacBackdrop(darkMode = LocalStore.current.darkMode) }
+    ) {
         val isCollapsed = LocalStore.current.navigationDisplayMode == NavigationDisplayMode.LeftCollapsed
 
         val dark = LocalStore.current.darkMode
-        LaunchedEffect(window, dark) { window.applyBackdrop(isDark = dark) }
         DecorationFrame(
             foreground = if (dark) Color.White else Color(0xE4000000),
             leading = {
