@@ -1,6 +1,7 @@
 package io.github.composefluent.shades
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -15,10 +16,10 @@ import kotlin.math.cbrt
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
-/** Builds opaque Windows 11 shades from the original sRGB input, before accent correction. */
+/** Remembers the result of [Shades] until [color] changes. */
 @ExperimentalFluentApi
 @Composable
-fun rememberShades(color: Color): Shades = remember(color) { generateShades(color) }
+fun rememberShades(color: Color): Shades = remember(color) { Shades(color) }
 
 /** Reads the system shades without subscribing to change notifications. */
 @ExperimentalFluentApi
@@ -51,7 +52,13 @@ private val presets = setOf(
     0x767676, 0x4C4A48, 0x69797E, 0x4A5459, 0x647C64, 0x525E54, 0x847545, 0x7E735F
 )
 
-internal fun generateShades(color: Color): Shades {
+/**
+ * Builds seven opaque Windows 11 shades from [color] without a composition.
+ * Alpha is ignored. [Color.Unspecified] selects the default blue preset.
+ */
+@ExperimentalFluentApi
+@Stable
+fun Shades(color: Color): Shades {
     val rgb = if (color == Color.Unspecified) 0x0078D4 else color.toArgb() and 0xffffff
     val red = rgb shr 16
     val green = rgb shr 8 and 255

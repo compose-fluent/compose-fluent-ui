@@ -1,8 +1,21 @@
 # Fluent shades generator
 
 Add `implementation(project(":fluent-shades-generator"))` to the common source set.
-Both composables return `io.github.composefluent.Shades` in the same order for
+All entry points return `io.github.composefluent.Shades` in the same order for
 light and dark themes. The theme selects the appropriate variant.
+
+Outside a composition, use the `@Stable` factory to generate shades directly.
+
+```kotlin
+import androidx.compose.ui.graphics.Color
+import io.github.composefluent.ExperimentalFluentApi
+import io.github.composefluent.shades.Shades
+
+@OptIn(ExperimentalFluentApi::class)
+val brandShades = Shades(Color(0xFF477D83))
+```
+
+In a composable, use `rememberShades(color)` to reuse the result across recompositions.
 
 ```kotlin
 import androidx.compose.runtime.Composable

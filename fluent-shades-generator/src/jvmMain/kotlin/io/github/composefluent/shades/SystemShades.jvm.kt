@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.Shades
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -13,22 +14,24 @@ import java.util.concurrent.TimeUnit
 private val osName = System.getProperty("os.name")
 private val isWindows = osName.startsWith("Windows")
 
+@OptIn(ExperimentalFluentApi::class)
 @Composable
 internal actual fun systemShades(): Shades {
     if (isWindows) return remember { desktopShades() }
 
     // Desktop settings commands may block. Keep them off the UI thread.
-    val fallback = remember { generateShades(Color(SystemColor.textHighlight.rgb)) }
+    val fallback = remember { Shades(Color(SystemColor.textHighlight.rgb)) }
     return produceState(initialValue = fallback) {
         value = withContext(Dispatchers.IO) { desktopShades() }
     }.value
 }
 
+@OptIn(ExperimentalFluentApi::class)
 private fun desktopShades(): Shades {
     if (isWindows) {
         WindowsShades.read()?.let { return it }
     }
-    return generateShades(desktopAccent() ?: Color(SystemColor.textHighlight.rgb))
+    return Shades(desktopAccent() ?: Color(SystemColor.textHighlight.rgb))
 }
 
 // Explorer stores Light3..Light1, Base, Dark1..Dark3 as RGBX, followed by an unrelated entry.

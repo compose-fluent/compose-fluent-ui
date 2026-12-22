@@ -3,6 +3,7 @@ package io.github.composefluent.shades
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.google.gson.JsonParser
+import io.github.composefluent.ExperimentalFluentApi
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
@@ -11,7 +12,13 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
+@OptIn(ExperimentalFluentApi::class)
 class ShadesTest {
+    @Test fun factoryIgnoresAlphaAndUsesDefaultBlueForUnspecified() {
+        assertEquals(Shades(Color(0xFF477D83)), Shades(Color(0x00477D83)))
+        assertEquals(Shades(Color(0xFF0078D4)), Shades(Color.Unspecified))
+    }
+
     @Test fun refreshOnlyFollowsHostNotifications() = runBlocking {
         assertEquals(listOf(0), emptyFlow<Unit>().shadeRevisions().toList())
         assertEquals(listOf(0, 1, 2), flowOf(Unit, Unit).shadeRevisions().toList())
@@ -33,7 +40,7 @@ class ShadesTest {
         rows.forEach { element ->
             val row = element.asJsonObject
             val input = row[if (file == "colors.json") "accent" else "input"].asString
-            val shades = generateShades(Color(input.takeLast(6).toInt(16) or 0xff000000.toInt()))
+            val shades = Shades(Color(input.takeLast(6).toInt(16) or 0xff000000.toInt()))
             fun checkShade(key: String, color: Color) {
                 assertEquals(row[key].asString.takeLast(6).uppercase(), "%06X".format(color.toArgb() and 0xffffff),
                     "$file $input $key")
