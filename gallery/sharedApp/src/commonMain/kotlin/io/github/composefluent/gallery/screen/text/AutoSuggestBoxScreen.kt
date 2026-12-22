@@ -3,6 +3,7 @@ package io.github.composefluent.gallery.screen.text
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -50,19 +51,18 @@ fun AutoSuggestBoxScreen() {
 @Composable
 private fun BasicAutoSuggestBoxSample() {
     var expanded by remember { mutableStateOf(false) }
-    var keyword by remember { mutableStateOf("") }
+    val searchState = rememberTextFieldState()
     AutoSuggestionBox(
         expanded = expanded,
         onExpandedChange = { expanded = it }
     ) {
         TextField(
-            value = keyword,
-            onValueChange = { keyword = it },
+            state = searchState,
             shape = AutoSuggestBoxDefaults.textFieldShape(expanded),
             modifier = Modifier.widthIn(300.dp).flyoutAnchor()
         )
         val searchResult = remember(flatMapComponents) {
-            snapshotFlow { keyword }.map {
+            snapshotFlow { searchState.text.toString() }.map {
                 flatMapComponents.filter { item ->
                     item.name.contains(
                         it,

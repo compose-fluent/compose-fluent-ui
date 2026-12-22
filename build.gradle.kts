@@ -26,6 +26,15 @@ if (gradle.startParameter.isOffline) {
 }
 
 allprojects {
+    // Android configures its own boot classpath and Java compatibility.
+    listOf("java", "org.jetbrains.kotlin.multiplatform").forEach { pluginId ->
+        pluginManager.withPlugin(pluginId) {
+            tasks.withType<JavaCompile>().configureEach {
+                options.release.set(BuildConfig.Jvm.targetVersion)
+            }
+        }
+    }
+
     repositories {
         google()
         mavenCentral()

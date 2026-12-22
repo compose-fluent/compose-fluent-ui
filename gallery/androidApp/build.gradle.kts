@@ -16,7 +16,7 @@ dependencies {
 }
 
 android {
-    compileSdk = BuildConfig.Android.compileSdkVersion
+    compileSdk(BuildConfig.Android.compileSdk)
     namespace = BuildConfig.packageName + ".gallery"
 
     defaultConfig {

@@ -27,6 +27,12 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.insert
+import androidx.compose.foundation.text.input.maxLengthReject
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -42,6 +48,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,12 +71,9 @@ import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.coerceIn
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.OffsetMapping
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -833,30 +837,8 @@ private fun HexColorTextField(
             }
         },
         maxTextLength = if (alphaEnabled) 8 else 6,
-        visualTransformation = HexVisualTransformation
+        outputTransformation = OutputTransformation { insert(0, "#") }
     )
-}
-
-private object HexVisualTransformation : VisualTransformation {
-    override fun filter(text: AnnotatedString): TransformedText {
-        val out = "#" + text.text
-
-        val offsetMapping = object : OffsetMapping {
-            override fun originalToTransformed(offset: Int): Int {
-                return offset + 1
-            }
-
-            override fun transformedToOriginal(offset: Int): Int {
-                if (offset <= 0) return 0
-                return offset - 1
-            }
-        }
-
-        return TransformedText(
-            text = AnnotatedString(out),
-            offsetMapping = offsetMapping
-        )
-    }
 }
 
 @Deprecated("Use ValueLabelTextField instead")
@@ -870,30 +852,19 @@ private fun ColorTextField(
     parse: (Int) -> String = { it.toString() },
     parseBack: (String) -> Int? = { it.toIntOrNull() }
 ) {
-    //TODO TextField clean button
-    var colorTextValue by remember {
-        mutableStateOf(TextFieldValue(parse(value) + suffix))
-    }
-    LaunchedEffect(value) {
-        colorTextValue = colorTextValue.copy(parse(value) + suffix)
-    }
+    val state = rememberColorTextFieldState(
+        value = value,
+        formatted = parse(value) + suffix,
+        syncFromValue = true,
+        parse = { text -> parseBack(text.removeSuffix(suffix))?.takeIf { it in range } },
+        onValueChange = onValueChanged
+    )
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         TextField(
-            value = colorTextValue,
-            onValueChange = {
-                val isNewValue = colorTextValue.text != it.text
-                colorTextValue = it
-                if (isNewValue) {
-                    val newValue = parseBack(it.text.removeSuffix(suffix)) ?: return@TextField
-                    val inRange = newValue in range
-                    if (newValue != value && inRange) {
-                        onValueChanged(newValue)
-                    }
-                }
-            },
+            state = state,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier
                 .width(120.dp)
@@ -912,7 +883,7 @@ private fun AlphaTextField(
     ValueLabelTextField(
         value = value,
         onValueChange = onValueChange,
-        format = { (value * 100).toInt().toString() },
+        format = { (it * 100).toInt().toString() },
         parse = {
             if (it.isBlank()) {
                 // Same logic as HexColorTextField clearing to #FF000000
@@ -927,30 +898,8 @@ private fun AlphaTextField(
         },
         label = "Opacity",
         maxTextLength = 3,
-        visualTransformation = AlphaVisualTransformation
+        outputTransformation = OutputTransformation { append("%") }
     )
-}
-
-private object AlphaVisualTransformation : VisualTransformation {
-    override fun filter(text: AnnotatedString): TransformedText {
-        val out = text.text + "%"
-
-        val offsetMapping = object : OffsetMapping {
-            override fun originalToTransformed(offset: Int): Int {
-                return offset
-            }
-
-            override fun transformedToOriginal(offset: Int): Int {
-                if (offset > text.length) return text.length
-                return offset
-            }
-        }
-
-        return TransformedText(
-            text = AnnotatedString(out),
-            offsetMapping = offsetMapping
-        )
-    }
 }
 
 @Composable
@@ -962,7 +911,7 @@ private fun <T> ValueLabelTextField(
     label: String,
     modifier: Modifier = Modifier,
     maxTextLength: Int = Int.MAX_VALUE,
-    visualTransformation: VisualTransformation = VisualTransformation.None
+    outputTransformation: OutputTransformation? = null
 ) {
     Row(
         modifier = modifier,
@@ -977,7 +926,7 @@ private fun <T> ValueLabelTextField(
             modifier = Modifier
                 .width(120.dp),
             maxTextLength = maxTextLength,
-            visualTransformation = visualTransformation
+            outputTransformation = outputTransformation
         )
         Text(
             text = label,
@@ -994,45 +943,55 @@ private fun <T> ValueTextField(
     parse: (String) -> T?,
     modifier: Modifier = Modifier,
     maxTextLength: Int = Int.MAX_VALUE,
-    visualTransformation: VisualTransformation = VisualTransformation.None
+    outputTransformation: OutputTransformation? = null
 ) {
-    val currentFormat by rememberUpdatedState(format)
-    val currentParse by rememberUpdatedState(parse)
-
-    var textFieldValue by remember {
-        mutableStateOf(TextFieldValue(format(value)))
-    }
-
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-
-    LaunchedEffect(value, currentFormat, isFocused) {
-        if (!isFocused) {
-            textFieldValue = textFieldValue.copy(
-                text = currentFormat(value)
-            )
-        }
-    }
-
     TextField(
-        value = textFieldValue,
-        onValueChange = {
-            if (it.text.length > maxTextLength) {
-                return@TextField
-            }
-
-            textFieldValue = it
-
-            val newValue = currentParse(it.text)
-            if (newValue != null && newValue != value) {
-                onValueChange(newValue)
-            }
-        },
+        state = rememberColorTextFieldState(value, format(value), !isFocused, parse, onValueChange),
         modifier = modifier,
-        singleLine = true,
-        visualTransformation = visualTransformation,
+        lineLimits = TextFieldLineLimits.SingleLine,
+        inputTransformation = remember(maxTextLength) { InputTransformation.maxLengthReject(maxTextLength) },
+        outputTransformation = outputTransformation,
         interactionSource = interactionSource
     )
+}
+
+@Composable
+private fun <T> rememberColorTextFieldState(
+    value: T,
+    formatted: String,
+    syncFromValue: Boolean,
+    parse: (String) -> T?,
+    onValueChange: (T) -> Unit
+): TextFieldState {
+    val state = remember { TextFieldState(formatted, TextRange.Zero) }
+    val currentValue by rememberUpdatedState(value)
+    val currentParse by rememberUpdatedState(parse)
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
+    var lastText by remember { mutableStateOf(formatted) }
+
+    LaunchedEffect(state) {
+        snapshotFlow { state.text.toString() }.collect { text ->
+            if (text != lastText) {
+                lastText = text
+                val parsed = currentParse(text)
+                if (parsed != null && parsed != currentValue) currentOnValueChange(parsed)
+            }
+        }
+    }
+    LaunchedEffect(value, formatted, syncFromValue) {
+        if (syncFromValue && !state.text.contentEquals(formatted)) {
+            // Formatting a rounded display value must not report it as a user edit.
+            lastText = formatted
+            state.edit {
+                val oldSelection = selection
+                replace(0, length, formatted)
+                selection = oldSelection.coerceIn(0, length)
+            }
+        }
+    }
+    return state
 }
 
 private fun Modifier.alphaBackground(shape: Shape = RectangleShape, enabled: Boolean = true) =
@@ -1131,6 +1090,7 @@ object ColorPickerDefaults {
  * @param label The composable to draw as the label of the selected color. Defaults to [ColorPickerDefaults.label].
  */
 @Deprecated("Use ColorSpectrum.Square.Content in ColorPicker with ColorPickerState")
+@Suppress("DEPRECATION")
 @Composable
 fun SquareColorSpectrum(
     color: Color,
@@ -1161,6 +1121,7 @@ fun SquareColorSpectrum(
  *   Defaults to [ColorPickerDefaults.label].
  */
 @Deprecated("Use ColorSpectrum.Round.Content in ColorPicker with ColorPickerState")
+@Suppress("DEPRECATION")
 @Composable
 fun RoundColorSpectrum(
     color: Color,
@@ -1343,6 +1304,7 @@ sealed class ColorSpectrum {
             }
         }
 
+        @Deprecated("Use Content with ColorPickerState instead")
         @Composable
         override fun content(
             modifier: Modifier,
@@ -1415,6 +1377,7 @@ sealed class ColorSpectrum {
                     val dotSize = remember { mutableStateOf(IntSize.Zero) }
                     val offset = remember {
                         derivedStateOf {
+                            @Suppress("DEPRECATION")
                             val (offsetX, offsetY) = getPositionFromColor(
                                 colorState.value,
                                 colorPanelRect.value
@@ -1616,6 +1579,7 @@ sealed class ColorSpectrum {
         }
 
         @OptIn(ExperimentalFluentApi::class)
+        @Deprecated("Use Content with ColorPickerState instead")
         @Composable
         override fun content(
             modifier: Modifier,

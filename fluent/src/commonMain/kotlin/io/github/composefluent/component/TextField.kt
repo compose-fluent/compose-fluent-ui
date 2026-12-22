@@ -19,12 +19,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.OutputTransformation
-import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.toTextFieldBuffer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -92,6 +92,8 @@ import io.github.composefluent.scheme.collectVisualState
  * @param colors Color scheme to use for the text field.
  * @param shape The shape of the text field.
  */
+@Deprecated("Use TextField(state = ...) with TextFieldState to manage text, selection and composition.")
+@Suppress("DEPRECATION")
 @Composable
 fun TextField(
     value: TextFieldValue,
@@ -172,6 +174,8 @@ fun TextField(
  * @param colors The [TextFieldColorScheme] that defines the colors of the text field.
  * @param shape The [Shape] of the text field's background.
  */
+@Deprecated("Use TextField(state = ...) with TextFieldState to manage the text.")
+@Suppress("DEPRECATION")
 @Composable
 fun TextField(
     value: String,
@@ -269,7 +273,7 @@ fun TextField(
         cursorBrush = color.cursorBrush,
         keyboardOptions = keyboardOptions,
         interactionSource = interactionSource,
-        decorator = decorationBoxWorkaround { innerTextField ->
+        decorator = TextFieldDecorator { innerTextField ->
             TextFieldDefaults.DecorationBox(
                 state = state,
                 color = color,
@@ -322,7 +326,7 @@ fun SecureTextField(
         cursorBrush = color.cursorBrush,
         keyboardOptions = keyboardOptions,
         interactionSource = interactionSource,
-        decorator = decorationBoxWorkaround { innerTextField ->
+        decorator = TextFieldDecorator { innerTextField ->
             TextFieldDefaults.DecorationBox(
                 state = state,
                 color = color,
@@ -476,7 +480,7 @@ object TextFieldDefaults {
         placeholder: (@Composable () -> Unit)?,
         leadingIcon: (@Composable () -> Unit)?,
         trailing: (@Composable RowScope.() -> Unit)?,
-        container: TextFieldDecorator = decorationBoxWorkaround {
+        container: TextFieldDecorator = TextFieldDecorator {
             Container(
                 shape = shape,
                 interactionSource = interactionSource,
@@ -489,8 +493,7 @@ object TextFieldDefaults {
     ) {
         val visualText = if (outputTransformation == null) state.text
         else {
-            lateinit var buffer: TextFieldBuffer
-            state.edit { buffer = this }
+            val buffer = state.toTextFieldBuffer()
             with(outputTransformation) { buffer.transformOutput() }
             buffer.asCharSequence()
         }
@@ -503,7 +506,7 @@ object TextFieldDefaults {
             header = header,
             placeholder = placeholder,
             leadingIcon = leadingIcon,
-            onClearClick = if (isClearable) {
+            onClearClick = if (isClearable && state.text.isNotEmpty()) {
                 { state.clearText() }
             } else {
                 null
@@ -558,7 +561,7 @@ object TextFieldDefaults {
         placeholder: (@Composable () -> Unit)?,
         leadingIcon: (@Composable () -> Unit)?,
         trailing: (@Composable RowScope.() -> Unit)?,
-        container: TextFieldDecorator = decorationBoxWorkaround {
+        container: TextFieldDecorator = TextFieldDecorator {
             Container(
                 shape = shape,
                 interactionSource = interactionSource,
@@ -792,14 +795,3 @@ private val SecureTextFieldKeyboardOptions =
     KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password)
 
 private const val DefaultObfuscationCharacter: Char = '\u2022'
-
-//TODO Remove, https://youtrack.jetbrains.com/issue/CMP-9456
-@Composable
-internal inline fun decorationBoxWorkaround(crossinline content: @Composable (innerTextField: @Composable () -> Unit) -> Unit): TextFieldDecorator {
-    return object : TextFieldDecorator {
-        @Composable
-        override fun Decoration(innerTextField: @Composable () -> Unit) {
-            content(innerTextField)
-        }
-    }
-}
