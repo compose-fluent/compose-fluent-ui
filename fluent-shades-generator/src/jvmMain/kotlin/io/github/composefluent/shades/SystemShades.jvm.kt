@@ -4,18 +4,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
-import com.sun.jna.Platform
-import com.sun.jna.platform.win32.Advapi32Util
-import com.sun.jna.platform.win32.WinReg
 import io.github.composefluent.Shades
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.awt.SystemColor
 import java.util.concurrent.TimeUnit
 
+private val osName = System.getProperty("os.name")
+private val isWindows = osName.startsWith("Windows")
+
 @Composable
 internal actual fun systemShades(): Shades {
-    if (Platform.isWindows()) return remember { desktopShades() }
+    if (isWindows) return remember { desktopShades() }
 
     // Desktop settings commands may block. Keep them off the UI thread.
     val fallback = remember { generateShades(Color(SystemColor.textHighlight.rgb)) }
@@ -25,15 +25,8 @@ internal actual fun systemShades(): Shades {
 }
 
 private fun desktopShades(): Shades {
-    if (Platform.isWindows()) {
-        val bytes = runCatching {
-            Advapi32Util.registryGetBinaryValue(
-                WinReg.HKEY_CURRENT_USER,
-                "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent",
-                "AccentPalette"
-            )
-        }.getOrNull()
-        bytes?.let { decodeWindowsShades(it) }?.let { return it }
+    if (isWindows) {
+        WindowsShades.read()?.let { return it }
     }
     return generateShades(desktopAccent() ?: Color(SystemColor.textHighlight.rgb))
 }
@@ -47,7 +40,7 @@ internal fun decodeWindowsShades(bytes: ByteArray): Shades? {
 }
 
 private fun desktopAccent(): Color? {
-    if (Platform.isLinux()) {
+    if (osName == "Linux") {
         val result = readSetting(
             "gdbus", "call", "--session", "--dest", "org.freedesktop.portal.Desktop",
             "--object-path", "/org/freedesktop/portal/desktop", "--method",
@@ -56,7 +49,7 @@ private fun desktopAccent(): Color? {
         val rgb = result.substringAfter("<(").substringBefore(")>").split(",").mapNotNull { it.trim().toFloatOrNull() }
         if (rgb.size == 3 && rgb.all { it in 0f..1f }) return Color(rgb[0], rgb[1], rgb[2])
     }
-    if (Platform.isMac()) {
+    if (osName.startsWith("Mac")) {
         return when (readSetting("defaults", "read", "-g", "AppleAccentColor")) {
             "-1" -> Color(0xff8e8e93)
             "0" -> Color(0xffff3b30)

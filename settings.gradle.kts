@@ -11,6 +11,8 @@ pluginManagement {
 rootProject.name = "FluentDesign"
 includeBuild("build-plugin")
 include("fluent", "fluent-shades-generator", "fluent-icons-core", "fluent-icons-extended")
+include("fluent-shades-generator-runtime")
+project(":fluent-shades-generator-runtime").projectDir = file("fluent-shades-generator/runtime")
 include("fluent-icons-generator")
 include("gallery:sharedApp")
 include("gallery:androidApp")

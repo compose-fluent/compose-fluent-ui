@@ -39,6 +39,41 @@ Pass the original color to the generator. Alpha is ignored, and the returned
 base may differ from the input because Windows corrects custom accents.
 Color.Unspecified selects the default blue preset.
 
+## Windows JVM runtime
+
+The JVM artifact depends on `fluent-shades-generator-runtime` at runtime.
+Gradle consumers that set `OperatingSystemFamily` and `MachineArchitecture`
+on their runtime classpath select a Windows x64 or ARM64 JAR, or no DLL on
+Linux and macOS. See [Gallery's desktop build](../gallery/jvmApp/build.gradle.kts).
+Consumers without platform attributes and Maven POM consumers get a universal
+runtime JAR containing both DLLs. Only the DLL for the running JVM is loaded.
+
+The Windows loader checks the directory specified by `-Dcomposefluent.shades.library.path`
+first. Without an override, it looks for `fluent-shades.dll` in `java.home/bin`.
+
+To speed up Windows startup, [Gallery's desktop build](../gallery/jvmApp/build.gradle.kts)
+copies the DLL for the target architecture into the app's own `java.home/bin`
+in `:gallery:jvmApp:createRuntimeImage`. Both `createDistributable` and
+`createReleaseDistributable` run this task automatically. Other Compose Desktop
+apps can use the same `AbstractJLinkTask` configuration to skip JAR extraction
+and cache lookup on startup. Running `:gallery:jvmApp:run` uses the development
+JDK and does not benefit from the packaged runtime.
+
+If the runtime has no DLL, the loader reads the build-time SHA-256 from the JAR
+and uses `%LOCALAPPDATA%\.compose-fluent\shades\<sha256>` as a per-user cache.
+On a miss, a file lock and an atomic move protect concurrent launches. On a hit,
+the loader trusts the cached file and skips reading the DLL from the JAR.
+
+If native loading is unavailable or the registry value is missing, the JVM
+uses the AWT selection color. Applications using a shrinker should preserve
+the JNI names as in [Gallery's ProGuard rules](../gallery/jvmApp/proguard-rules.jvm.pro).
+
+To build both DLLs and the runtime JARs, run
+`./gradlew :fluent-shades-generator-runtime:assemble`. Gradle verifies the
+Zig 0.14.1 archive for the build host and uses its C cross-compiler with JDK 17
+headers. This needs `tar` on the build host. Applications do not need Zig,
+a Windows SDK or JNA for the generator.
+
 ## Regression samples
 
 Run `./gradlew :fluent-shades-generator:jvmTest`. The fixtures contain Windows 11

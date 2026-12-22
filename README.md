@@ -83,6 +83,15 @@ See [`gallery`](gallery) module for more details.
 - Components are under `component` package
 - `Mica` and `Layer` are under `background` package
 
+### Faster Gallery startup on Windows
+
+Run `./gradlew :gallery:jvmApp:createDistributable` to build the desktop app.
+The `:gallery:jvmApp:createRuntimeImage` task bundles the matching `fluent-shades.dll`
+in the app's `java.home/bin`. This speeds up startup by letting Gallery read the
+Windows accent colors without extracting a DLL from a JAR or checking the user cache.
+The [Windows runtime guide](fluent-shades-generator/README.md#windows-jvm-runtime)
+explains how to use the same optimization in other desktop apps.
+
 ## Components
 
 ### Layers
