@@ -70,11 +70,12 @@ sets `OperatingSystemFamily` and `MachineArchitecture` on its runtime classpath.
 Gradle then selects a Windows x64 or ARM64 JAR, or no DLL on Linux and macOS.
 This selection happens during dependency resolution, before packaging.
 
-The Windows loader checks the directory specified by `-Dcomposefluent.shades.library.path`
+The [shared JVM loader](../fluent-platform-native-loader/README.md)
+checks the directory specified by `-Dcomposefluent.shades.library.path`
 first. Without an override, it looks for `fluent-shades.dll` in `java.home/bin`.
 
 To speed up Windows startup, [Gallery's desktop build](../gallery/jvmApp/build.gradle.kts)
-copies the DLL for the target architecture into the app's own `java.home/bin`
+copies both `fluent-shades.dll` and `fluent-window.dll` for the target architecture into the app's own `java.home/bin`
 in `:gallery:jvmApp:createRuntimeImage`. Both `createDistributable` and
 `createReleaseDistributable` run this task automatically. Other Compose Desktop
 apps can use the same `AbstractJLinkTask` configuration to skip JAR extraction

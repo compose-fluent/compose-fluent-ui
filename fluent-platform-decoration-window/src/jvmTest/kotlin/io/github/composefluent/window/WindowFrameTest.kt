@@ -19,14 +19,28 @@ import androidx.compose.ui.window.rememberWindowState
 import java.awt.EventQueue
 import java.awt.Frame
 import java.awt.GraphicsEnvironment
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class WindowFrameTest {
+    @Test
+    fun nativeChecksumsMatchBundledLibraries() {
+        for (arch in listOf("x86_64", "aarch64")) {
+            for (resource in listOf("windows-$arch/fluent-window.dll", "macos-$arch/libfluent-window.dylib")) {
+                val bytes = assertNotNull(javaClass.getResource(resource), resource).readBytes()
+                val hash = assertNotNull(javaClass.getResource("$resource.sha256")).readText()
+                assertEquals(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)), hash)
+            }
+        }
+    }
+
     private val callbacks = WindowCallbacks(object : LayoutHitTestOwner {
         override fun hitTest(x: Float, y: Float) = x < 40
     }) {}

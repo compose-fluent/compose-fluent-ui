@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowState
+import io.github.composefluent.platform.NativeLibraryLoader
 import kotlinx.coroutines.delay
 import org.jetbrains.skiko.disableTitleBar
 import org.jetbrains.skiko.hostOs
@@ -33,45 +34,9 @@ import java.awt.EventQueue
 import java.awt.Graphics
 import javax.swing.border.AbstractBorder
 import javax.swing.border.CompoundBorder
-import java.nio.file.Files
-import java.nio.file.Path
-import java.nio.file.FileAlreadyExistsException
-import java.security.MessageDigest
-import java.util.HexFormat
 
 internal object NativeWindow {
-    val loaded = runCatching {
-        val os = if (hostOs.isWindows) "windows" else "macos"
-        val arch = when (System.getProperty("os.arch")) {
-            "amd64", "x86_64" -> "x86_64"
-            "arm64", "aarch64" -> "aarch64"
-            else -> error("Unsupported CPU")
-        }
-        val name = System.mapLibraryName("fluent-window")
-        val bundled = Path.of(System.getProperty("java.home"), "bin", name)
-        val file = if (Files.isRegularFile(bundled)) bundled else {
-            val bytes = requireNotNull(javaClass.getResourceAsStream("/io/github/composefluent/window/$os-$arch/$name"))
-                .use { it.readBytes() }
-            // Windows locks loaded DLLs, so use a stable, versioned path across runs.
-            val hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
-            val home = System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home")
-            val directory = Files.createDirectories(Path.of(home, ".compose-fluent", "window", hash))
-            val target = directory.resolve(name)
-            if (!Files.isRegularFile(target)) {
-                val temp = Files.createTempFile(directory, "extract", ".tmp")
-                try {
-                    Files.write(temp, bytes)
-                    Files.move(temp, target)
-                } catch (_: FileAlreadyExistsException) {
-                    // Another process finished extracting the same binary.
-                } finally {
-                    Files.deleteIfExists(temp)
-                }
-            }
-            target
-        }
-        System.load(file.toAbsolutePath().toString())
-    }.onFailure { System.err.println("Window decoration unavailable: $it") }.isSuccess
+    val loaded = NativeLibraryLoader.load("window", javaClass)
 
     external fun install(handle: Long, callbacks: WindowCallbacks): Boolean
     external fun setBackdrop(handle: Long, type: Int, darkMode: Boolean): Boolean

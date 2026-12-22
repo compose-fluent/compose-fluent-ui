@@ -96,6 +96,11 @@ an opaque fallback when `LocalWindowsBackdrop.current == WindowsBackdrop.None`,
 including with missing startup flags, unsupported Windows versions or non-Direct3D Skiko renderers.
 Windows controls the material's appearance and may substitute a solid color.
 
+The JVM target uses [fluent-platform-native-loader](../fluent-platform-native-loader/README.md).
+Set `-Dcomposefluent.window.library.path` to a directory containing `fluent-window.dll`
+or `libfluent-window.dylib` to override the packaged library. Gallery bundles the
+Windows DLL in its runtime alongside `fluent-shades.dll`.
+
 macOS keeps its native traffic lights. The JVM target uses AWT full-window
 content and Skiko's JNI header layout where supported, plus JNI for system
 color notifications. On macOS 26 and later with a non-JetBrains JDK, AppKit

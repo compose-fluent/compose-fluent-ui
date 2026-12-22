@@ -1,5 +1,7 @@
 import io.github.composefluent.plugin.build.BuildConfig
 import io.github.composefluent.plugin.build.applyJvmTarget
+import java.security.MessageDigest
+import java.util.HexFormat
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
@@ -17,6 +19,9 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(libs.compose.foundation)
+        }
+        jvmMain.dependencies {
+            implementation(project(":fluent-platform-native-loader"))
         }
         jvmTest.dependencies {
             implementation(kotlin("test"))
@@ -39,17 +44,22 @@ for (arch in listOf("x86_64", "aarch64")) {
         val compile = tasks.register<Exec>("compileWindow-$os-$arch") {
             val source = layout.projectDirectory.dir("src/jvmMain/c")
             val output = layout.buildDirectory.file("native/$os-$arch/$name")
+            val checksum = layout.buildDirectory.file("native/$os-$arch/$name.sha256")
             val jni = header
             val compiler = zig
             inputs.files(compiler, jni)
             inputs.dir(source)
-            outputs.file(output)
+            outputs.files(output, checksum)
             doFirst {
                 commandLine(compiler.get(), "cc", "-target", target, "-Os", "-shared",
                     "-I${jni.get().asFile.parent}", "-I$source", source.file("$os.c"))
                 if (windows) args("-s", "-luser32", "-lgdi32", "-ldwmapi", "-ladvapi32")
                 else args("-Wl,-undefined,dynamic_lookup")
                 args("-o", output.get().asFile)
+            }
+            doLast {
+                val hash = MessageDigest.getInstance("SHA-256").digest(output.get().asFile.readBytes())
+                checksum.get().asFile.writeText(HexFormat.of().formatHex(hash))
             }
         }
         tasks.named<Copy>("jvmProcessResources") {

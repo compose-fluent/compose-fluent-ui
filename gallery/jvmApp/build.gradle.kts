@@ -20,20 +20,20 @@ kotlin {
 }
 
 // Match native runtime variants to the JVM that runs the desktop app.
+val runtimeArch = when (val cpu = System.getProperty("os.arch")) {
+    "amd64", "x86_64" -> MachineArchitecture.X86_64
+    "arm64", "aarch64" -> MachineArchitecture.ARM64
+    else -> cpu
+}
 configurations.named("runtimeClasspath") {
     val os = when {
         getTarget().startsWith("windows") -> OperatingSystemFamily.WINDOWS
         getTarget().startsWith("macos") -> OperatingSystemFamily.MACOS
         else -> OperatingSystemFamily.LINUX
     }
-    val arch = when (val cpu = System.getProperty("os.arch")) {
-        "amd64", "x86_64" -> MachineArchitecture.X86_64
-        "arm64", "aarch64" -> MachineArchitecture.ARM64
-        else -> cpu
-    }
     attributes {
         attribute(OperatingSystemFamily.OPERATING_SYSTEM_ATTRIBUTE, objects.named(os))
-        attribute(MachineArchitecture.ARCHITECTURE_ATTRIBUTE, objects.named(arch))
+        attribute(MachineArchitecture.ARCHITECTURE_ATTRIBUTE, objects.named(runtimeArch))
     }
 }
 
@@ -78,17 +78,31 @@ compose.desktop {
 
 if (getTarget().startsWith("windows")) {
     // Both app images and installers consume the jlink runtime. Never modify the build JDK.
-    val shadesRuntime = configurations.runtimeClasspath.get().incoming.artifactView {
-        componentFilter { it is ProjectComponentIdentifier && it.projectPath == ":fluent-shades-generator-runtime" }
-    }.files
-    tasks.withType<AbstractJLinkTask>().configureEach {
-        inputs.files(shadesRuntime).withPropertyName("shadesRuntime")
-        val runtime = destinationDir
-        doLast {
-            ZipFile(shadesRuntime.singleFile).use { jar ->
-                val dll = jar.entries().asSequence().single { it.name.endsWith("/fluent-shades.dll") }
-                val dest = runtime.file("bin/fluent-shades.dll").get().asFile
-                jar.getInputStream(dll).use { input -> dest.outputStream().use { input.copyTo(it) } }
+    val arch = when (runtimeArch) {
+        MachineArchitecture.X86_64 -> "x86_64"
+        MachineArchitecture.ARM64 -> "aarch64"
+        else -> error("Unsupported Windows architecture: $runtimeArch")
+    }
+    for ((module, projectPath) in mapOf(
+        "shades" to ":fluent-shades-generator-runtime",
+        "window" to ":fluent-platform-decoration-window"
+    )) {
+        val libraries = configurations.runtimeClasspath.get().incoming.artifactView {
+            componentFilter { it is ProjectComponentIdentifier && it.projectPath == projectPath }
+        }.files
+        val name = "fluent-$module.dll"
+        val resource = "io/github/composefluent/$module/windows-$arch/$name"
+        tasks.withType<AbstractJLinkTask>().configureEach {
+            inputs.files(libraries).withPropertyName("${module}Runtime")
+            inputs.property("${module}Resource", resource)
+            val destination = destinationDir.file("bin/$name")
+            doLast {
+                ZipFile(libraries.singleFile).use { jar ->
+                    val dll = requireNotNull(jar.getEntry(resource)) { "Missing $resource in ${jar.name}" }
+                    jar.getInputStream(dll).use { input ->
+                        destination.get().asFile.outputStream().use { input.copyTo(it) }
+                    }
+                }
             }
         }
     }
