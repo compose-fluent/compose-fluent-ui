@@ -5,6 +5,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalFontFamilyResolver
@@ -28,6 +30,8 @@ import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowState
 import io.github.composefluent.platform.NativeLibraryLoader
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.jetbrains.skiko.disableTitleBar
 import org.jetbrains.skiko.hostOs
 import java.awt.Component
@@ -58,6 +62,7 @@ internal object NativeWindow {
     external fun clearFrameRow(handle: Long)
     external fun hideCaptionFill(handle: Long)
     external fun colorRevision(): Int
+    external fun macButtonsOnRight(): Boolean
 }
 
 internal class WindowCallbacks(
@@ -85,6 +90,7 @@ internal class WindowCallbacks(
         EventQueue.invokeLater { if (menu === request) request.state?.pointer(x, y, action) }
     }
 
+    @JvmField @Volatile var rtl = false
     @Volatile var caption = Rect.Zero
     @Volatile var maximize = Rect.Zero
     @Volatile var controls = Rect.Zero
@@ -159,6 +165,7 @@ fun FrameWindowScope.WindowFrame(
 ) {
     val colorsChanged by rememberUpdatedState(onSystemColorsChanged)
     if (hostOs.isMacOS) {
+        var buttonsOnRight by remember(window) { mutableStateOf(!window.componentOrientation.isLeftToRight) }
         DisposableEffect(window) {
             val pane = window.rootPane
             val properties = mapOf("apple.awt.fullWindowContent" to true,
@@ -168,6 +175,12 @@ fun FrameWindowScope.WindowFrame(
             onDispose { previous.forEach { (key, value) -> pane.putClientProperty(key, value) } }
         }
         LaunchedEffect(window, captionBarHeight) {
+            if (NativeWindow.loaded) {
+                // The native query visits the AppKit main queue. Keep AWT free while it runs.
+                buttonsOnRight = withContext(Dispatchers.IO) { NativeWindow.macButtonsOnRight() }
+            }
+            // Skiko's custom header pins all three traffic lights to leftAnchor.
+            if (buttonsOnRight) return@LaunchedEffect
             // Skiko's JNI header layout can abort on macOS 26 with non-JBR JDKs.
             val major = System.getProperty("os.version").substringBefore('.').toIntOrNull()
             if (System.getProperty("java.vendor") == "JetBrains s.r.o." || (major != null && major < 26)) {
@@ -185,7 +198,7 @@ fun FrameWindowScope.WindowFrame(
                 }
             }
         }
-        MacTitleBarFrame(isFullScreen, leading, title, icon, captionBarHeight, foreground, content)
+        MacTitleBarFrame(isFullScreen, leading, title, icon, captionBarHeight, foreground, buttonsOnRight, content)
         return
     }
     if (!hostOs.isWindows || !NativeWindow.loaded) {
@@ -200,7 +213,11 @@ fun FrameWindowScope.WindowFrame(
             colorsChanged()
         }
     }
-    SideEffect { callbacks.captionHitTest = captionHitTest }
+    val direction = LocalLayoutDirection.current
+    SideEffect {
+        callbacks.captionHitTest = captionHitTest
+        callbacks.rtl = direction == LayoutDirection.Rtl
+    }
     val style = CaptionStyle(
         foreground, rememberCaptionFont(), LocalWindowInfo.current.isWindowFocused,
         if (accent == 0) Color.Unspecified else Color(accent)

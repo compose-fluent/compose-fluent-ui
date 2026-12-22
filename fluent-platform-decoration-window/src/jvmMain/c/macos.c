@@ -11,6 +11,26 @@ extern void CFNotificationCenterAddObserver(Ref, void *, void (*)(Ref, void *, R
 extern void CFNotificationCenterRemoveEveryObserver(Ref, void *);
 static _Atomic jint revision;
 
+// AppKit owns the traffic lights, independently of Compose's layout direction.
+extern Ref NSApp;
+extern Ref sel_registerName(const char *);
+extern long objc_msgSend(Ref, Ref);
+extern struct dispatch_queue_s _dispatch_main_q;
+extern void dispatch_sync_f(void *, void *, void (*)(void *));
+extern int pthread_main_np(void);
+
+static void readAppKitDirection(void *result) {
+    *(jboolean *)result = objc_msgSend(NSApp, sel_registerName("userInterfaceLayoutDirection")) == 1;
+}
+
+JNIEXPORT jboolean JNICALL Java_io_github_composefluent_window_NativeWindow_macButtonsOnRight(
+    JNIEnv *env, jobject self) {
+    jboolean right = JNI_FALSE;
+    if (pthread_main_np()) readAppKitDirection(&right);
+    else dispatch_sync_f(&_dispatch_main_q, &right, readAppKitDirection);
+    return right;
+}
+
 static void changed(Ref center, void *observer, Ref name, Ref object, Ref info) {
     atomic_fetch_add(&revision, 1);
 }

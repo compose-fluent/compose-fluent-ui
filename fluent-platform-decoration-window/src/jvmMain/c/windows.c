@@ -17,6 +17,7 @@ typedef struct {
     WNDPROC previous;
     jobject callbacks;
     jmethodID hitTest, colorsChanged, maximizeState, windowMenu, menuPointer;
+    jfieldID rtl;
     int state;
     BOOL tracking, pressed;
     LONG originalCaptionStyle;
@@ -161,6 +162,13 @@ JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_windowCo
 // Windows needs WS_SYSMENU to retrieve the standard, localized menu.
 // Restore the custom style before tracking it so our caption stays visible.
 static void showSystemMenu(HWND hwnd, int x, int y, BOOL keyboard) {
+    Decoration *d = GetPropW(hwnd, property);
+    JNIEnv *env = environment();
+    BOOL rtl = d && d->callbacks && env && (*env)->GetBooleanField(env, d->callbacks, d->rtl);
+    if (keyboard && rtl) {
+        RECT client;
+        if (GetClientRect(hwnd, &client)) x += max(0, client.right - 1);
+    }
     LONG style = GetWindowLongW(hwnd, GWL_STYLE);
     SetWindowLongW(hwnd, GWL_STYLE, style | WS_SYSMENU);
     HMENU menu = GetSystemMenu(hwnd, FALSE);
@@ -175,7 +183,9 @@ static void showSystemMenu(HWND hwnd, int x, int y, BOOL keyboard) {
     EnableMenuItem(menu, SC_MINIMIZE, (style & WS_MINIMIZEBOX) ? MF_ENABLED : MF_GRAYED);
     if (openWindowMenu(hwnd, menu, x, y, keyboard)) return;
     SetMenuDefaultItem(menu, (UINT)-1, FALSE);
-    UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, hwnd, NULL);
+    UINT flags = TPM_RETURNCMD | TPM_RIGHTBUTTON;
+    if (rtl) flags |= TPM_LAYOUTRTL | TPM_RIGHTALIGN;
+    UINT command = TrackPopupMenu(menu, flags, x, y, 0, hwnd, NULL);
     if (command) PostMessageW(hwnd, WM_SYSCOMMAND, command, 0);
 }
 
@@ -502,11 +512,12 @@ JNIEXPORT jboolean JNICALL Java_io_github_composefluent_window_NativeWindow_inst
     jclass type = (*env)->GetObjectClass(env, callbacks);
     Decoration d = { .frame = hwnd, .callbacks = callbacks,
         .hitTest = (*env)->GetMethodID(env, type, "hitTest", "(II)I"),
+        .rtl = (*env)->GetFieldID(env, type, "rtl", "Z"),
         .maximizeState = (*env)->GetMethodID(env, type, "maximizeState", "(I)V"),
         .windowMenu = (*env)->GetMethodID(env, type, "windowMenu", "([IZ[Ljava/lang/String;I)Z"),
         .menuPointer = (*env)->GetMethodID(env, type, "menuPointer", "(III)V"),
         .colorsChanged = (*env)->GetMethodID(env, type, "colorsChanged", "()V") };
-    if (!d.hitTest || !d.maximizeState || !d.windowMenu || !d.menuPointer ||
+    if (!d.rtl || !d.hitTest || !d.maximizeState || !d.windowMenu || !d.menuPointer ||
         !d.colorsChanged || !attach(hwnd, (LPARAM)&d)) return JNI_FALSE;
     LONG style = GetWindowLongW(hwnd, GWL_STYLE);
     // Keep the sizing and maximize styles for Snap, suppress the native caption buttons.

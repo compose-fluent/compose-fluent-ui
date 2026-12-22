@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.ExperimentalFluentApi
@@ -46,7 +49,11 @@ internal fun GalleryBackButton(
                 disabled = !enabled,
                 modifier = modifier,
                 interaction = interaction,
-                icon = { FontIconDefaults.BackIcon(interaction, size = FontIconSize(10f)) }
+                icon = {
+                    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+                    FontIconDefaults.BackIcon(interaction, size = FontIconSize(10f),
+                        modifier = Modifier.scale(if (rtl) -1f else 1f, 1f))
+                }
             )
         } else {
             Spacer(Modifier.width(spacing).height(36.dp))

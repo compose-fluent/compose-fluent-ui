@@ -86,7 +86,7 @@ internal actual fun GalleryPageScope.PlatformTabViewSection() {
                                         40.dp
                                     ).windowInsetsPadding(
                                         captionBarInset.only(
-                                            WindowInsetsSides.Left
+                                            WindowInsetsSides.Start
                                         ).add(WindowInsets(right = if (!hostOs.isMacOS ) 8.dp else 0.dp))
                                     )
                                 )
@@ -97,7 +97,7 @@ internal actual fun GalleryPageScope.PlatformTabViewSection() {
                                         40.dp
                                     ).windowInsetsPadding(
                                         captionBarInset.only(
-                                            WindowInsetsSides.Right
+                                            WindowInsetsSides.End
                                         ).add(WindowInsets(right = 8.dp))
                                     )
                                 )

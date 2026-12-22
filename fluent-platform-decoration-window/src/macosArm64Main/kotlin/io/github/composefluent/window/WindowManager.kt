@@ -3,6 +3,7 @@ package io.github.composefluent.window
 import kotlinx.cinterop.CValue
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.readValue
+import kotlinx.cinterop.useContents
 import platform.AppKit.NSEvent
 import platform.AppKit.NSLayoutConstraint
 import platform.AppKit.NSTextField
@@ -62,7 +63,14 @@ internal class WindowManager(
     private var _customHeaderHeight: CGFloat = 0.0
 
     @OptIn(ExperimentalForeignApi::class)
-    private fun setUpCustomHeader() {
+    fun buttonsOnRight(): Boolean {
+        val close = window.standardWindowButton(NSWindowCloseButton) ?: return false
+        val zoom = window.standardWindowButton(NSWindowZoomButton) ?: return false
+        return close.frame.useContents { origin.x } > zoom.frame.useContents { origin.x }
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    private fun setUpCustomHeader(buttonsOnRight: Boolean) {
         resetHeader()
         val themeFrame = window.contentView?.superview ?: return
         val closeButton = window.standardWindowButton(NSWindowCloseButton) ?: return
@@ -125,8 +133,9 @@ internal class WindowManager(
                 listOf(
                     button.centerYAnchor.constraintEqualToAnchor(titlebar.centerYAnchor),
                     button.centerXAnchor.constraintEqualToAnchor(
-                        titlebar.leftAnchor,
-                        constant = (_customHeaderHeight / 2.0 + (i * horizontalButtonOffset))
+                        if (buttonsOnRight) titlebar.rightAnchor else titlebar.leftAnchor,
+                        constant = (_customHeaderHeight / 2.0 + i * horizontalButtonOffset) *
+                            (if (buttonsOnRight) -1.0 else 1.0)
                     )
                 )
             )
@@ -152,7 +161,7 @@ internal class WindowManager(
     }
 
     @OptIn(ExperimentalForeignApi::class)
-    fun disableTitlebar(customHeaderHeight: CGFloat): () -> Unit {
+    fun disableTitlebar(customHeaderHeight: CGFloat, buttonsOnRight: Boolean): () -> Unit {
         var disposed = false
         _customHeaderHeight = customHeaderHeight
         dispatch_async(dispatch_get_main_queue()) {
@@ -166,7 +175,7 @@ internal class WindowManager(
                 setNeedsDisplay(true)
             }
             if (!isFullScreen()) {
-                setUpCustomHeader()
+                setUpCustomHeader(buttonsOnRight)
             }
         }
 
@@ -193,7 +202,7 @@ internal class WindowManager(
             `object` = window,
             queue = mainQueue
         ) {
-            setUpCustomHeader()
+            setUpCustomHeader(buttonsOnRight)
             setWindowControlsHidden(false)
         }
         return {

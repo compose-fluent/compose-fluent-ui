@@ -3,6 +3,13 @@
 A Compose Foundation title bar for Compose Desktop on Windows and macOS, with a
 macOS arm64 Kotlin/Native target. No Fluent theme or icon dependency is needed.
 
+Windows places caption buttons at the end of the Compose layout, with Close
+at the outer edge. In RTL the controls move left and Alt+Space opens the
+menu from the right. On macOS the reserved space follows AppKit's native
+traffic lights, even if the content uses a different layout direction.
+Use `captionBarInset.only(WindowInsetsSides.Start)` and
+`captionBarInset.only(WindowInsetsSides.End)` for tab headers and footers.
+
 Windows caption buttons use localized USER32 labels for accessibility and
 tooltips, with English fallbacks. Exit fullscreen has English and Chinese
 labels. A non-activating popup displays Compose content over DWM Acrylic

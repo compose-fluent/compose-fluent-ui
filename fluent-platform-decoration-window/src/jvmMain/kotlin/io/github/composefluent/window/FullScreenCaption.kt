@@ -1,6 +1,8 @@
 package io.github.composefluent.window
 
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -19,10 +21,11 @@ internal class CaptionGeometry(density: Density, height: Dp, progress: Float) {
     val offset = visibleHeight - fullHeight
     val windowInsets = WindowInsets(top = visibleHeight)
     val buttonInsets = with(density) {
+        val width = (CaptionButtonWidth.roundToPx() * 3 * progress).roundToInt()
         WindowInsets(
             top = (minOf(CaptionButtonHeight.roundToPx(), fullHeight) + offset).coerceAtLeast(0),
-            right = (CaptionButtonWidth.roundToPx() * 3 * progress).roundToInt()
-        )
+            left = width, right = width
+        ).only(WindowInsetsSides.Top + WindowInsetsSides.End)
     }
 }
 

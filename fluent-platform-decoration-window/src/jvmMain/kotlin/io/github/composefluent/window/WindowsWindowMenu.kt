@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
@@ -161,15 +162,22 @@ internal class WindowMenuState(val items: List<WindowMenuItem>, keyboard: Boolea
     }
 }
 
-internal class WindowMenuPosition(point: IntOffset, work: IntRect, val size: IntSize) {
+internal class WindowMenuPosition(
+    point: IntOffset, work: IntRect, val size: IntSize, val direction: LayoutDirection = LayoutDirection.Ltr
+) {
     val above = point.y + size.height > work.bottom && point.y - work.top > work.bottom - point.y
-    val x = (if (point.x + size.width > work.right) point.x - size.width else point.x)
+    private val opensLeft = if (direction == LayoutDirection.Rtl) point.x - size.width >= work.left
+        else point.x + size.width > work.right
+    val x = (if (opensLeft) point.x - size.width else point.x)
         .coerceIn(work.left, maxOf(work.left, work.right - size.width))
     val y = (if (above) point.y - size.height else point.y)
         .coerceIn(work.top, maxOf(work.top, work.bottom - size.height))
 
     fun top(visibleHeight: Int) = if (above) y + size.height - visibleHeight else y
     fun contentOffset(visibleHeight: Int) = if (above) 0 else visibleHeight - size.height
+
+    fun fromStart(offset: Float, width: Int = 0): Float =
+        if (direction == LayoutDirection.Rtl) size.width - offset - width else offset
 }
 
 @Composable
@@ -188,6 +196,7 @@ internal fun WindowsWindowMenu(
     Popup(properties = PopupProperties(focusable = true), onDismissRequest = { menu.dismiss() },
         onPreviewKeyEvent = menu::key) { Spacer(Modifier.size(0.dp)) }
     val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
     val measurer = rememberTextMeasurer()
     val motion = remember { NativeWindow.tooltipSettings()[3] != 0 }
     val reveal = remember { Animatable(if (motion) .5f else 1f) }
@@ -206,7 +215,7 @@ internal fun WindowsWindowMenu(
             reveal.animateTo(1f, tween(250, easing = CubicBezierEasing(0f, 0f, 0f, 1f)))
         }
     }
-    LaunchedEffect(handle, menu, dark, density, font, measurer, legacyFrame) {
+    LaunchedEffect(handle, menu, dark, density, direction, font, measurer, legacyFrame) {
         val acrylic = NativeWindow.preparePopup(handle, dark, menu = true)
         NativeWindow.popupOpacity(handle, 255, menu = true)
         val ink = if (dark) Color.White else Color(0xe4000000)
@@ -246,7 +255,7 @@ internal fun WindowsWindowMenu(
         val pad = with(density) { 3.dp.roundToPx() }
         val line = with(density) { 1.dp.roundToPx().coerceAtLeast(1) }
         val layout = WindowMenuLayout(entries, row, pad, line, request.workArea.height)
-        val position = WindowMenuPosition(request.position, request.workArea, IntSize(width, layout.height))
+        val position = WindowMenuPosition(request.position, request.workArea, IntSize(width, layout.height), direction)
         val scope = CanvasDrawScope()
         menu.layout = layout
         snapshotFlow { Triple(reveal.value, menu.selected, menu.pressed) to layout.scroll }.collect { (frame, scroll) ->
@@ -259,7 +268,7 @@ internal fun WindowsWindowMenu(
             menu.updateReveal(progress < 1f, position.top(visible) - position.y)
             val selected = menu.selected
             val bitmap = ImageBitmap(width, visible)
-            scope.draw(density, LayoutDirection.Ltr, Canvas(bitmap), Size(width.toFloat(), visible.toFloat())) {
+            scope.draw(density, direction, Canvas(bitmap), Size(width.toFloat(), visible.toFloat())) {
                 drawWindowsPopupSurface(dark, if (legacyFrame) 0.dp else 8.dp) {
                     if (!acrylic) drawRect(if (dark) Color(0xff2c2c2c) else Color(0xfffcfcfc))
                     entries.forEachIndexed { index, item ->
@@ -276,7 +285,7 @@ internal fun WindowsWindowMenu(
                                 Offset(5.dp.toPx(), top + 2.dp.toPx()), Size(size.width - 10.dp.toPx(), row - 4.dp.toPx()),
                                 CornerRadius(4.dp.toPx()))
                         }
-                        val iconX = if (iconAndCheck) 40.dp.toPx() else 20.dp.toPx()
+                        val iconX = position.fromStart(if (iconAndCheck) 40.dp.toPx() else 20.dp.toPx())
                         icons[index]?.let { drawText(it, topLeft = Offset(iconX - it.size.width / 2f,
                             center - it.size.height / 2f)) }
                         item.icon?.let { painter ->
@@ -287,14 +296,17 @@ internal fun WindowsWindowMenu(
                         }
                         if (item.checked == true) {
                             val color = if (item.enabled) ink else disabled
-                            val turn = Offset(18.dp.toPx(), center + 4.dp.toPx())
-                            drawLine(color, Offset(14.dp.toPx(), center.toFloat()), turn, 1.5.dp.toPx(), StrokeCap.Round)
-                            drawLine(color, turn, Offset(26.dp.toPx(), center - 4.dp.toPx()), 1.5.dp.toPx(), StrokeCap.Round)
+                            val checkX = position.fromStart(20.dp.toPx())
+                            val turn = Offset(checkX - 2.dp.toPx(), center + 4.dp.toPx())
+                            drawLine(color, Offset(checkX - 6.dp.toPx(), center.toFloat()), turn, 1.5.dp.toPx(), StrokeCap.Round)
+                            drawLine(color, turn, Offset(checkX + 6.dp.toPx(), center - 4.dp.toPx()), 1.5.dp.toPx(), StrokeCap.Round)
                         }
                         val label = labels[index]
-                        drawText(label, topLeft = Offset(labelX.toFloat(), center - label.size.height / 2f))
+                        drawText(label, topLeft = Offset(position.fromStart(labelX.toFloat(), label.size.width),
+                            center - label.size.height / 2f))
                         shortcuts[index]?.let { drawText(it, topLeft = Offset(
-                            size.width - trailing - it.size.width, center - it.size.height / 2f)) }
+                            position.fromStart(size.width - trailing - it.size.width, it.size.width),
+                            center - it.size.height / 2f)) }
                     }
                 }
             }

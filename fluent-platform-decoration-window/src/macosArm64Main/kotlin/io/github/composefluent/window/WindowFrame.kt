@@ -24,9 +24,10 @@ fun WindowScope.WindowFrame(
     content: @Composable (windowInset: WindowInsets, captionBarInset: WindowInsets) -> Unit
 ) {
     val windowManager = remember(window) { WindowManager(window) }
+    val buttonsOnRight = remember(windowManager) { windowManager.buttonsOnRight() }
 
     DisposableEffect(windowManager, captionBarHeight) {
-        val dispose = windowManager.disableTitlebar(captionBarHeight.value.toDouble())
+        val dispose = windowManager.disableTitlebar(captionBarHeight.value.toDouble(), buttonsOnRight)
         onDispose { dispose() }
     }
 
@@ -60,6 +61,7 @@ fun WindowScope.WindowFrame(
         title = title,
         captionBarHeight = captionBarHeight,
         leading = leading,
+        buttonsOnRight = buttonsOnRight,
         content = content
     )
 }

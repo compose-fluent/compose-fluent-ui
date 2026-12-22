@@ -181,6 +181,19 @@ class WindowFrameTest {
     }
 
     @Test
+    fun rtlMenuAlignsToRightEdgeAndFlipsAtLeftMonitorBoundary() {
+        val work = IntRect(-1920, 0, 0, 1040)
+        val size = IntSize(202, 199)
+        val menu = WindowMenuPosition(IntOffset(-45, 80), work, size, LayoutDirection.Rtl)
+        assertEquals(-247, menu.x)
+        assertEquals(182f, menu.fromStart(20f))
+        assertEquals(98f, menu.fromStart(44f, 60))
+        assertEquals(16f, menu.fromStart(141f, 45))
+        val flipped = WindowMenuPosition(IntOffset(-1910, 80), work, size, LayoutDirection.Rtl)
+        assertEquals(-1910, flipped.x)
+    }
+
+    @Test
     fun windowMenuFlipsAtMonitorEdgesAndKeepsAnchorDuringSlide() {
         val work = IntRect(-1920, 0, 0, 1040)
         val size = IntSize(202, 199)
@@ -265,8 +278,26 @@ class WindowFrameTest {
             assertEquals(geometry.offset + 60, geometry.windowInsets.getTop(density))
             assertEquals((step * 6 - 20).coerceAtLeast(0), geometry.buttonInsets.getTop(density))
             val right = geometry.buttonInsets.getRight(density, LayoutDirection.Ltr)
+            assertEquals(0, geometry.buttonInsets.getLeft(density, LayoutDirection.Ltr))
+            assertEquals(right, geometry.buttonInsets.getLeft(density, LayoutDirection.Rtl))
+            assertEquals(0, geometry.buttonInsets.getRight(density, LayoutDirection.Rtl))
             if (step == 0) assertEquals(0, right)
             if (step == 10) assertEquals(174, right)
+        }
+    }
+
+    @Test
+    fun macTrafficLightInsetsFollowAppKitEvenWhenContentDirectionDiffers() {
+        val density = Density(1.5f)
+        for (direction in LayoutDirection.entries) {
+            for (right in listOf(false, true)) {
+                val buttons = macButtonInsets(false, right)
+                assertEquals(if (right) 0 else 120, buttons.getLeft(density, direction))
+                assertEquals(if (right) 120 else 0, buttons.getRight(density, direction))
+                val hidden = macButtonInsets(true, right)
+                assertEquals(0, hidden.getLeft(density, direction))
+                assertEquals(0, hidden.getRight(density, direction))
+            }
         }
     }
 

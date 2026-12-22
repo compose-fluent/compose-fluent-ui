@@ -24,6 +24,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -157,7 +160,10 @@ internal fun TitleBar(
         if (icon != null) Image(icon, null, Modifier.padding(start = 6.dp).size(16.dp))
         BasicText(
             title, Modifier.weight(1f).padding(start = 16.dp),
-            style = TextStyle(color = style.foreground, fontSize = 12.sp, lineHeight = 16.sp),
+            style = TextStyle(
+                color = style.foreground, fontSize = 12.sp, lineHeight = 16.sp,
+                textAlign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left
+            ),
             maxLines = 1, overflow = TextOverflow.Ellipsis
         )
         controls()
@@ -172,13 +178,21 @@ internal fun MacTitleBarFrame(
     icon: Painter?,
     captionBarHeight: Dp,
     foreground: Color,
+    buttonsOnRight: Boolean,
     content: @Composable (WindowInsets, WindowInsets) -> Unit
 ) {
     Box {
-        val buttons = if (fullscreen) WindowInsets(0) else WindowInsets(left = 80.dp)
+        val buttons = macButtonInsets(fullscreen, buttonsOnRight)
         content(if (fullscreen) WindowInsets(0) else WindowInsets(top = captionBarHeight), buttons)
         if (fullscreen) return@Box
         TitleBar(captionBarHeight, title, icon, CaptionStyle(foreground), leading,
             Modifier.windowInsetsPadding(buttons), leadingSpace = 2.dp)
     }
+}
+
+// AppKit's physical button edge may differ from the Compose content direction.
+internal fun macButtonInsets(fullscreen: Boolean, buttonsOnRight: Boolean) = when {
+    fullscreen -> WindowInsets(0)
+    buttonsOnRight -> WindowInsets(right = 80.dp)
+    else -> WindowInsets(left = 80.dp)
 }

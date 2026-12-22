@@ -29,6 +29,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavEntry
@@ -64,6 +66,7 @@ import io.github.composefluent.gallery.component.flatMapComponents
 import io.github.composefluent.gallery.screen.settings.SettingsScreen
 import io.github.composefluent.icons.Icons
 import io.github.composefluent.icons.regular.ArrowLeft
+import io.github.composefluent.icons.regular.ArrowRight
 import io.github.composefluent.icons.regular.Settings
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
@@ -149,7 +152,10 @@ fun App(
                         navigator.navigateUp()
                     },
                     disabled = !navigator.canNavigateUp,
-                    icon = { Icon(Icons.Default.ArrowLeft, contentDescription = null) },
+                    icon = {
+                        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+                        Icon(if (rtl) Icons.Default.ArrowRight else Icons.Default.ArrowLeft, contentDescription = null)
+                    },
                     modifier = Modifier.windowInsetsPadding(contentInset.only(WindowInsetsSides.Start))
                 )
             }
