@@ -34,17 +34,18 @@ fun FrameWindowScope.WindowFrame(
 ) {
     //TODO implement mica backdrop
     val supportBackdrop = hostOs.isWindows && isWindows11OrLater() && false
-    val changes = if (hostOs.isWindows && isWindows10OrLater()) {
+    val windowsChanges = if (hostOs.isWindows && isWindows10OrLater()) {
         remember(window) { MutableSharedFlow<Unit>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST) }
     } else null
+    val changes = if (hostOs.isMacOS) remember { macOSColorChanges() } else windowsChanges
     val shades = if (changes != null) rememberSystemShades(changes) else rememberSystemShades()
     GalleryTheme(!supportBackdrop, shades) {
         val isCollapsed = LocalStore.current.navigationDisplayMode == NavigationDisplayMode.LeftCollapsed
         when {
-            changes != null -> {
+            windowsChanges != null -> {
 
                 WindowsWindowFrame(
-                    onSystemColorsChanged = { changes.tryEmit(Unit) },
+                    onSystemColorsChanged = { windowsChanges.tryEmit(Unit) },
                     onCloseRequest = onCloseRequest,
                     icon = if (isCollapsed) null else icon,
                     title = if (isCollapsed) "" else title,

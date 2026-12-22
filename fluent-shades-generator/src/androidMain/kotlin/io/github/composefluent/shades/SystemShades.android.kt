@@ -13,12 +13,12 @@ import io.github.composefluent.Shades
 
 @OptIn(ExperimentalFluentApi::class)
 @Composable
-internal actual fun systemShades(): Shades {
+internal actual fun systemShades(revision: Int): Shades {
     val accent = if (Build.VERSION.SDK_INT >= 31) {
         colorResource(android.R.color.system_accent1_500)
     } else {
         val theme = LocalContext.current.theme
-        val value = remember(theme, LocalConfiguration.current) {
+        val value = remember(theme, LocalConfiguration.current, revision) {
             TypedValue().takeIf { theme.resolveAttribute(android.R.attr.colorAccent, it, true) }
         }
         when {

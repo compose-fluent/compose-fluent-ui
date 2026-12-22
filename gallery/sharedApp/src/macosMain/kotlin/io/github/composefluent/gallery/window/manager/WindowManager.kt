@@ -68,8 +68,8 @@ class WindowManager(
         val themeFrame = window.contentView?.superview
         val closeButton = window.standardWindowButton(NSWindowCloseButton)
         val titlebarContainer = closeButton?.superview?.superview
-        val titlebar = titlebarContainer?.subviews?.get(0) as? NSView
-        val titlebarDecoration = titlebarContainer?.subviews?.get(1) as? NSView
+        val titlebar = titlebarContainer?.subviews?.getOrNull(0) as? NSView
+        val titlebarDecoration = titlebarContainer?.subviews?.getOrNull(1) as? NSView
 
         if (themeFrame == null || titlebarContainer == null || titlebar == null || titlebarDecoration == null) {
             println("Error: Could not find essential view hierarchy elements.")
@@ -81,9 +81,9 @@ class WindowManager(
             NSOperatingSystemVersion(majorVersion = 11, minorVersion = 0, patchVersion = 0)
         )
         val titlebarVisualEffect =
-            if (runningAtLeastBigSur) titlebar.subviews[0] as? NSView else null
+            if (runningAtLeastBigSur) titlebar.subviews.getOrNull(0) as? NSView else null
         val titlebarBackground =
-            if (runningAtLeastBigSur) titlebar.subviews[1] as? NSView else null
+            if (runningAtLeastBigSur) titlebar.subviews.getOrNull(1) as? NSView else null
 
         val dragger = WindowDragView() // Initial frame, constraints will set it.
         titlebar.addSubview(dragger)
@@ -165,8 +165,8 @@ class WindowManager(
         val themeFrame = window.contentView?.superview
         val closeButton = window.standardWindowButton(NSWindowCloseButton)
         val titlebarContainer = closeButton?.superview?.superview
-        val titlebar = titlebarContainer?.subviews?.get(0) as? NSView
-        val titlebarDecoration = titlebarContainer?.subviews?.get(1) as? NSView
+        val titlebar = titlebarContainer?.subviews?.getOrNull(0) as? NSView
+        val titlebarDecoration = titlebarContainer?.subviews?.getOrNull(1) as? NSView
 
         if (themeFrame == null || titlebarContainer == null || titlebar == null || titlebarDecoration == null) {
             println("Error: Could not find essential view hierarchy elements for reset.")
@@ -177,9 +177,9 @@ class WindowManager(
             NSOperatingSystemVersion(majorVersion = 11, minorVersion = 0, patchVersion = 0)
         )
         val titlebarVisualEffect =
-            if (runningAtLeastBigSur) titlebar.subviews.get(0) as? NSView else null
+            if (runningAtLeastBigSur) titlebar.subviews.getOrNull(0) as? NSView else null
         val titlebarBackground =
-            if (runningAtLeastBigSur) titlebar.subviews.get(1) as? NSView else null
+            if (runningAtLeastBigSur) titlebar.subviews.getOrNull(1) as? NSView else null
 
         val miniaturizeButtonView = window.standardWindowButton(NSWindowMiniaturizeButton)
         val zoomButtonView = window.standardWindowButton(NSWindowZoomButton)
@@ -218,26 +218,25 @@ class WindowManager(
     @OptIn(ExperimentalForeignApi::class)
     fun disableTitlebar(customHeaderHeight: CGFloat) {
         _customHeaderHeight = customHeaderHeight
-        // dispatch_sync(dispatch_get_main_queue(), ...) becomes AppKit.onMainThread { ... } or similar
-        // For production, you'd want a more robust main thread dispatcher.
-        // kotlinx.coroutines.swing provides a Dispatchers.Swing for JVM, for Native it's more direct with GCD/runBlocking.
-        // For AppKit, simply calling methods on NS* objects from any thread will often implicitly defer to main thread,
-        // but explicit dispatch is safer for UI modifications.
-
-        // A basic way to run on the main thread:
+        // On macOS 26+ the titlebar hierarchy changed. Use only public window APIs there.
+        val useCustomHeader = !NSProcessInfo.processInfo().isOperatingSystemAtLeastVersion(
+            NSOperatingSystemVersion(26, 0, 0)
+        )
         dispatch_async(dispatch_get_main_queue()) {
             val window = this.window
             window.setStyleMask(window.styleMask() or NSWindowStyleMaskFullSizeContentView)
             window.setTitlebarAppearsTransparent(true)
             window.setTitleVisibility(NSWindowTitleHidden)
-            (window.contentView!!).apply {
-                layer?.setBounds(window.contentView?.bounds()!!)
+            window.contentView?.apply {
+                layer?.setBounds(bounds())
                 setNeedsDisplay(true)
             }
-            if (!isFullScreen()) {
+            if (useCustomHeader && !isFullScreen()) {
                 setUpCustomHeader()
             }
         }
+
+        if (!useCustomHeader) return
 
         val defaultCenter = NSNotificationCenter.defaultCenter()
         val mainQueue = NSOperationQueue.mainQueue()

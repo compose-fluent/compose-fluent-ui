@@ -8,7 +8,7 @@ import io.github.composefluent.Shades
 
 @OptIn(ExperimentalFluentApi::class)
 @Composable
-internal actual fun systemShades(): Shades = rememberShades(remember { Color(browserAccent()) })
+internal actual fun systemShades(revision: Int): Shades = rememberShades(remember(revision) { Color(browserAccent()) })
 
 // Resolve the browser's CSS system color into sRGB bytes, including non-rgb() CSS formats.
 @OptIn(kotlin.js.ExperimentalWasmJsInterop::class)

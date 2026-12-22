@@ -15,9 +15,9 @@ import kotlinx.cinterop.value
 
 @OptIn(ExperimentalFluentApi::class, ExperimentalForeignApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-internal actual fun systemShades(): Shades {
+internal actual fun systemShades(revision: Int): Shades {
     val tint = LocalUIViewController.current.view.tintColor
-    val accent = remember(tint) {
+    val accent = remember(tint, revision) {
         memScoped {
             val red = alloc<DoubleVar>()
             val green = alloc<DoubleVar>()

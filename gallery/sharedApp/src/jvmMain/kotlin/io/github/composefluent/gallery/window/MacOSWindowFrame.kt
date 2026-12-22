@@ -23,7 +23,11 @@ fun FrameWindowScope.MacOSWindowFrame(
 ) {
 
     LaunchedEffect(window, captionBarHeight) {
-        window.findSkiaLayer()?.disableTitleBar(captionBarHeight.value)
+        // Skiko assumes the old AppKit titlebar hierarchy and can abort on newer macOS.
+        val majorVersion = System.getProperty("os.version").substringBefore('.').toIntOrNull()
+        if (majorVersion != null && majorVersion < 26) {
+            window.findSkiaLayer()?.disableTitleBar(captionBarHeight.value)
+        }
     }
 
     MacOSWindowFrame(

@@ -24,7 +24,7 @@ fun rememberShades(color: Color): Shades = remember(color) { Shades(color) }
 /** Reads the system shades without subscribing to change notifications. */
 @ExperimentalFluentApi
 @Composable
-fun rememberSystemShades(): Shades = systemShades()
+fun rememberSystemShades(): Shades = systemShades(revision = 0)
 
 /** Refreshes the system shades when the host emits on [changes]. */
 @ExperimentalFluentApi
@@ -32,7 +32,7 @@ fun rememberSystemShades(): Shades = systemShades()
 fun rememberSystemShades(changes: Flow<Unit>): Shades {
     return key(changes) {
         val revision = remember { changes.shadeRevisions() }.collectAsState(0)
-        key(revision.value) { rememberSystemShades() }
+        systemShades(revision.value)
     }
 }
 
@@ -40,7 +40,7 @@ fun rememberSystemShades(changes: Flow<Unit>): Shades {
 internal fun Flow<Unit>.shadeRevisions(): Flow<Int> = runningFold(0) { count, _ -> count + 1 }
 
 @Composable
-internal expect fun systemShades(): Shades
+internal expect fun systemShades(revision: Int): Shades
 
 // Windows 11 build 26340 uses a distinct interpolation curve for these preset inputs.
 private fun isPreset(rgb: Int): Boolean = when (rgb) {

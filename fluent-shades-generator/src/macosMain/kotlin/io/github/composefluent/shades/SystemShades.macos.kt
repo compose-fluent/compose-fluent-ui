@@ -10,8 +10,8 @@ import platform.AppKit.NSColorSpace
 
 @OptIn(ExperimentalFluentApi::class)
 @Composable
-internal actual fun systemShades(): Shades {
-    val accent = remember {
+internal actual fun systemShades(revision: Int): Shades {
+    val accent = remember(revision) {
         NSColor.controlAccentColor.colorUsingColorSpace(NSColorSpace.sRGBColorSpace)?.run {
             Color(redComponent.toFloat(), greenComponent.toFloat(), blueComponent.toFloat())
         } ?: Color.Unspecified

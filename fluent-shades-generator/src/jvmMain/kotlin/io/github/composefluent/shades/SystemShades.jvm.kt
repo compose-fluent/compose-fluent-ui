@@ -16,12 +16,13 @@ private val isWindows = osName.startsWith("Windows")
 
 @OptIn(ExperimentalFluentApi::class)
 @Composable
-internal actual fun systemShades(): Shades {
-    if (isWindows) return remember { desktopShades() }
+internal actual fun systemShades(revision: Int): Shades {
+    if (isWindows) return remember(revision) { desktopShades() }
 
     // Desktop settings commands may block. Keep them off the UI thread.
     val fallback = remember { Shades(Color(SystemColor.textHighlight.rgb)) }
-    return produceState(initialValue = fallback) {
+    // Restart only the read so the previous palette stays visible until it completes.
+    return produceState(initialValue = fallback, key1 = revision) {
         value = withContext(Dispatchers.IO) { desktopShades() }
     }.value
 }
