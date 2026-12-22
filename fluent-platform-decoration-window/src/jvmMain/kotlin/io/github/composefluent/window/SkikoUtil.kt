@@ -1,4 +1,4 @@
-package io.github.composefluent.gallery.window
+package io.github.composefluent.window
 
 import androidx.compose.ui.awt.ComposeWindow
 import org.jetbrains.skiko.SkiaLayer

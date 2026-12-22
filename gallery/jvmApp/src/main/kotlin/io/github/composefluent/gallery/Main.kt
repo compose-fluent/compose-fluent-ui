@@ -1,5 +1,6 @@
 package io.github.composefluent.gallery
 
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -13,6 +14,7 @@ import io.github.composefluent.gallery.component.rememberComponentNavigator
 import io.github.composefluent.gallery.resources.Res
 import io.github.composefluent.gallery.resources.icon
 import io.github.composefluent.gallery.window.WindowFrame
+import io.github.composefluent.gallery.window.rememberGalleryFullScreen
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.skiko.hostOs
 
@@ -27,7 +29,9 @@ fun main(args: Array<String>) = application {
     )
     val title = "Compose Fluent Design Gallery"
     val icon = painterResource(Res.drawable.icon)
+    val fullScreen = rememberGalleryFullScreen(state)
     Window(
+        onPreviewKeyEvent = fullScreen::onPreviewKeyEvent,
         onCloseRequest = ::exitApplication,
         state = state,
         title = title,
@@ -39,12 +43,15 @@ fun main(args: Array<String>) = application {
             icon = icon,
             title = title,
             state = state,
+            isFullScreen = fullScreen.isFullScreen,
+            onExitFullScreenClick = fullScreen::exit,
             backButtonEnabled = navigator.canNavigateUp,
             backButtonClick = { navigator.navigateUp() },
             backButtonVisible = hostOs.isWindows
         ) { windowInset, contentInset ->
             App(
                 windowInset = windowInset,
+                collapseWindowInset = if (fullScreen.isFullScreen) windowInset else WindowInsets(0),
                 contentInset = contentInset,
                 navigator = navigator,
                 title = title,

@@ -1,6 +1,6 @@
 @file:Suppress("UNCHECKED_CAST", "INVISIBLE_MEMBER", "INVISIBLE_REFERENCE", "DEPRECATED")
 
-package io.github.composefluent.gallery.window
+package io.github.composefluent.window
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -19,7 +19,7 @@ import androidx.compose.ui.util.fastForEachReversed
 
 @OptIn(InternalComposeUiApi::class)
 @Composable
-fun rememberLayoutHitTestOwner(): LayoutHitTestOwner {
+internal fun rememberLayoutHitTestOwner(): LayoutHitTestOwner {
     // TODO Remove LocalComposeScene
     val scene = LocalComposeScene.current ?: error("no compose scene")
     return remember(scene) {
@@ -35,7 +35,7 @@ fun rememberLayoutHitTestOwner(): LayoutHitTestOwner {
     }
 }
 
-interface LayoutHitTestOwner {
+internal interface LayoutHitTestOwner {
 
     fun hitTest(x: Float, y: Float): Boolean {
         return false

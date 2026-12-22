@@ -1,4 +1,4 @@
-package io.github.composefluent.gallery.window.manager
+package io.github.composefluent.window
 
 import kotlinx.cinterop.CValue
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -36,7 +36,7 @@ import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
 
 @OptIn(ExperimentalForeignApi::class)
-class WindowDragView(framerRect: CValue<NSRect> = CGRectZero.readValue()) : NSView(framerRect) {
+private class WindowDragView(framerRect: CValue<NSRect> = CGRectZero.readValue()) : NSView(framerRect) {
 
     override fun mouseDown(event: NSEvent) {
         window?.performWindowDragWithEvent(event)
@@ -52,7 +52,7 @@ class WindowDragView(framerRect: CValue<NSRect> = CGRectZero.readValue()) : NSVi
 }
 
 // Fork from https://github.com/JetBrains/skiko/blob/master/skiko/src/awtMain/objectiveC/macos/Drawlayer.mm
-class WindowManager(
+internal class WindowManager(
     private val window: NSWindow
 ) {
 
@@ -152,9 +152,11 @@ class WindowManager(
     }
 
     @OptIn(ExperimentalForeignApi::class)
-    fun disableTitlebar(customHeaderHeight: CGFloat) {
+    fun disableTitlebar(customHeaderHeight: CGFloat): () -> Unit {
+        var disposed = false
         _customHeaderHeight = customHeaderHeight
         dispatch_async(dispatch_get_main_queue()) {
+            if (disposed) return@dispatch_async
             val window = this.window
             window.setStyleMask(window.styleMask() or NSWindowStyleMaskFullSizeContentView)
             window.setTitlebarAppearsTransparent(true)
@@ -171,27 +173,35 @@ class WindowManager(
         val defaultCenter = NSNotificationCenter.defaultCenter()
         val mainQueue = NSOperationQueue.mainQueue()
 
-        // Block-based notifications become Kotlin lambdas
-        defaultCenter.addObserverForName(
+
+        val willEnter = defaultCenter.addObserverForName(
             NSWindowWillEnterFullScreenNotification,
             `object` = window, // 'object' is a reserved word, use backticks
             queue = mainQueue
-        ) { notification ->
+        ) {
             resetHeader()
         }
-        defaultCenter.addObserverForName(
+        val willExit = defaultCenter.addObserverForName(
             NSWindowWillExitFullScreenNotification,
             `object` = window,
             queue = mainQueue
-        ) { notification ->
+        ) {
             setWindowControlsHidden(true)
         }
-        defaultCenter.addObserverForName(
+        val didExit = defaultCenter.addObserverForName(
             NSWindowDidExitFullScreenNotification,
             `object` = window,
             queue = mainQueue
-        ) { notification ->
+        ) {
             setUpCustomHeader()
+            setWindowControlsHidden(false)
+        }
+        return {
+            disposed = true
+            defaultCenter.removeObserver(willEnter)
+            defaultCenter.removeObserver(willExit)
+            defaultCenter.removeObserver(didExit)
+            resetHeader()
             setWindowControlsHidden(false)
         }
     }
@@ -201,19 +211,4 @@ class WindowManager(
         val masks = window.styleMask()
         return (masks and NSWindowStyleMaskFullScreen) != 0uL
     }
-
-    fun makeFullscreen(value: Boolean) {
-        val window = this.window
-        if (value && !isFullScreen()) {
-            // performSelectorOnMainThread becomes a direct call on the main thread.
-            dispatch_async(dispatch_get_main_queue()) {
-                window.toggleFullScreen(null)
-            }
-        } else if (!value && isFullScreen()) {
-            dispatch_async(dispatch_get_main_queue()) {
-                window.toggleFullScreen(null)
-            }
-        }
-    }
-
 }

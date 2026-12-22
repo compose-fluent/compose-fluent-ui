@@ -42,3 +42,4 @@ allprojects {
         maven("https://s01.oss.sonatype.org/content/repositories/snapshots/")
     }
 }
+apply(from = "gradle/zig.gradle.kts")

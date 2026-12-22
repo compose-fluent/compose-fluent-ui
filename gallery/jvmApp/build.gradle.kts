@@ -50,6 +50,7 @@ compose.desktop {
         buildTypes.release.proguard {
             configurationFiles.from(
                 project.file("proguard-rules.jvm.pro"),
+                rootProject.file("fluent-platform-decoration-window/src/jvmMain/resources/META-INF/proguard/fluent-window.pro"),
                 project.file("../sharedApp/proguard-rules.common.pro")
             )
         }

@@ -1,0 +1,65 @@
+package io.github.composefluent.window
+
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.window.WindowScope
+import platform.AppKit.NSWindowWillEnterFullScreenNotification
+import platform.AppKit.NSWindowWillExitFullScreenNotification
+import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSOperationQueue
+
+@Composable
+fun WindowScope.WindowFrame(
+    title: String,
+    icon: Painter?,
+    captionBarHeight: Dp,
+    foreground: Color,
+    leading: (@Composable () -> Unit)? = null,
+    content: @Composable (windowInset: WindowInsets, captionBarInset: WindowInsets) -> Unit
+) {
+    val windowManager = remember(window) { WindowManager(window) }
+
+    DisposableEffect(windowManager, captionBarHeight) {
+        val dispose = windowManager.disableTitlebar(captionBarHeight.value.toDouble())
+        onDispose { dispose() }
+    }
+
+    val isFullScreen = remember(windowManager) { mutableStateOf(windowManager.isFullScreen()) }
+
+    DisposableEffect(window, isFullScreen) {
+        val enterFullScreenObserver = NSNotificationCenter.defaultCenter.addObserverForName(
+            NSWindowWillEnterFullScreenNotification,
+            window,
+            NSOperationQueue.mainQueue
+        ) {
+            isFullScreen.value = true
+        }
+        val exitFullScreenObserver = NSNotificationCenter.defaultCenter.addObserverForName(
+            NSWindowWillExitFullScreenNotification,
+            window,
+            NSOperationQueue.mainQueue
+        ) {
+            isFullScreen.value = false
+        }
+        onDispose {
+            NSNotificationCenter.defaultCenter.removeObserver(enterFullScreenObserver)
+            NSNotificationCenter.defaultCenter.removeObserver(exitFullScreenObserver)
+        }
+    }
+
+    MacTitleBarFrame(
+        fullscreen = isFullScreen.value,
+        foreground = foreground,
+        icon = icon,
+        title = title,
+        captionBarHeight = captionBarHeight,
+        leading = leading,
+        content = content
+    )
+}

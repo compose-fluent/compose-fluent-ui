@@ -9,7 +9,6 @@ androidBuildTools = "31.7.2"
 windowStyler = "0.3.3-SNAPSHOT"
 highlights = "1.0.0"
 kotlinx-datetime = "0.8.0"
-jna = "5.16.0"
 buildKonfig = "0.22.0"
 mavenPublish = "0.37.0"
 navigationEvent = "1.0.0"
@@ -38,8 +37,6 @@ android-tools-common = { module = "com.android.tools:common", version.ref = "and
 android-tools-sdk-common = { module = "com.android.tools:sdk-common", version.ref = "androidBuildTools" }
 window-styler = { module = "com.mayakapps.compose:window-styler", version.ref = "windowStyler" }
 highlights = { module = "dev.snipme:highlights", version.ref = "highlights" }
-jna-platform = { module = "net.java.dev.jna:jna-platform-jpms", version.ref = "jna" }
-jna = { module = "net.java.dev.jna:jna-jpms", version.ref = "jna" }
 
 [plugins]
 kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
