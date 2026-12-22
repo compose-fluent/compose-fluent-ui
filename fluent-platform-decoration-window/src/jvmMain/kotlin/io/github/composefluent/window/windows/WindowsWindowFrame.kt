@@ -89,7 +89,7 @@ internal fun FrameWindowScope.WindowsWindowFrame(
     val legacyFrame = remember(installed, handle) { installed && NativeWindow.needsTopBorder(handle) }
     val hints = remember(handle) { CaptionHints(windowsCaptionLabels()) }
     if (installed && style.active && callbacks.menu == null) {
-        WindowsCaptionTooltip(handle, hints, darkMode, legacyFrame)
+        WindowsCaptionTooltip(handle, hints, callbacks, darkMode, legacyFrame)
     }
     if (legacyFrame && !maximized && !isFullScreen) DisposableEffect(window, handle) {
         val canvas = window.findSkiaLayer()?.takeIf { it.isDisplayable }?.contentHandle ?: 0L

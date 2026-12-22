@@ -36,6 +36,34 @@ import kotlin.test.assertTrue
 
 class WindowsWindowFrameTest {
     @Test
+    fun tooltipClearsBothTheButtonAndThePointer() {
+        val work = IntRect(0, 0, 1920, 1040)
+        val size = IntSize(100, 32)
+        fun position(y: Int) = tooltipPosition(IntOffset(900, y), 100, 132, work, size, 20, 4)
+        assertEquals(IntOffset(850, 136), position(101))
+        assertEquals(IntOffset(850, 150), position(130))
+    }
+
+    @Test
+    fun tooltipFlipsAboveTheCaptionWhenTheWorkAreaEnds() {
+        val work = IntRect(0, 0, 1920, 1040)
+        val size = IntSize(100, 32)
+        fun position(top: Int) = tooltipPosition(IntOffset(700, top + 16), top, top + 32, work, size, 20, 4)
+        assertEquals(IntOffset(650, 1008), position(972))
+        assertEquals(IntOffset(650, 937), position(973))
+        assertEquals(IntOffset(650, 964), position(1000))
+    }
+
+    @Test
+    fun tooltipClampsOnlyToThePointerMonitorOnEitherEdge() {
+        val work = IntRect(-1920, -200, 0, 840)
+        fun position(x: Int) = tooltipPosition(IntOffset(x, -80), -100, -60, work, IntSize(120, 40), 25, 5)
+        assertEquals(IntOffset(-1920, -55), position(-1910))
+        assertEquals(IntOffset(-120, -55), position(-5))
+        assertEquals(IntOffset(-460, -55), position(-400))
+    }
+
+    @Test
     fun menuBorderMatchesFlyoutAndClipsContentAtFractionalScales() = checkPopupBorder(8.dp)
 
     @Test

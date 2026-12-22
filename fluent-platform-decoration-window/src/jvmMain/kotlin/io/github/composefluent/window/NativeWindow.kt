@@ -15,8 +15,9 @@ internal object NativeWindow {
     external fun windowCommand(handle: Long, index: Int)
     external fun menuInput(handle: Long, open: Boolean)
     external fun captionString(id: Int): String?
+    external fun xamlCaptionString(id: Int): String?
     external fun tooltipSettings(): IntArray
-    external fun tooltipAnchor(handle: Long): Long
+    external fun tooltipScreenInfo(handle: Long): IntArray?
     external fun preparePopup(handle: Long, darkMode: Boolean, menu: Boolean = false): Boolean
     external fun drawPopup(handle: Long, x: Int, y: Int, width: Int, height: Int, pixels: IntArray, menu: Boolean = false)
     external fun hideTooltip(handle: Long)

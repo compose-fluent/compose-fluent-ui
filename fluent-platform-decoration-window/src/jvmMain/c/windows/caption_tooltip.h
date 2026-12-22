@@ -63,11 +63,25 @@ static HWND createCaptionPopup(HWND owner, BOOL menu) {
     return popup;
 }
 
+static jstring loadCaptionString(JNIEnv *env, HMODULE module, jint id) {
+    if (!module) return NULL;
+    const WCHAR *value = NULL;
+    int length = LoadStringW(module, id, (LPWSTR)&value, 0);
+    return length ? (*env)->NewString(env, (const jchar *)value, length) : NULL;
+}
+
 JNIEXPORT jstring JNICALL Java_io_github_composefluent_window_NativeWindow_captionString(
     JNIEnv *env, jobject self, jint id) {
-    const WCHAR *value = NULL;
-    int length = LoadStringW(GetModuleHandleW(L"user32.dll"), id, (LPWSTR)&value, 0);
-    return length ? (*env)->NewString(env, (const jchar *)value, length) : NULL;
+    return loadCaptionString(env, GetModuleHandleW(L"user32.dll"), id);
+}
+
+JNIEXPORT jstring JNICALL Java_io_github_composefluent_window_NativeWindow_xamlCaptionString(
+    JNIEnv *env, jobject self, jint id) {
+    HMODULE xaml = LoadLibraryExW(L"Windows.UI.Xaml.dll", NULL,
+        LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    jstring label = loadCaptionString(env, xaml, id);
+    if (xaml) FreeLibrary(xaml);
+    return label;
 }
 
 JNIEXPORT jintArray JNICALL Java_io_github_composefluent_window_NativeWindow_tooltipSettings(
@@ -86,13 +100,19 @@ JNIEXPORT jintArray JNICALL Java_io_github_composefluent_window_NativeWindow_too
     return result;
 }
 
-JNIEXPORT jlong JNICALL Java_io_github_composefluent_window_NativeWindow_tooltipAnchor(
+JNIEXPORT jintArray JNICALL Java_io_github_composefluent_window_NativeWindow_tooltipScreenInfo(
     JNIEnv *env, jobject self, jlong handle) {
     HWND owner = (HWND)(intptr_t)handle;
-    POINT p;
-    if (!GetCursorPos(&p) || GetAncestor(WindowFromPoint(p), GA_ROOT) != owner) return 0;
-    ScreenToClient(owner, &p);
-    return ((jlong)(DWORD)p.x << 32) | (DWORD)p.y;
+    POINT p, origin = {0};
+    MONITORINFO monitor = { .cbSize = sizeof(monitor) };
+    if (!GetCursorPos(&p) || GetAncestor(WindowFromPoint(p), GA_ROOT) != owner ||
+        !ClientToScreen(owner, &origin) ||
+        !GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &monitor)) return NULL;
+    RECT r = monitor.rcWork;
+    jint coords[] = {p.x, p.y, origin.y, r.left, r.top, r.right, r.bottom};
+    jintArray result = (*env)->NewIntArray(env, ARRAYSIZE(coords));
+    if (result) (*env)->SetIntArrayRegion(env, result, 0, ARRAYSIZE(coords), coords);
+    return result;
 }
 
 JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_hideTooltip(
@@ -142,17 +162,9 @@ JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_drawPopu
     if (width <= 0 || height <= 0 || (jlong)width * height != (*env)->GetArrayLength(env, pixels)) return;
     HWND tip = (HWND)SendMessageW(owner, tooltipMessage, menu ? 2 : 1, 0);
     if (!tip || IsIconic(owner) || !IsWindowVisible(owner)) return;
-    POINT p = {x, y};
-    if (!menu) ClientToScreen(owner, &p);
-    MONITORINFO monitor = { .cbSize = sizeof(monitor) };
-    if (!menu && GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &monitor)) {
-        RECT r = monitor.rcWork;
-        p.x = max(r.left, min(p.x - width / 2, r.right - width));
-        p.y = max(r.top, min(p.y, r.bottom - height));
-    }
     UINT flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
     if (IsWindowVisible(tip)) flags |= SWP_NOZORDER;
-    SetWindowPos(tip, HWND_TOP, p.x, p.y, width, height, flags);
+    SetWindowPos(tip, HWND_TOP, x, y, width, height, flags);
     HDC dc = GetDC(tip);
     if (!dc) return;
     BITMAPINFO info = { .bmiHeader = {
