@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.rememberWindowState
 import io.github.composefluent.ExperimentalFluentApi
+import io.github.composefluent.window.ExperimentalWindowApi
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.FluentThemeConfiguration
 import io.github.composefluent.component.Button
@@ -30,7 +31,7 @@ import io.github.composefluent.gallery.resources.icon
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.skiko.hostOs
 
-@OptIn(ExperimentalFluentApi::class)
+@OptIn(ExperimentalFluentApi::class, ExperimentalWindowApi::class)
 @Composable
 internal actual fun GalleryPageScope.PlatformTabViewSection() {
     Section(

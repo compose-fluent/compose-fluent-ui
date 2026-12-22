@@ -25,6 +25,7 @@ import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.WindowPlacement
 import io.github.composefluent.ExperimentalFluentApi
+import io.github.composefluent.window.ExperimentalWindowApi
 import io.github.composefluent.component.NavigationDisplayMode
 import io.github.composefluent.shades.rememberSystemShades
 import io.github.composefluent.gallery.GalleryTheme
@@ -32,7 +33,7 @@ import io.github.composefluent.gallery.LocalStore
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 
-@OptIn(ExperimentalFluentApi::class)
+@OptIn(ExperimentalFluentApi::class, ExperimentalWindowApi::class)
 @Composable
 fun FrameWindowScope.WindowFrame(
     onCloseRequest: () -> Unit,

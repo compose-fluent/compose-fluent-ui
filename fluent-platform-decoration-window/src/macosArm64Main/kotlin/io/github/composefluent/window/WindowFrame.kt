@@ -31,6 +31,7 @@ import platform.Foundation.NSOperationQueue
  * If a blur source such as Haze records this frame, call [MacBackdrop] before
  * the source and leave [macBackdrop] at [MacOSBackdrop.None].
  */
+@ExperimentalWindowApi
 @Composable
 fun WindowScope.WindowFrame(
     title: String,

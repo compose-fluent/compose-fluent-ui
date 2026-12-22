@@ -3,6 +3,14 @@
 A Compose Foundation title bar for Compose Desktop on Windows and macOS, with a
 macOS arm64 Kotlin/Native target. No Fluent theme or icon dependency is needed.
 
+All window decoration APIs are experimental. Add
+`@OptIn(ExperimentalWindowApi::class)` to the calling declaration or place
+the following before the package declaration to opt in for a whole file.
+
+```kotlin
+@file:OptIn(io.github.composefluent.window.ExperimentalWindowApi::class)
+```
+
 Windows places caption buttons at the end of the Compose layout, with Close
 at the outer edge. In RTL the controls move left and Alt+Space opens the
 menu from the right. On macOS the reserved space follows AppKit's native

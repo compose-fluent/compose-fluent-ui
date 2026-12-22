@@ -10,6 +10,7 @@ import androidx.compose.runtime.compositionLocalOf
  * Skiko layer using Direct3D. Check [LocalWindowsBackdrop] inside the frame
  * before leaving the Compose background transparent.
  */
+@ExperimentalWindowApi
 enum class WindowsBackdrop(internal val nativeType: Int) {
     None(1), Mica(2), Acrylic(3), MicaAlt(4)
 }
@@ -20,4 +21,5 @@ enum class WindowsBackdrop(internal val nativeType: Int) {
  * [WindowsBackdrop.None] means that the effect is disabled or unavailable.
  * Windows may display a solid color even when it accepts the requested material.
  */
+@ExperimentalWindowApi
 val LocalWindowsBackdrop = compositionLocalOf { WindowsBackdrop.None }

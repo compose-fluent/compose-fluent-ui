@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.WindowScope
 import io.github.composefluent.ExperimentalFluentApi
+import io.github.composefluent.window.ExperimentalWindowApi
 import io.github.composefluent.component.NavigationDisplayMode
 import io.github.composefluent.gallery.GalleryTheme
 import io.github.composefluent.gallery.LocalStore
@@ -23,7 +24,7 @@ import platform.AppKit.NSSystemColorsDidChangeNotification
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 
-@OptIn(ExperimentalFluentApi::class, FlowPreview::class)
+@OptIn(ExperimentalFluentApi::class, ExperimentalWindowApi::class, FlowPreview::class)
 @Composable
 fun WindowScope.WindowFrame(
     backButtonVisible: Boolean,

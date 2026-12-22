@@ -10,6 +10,7 @@ import io.github.composefluent.window.windows.CaptionRegion
 import io.github.composefluent.window.windows.LocalCaptionRegions
 
 /** How Windows should handle a point in the custom title bar. */
+@ExperimentalWindowApi
 enum class CaptionHitTest {
     /** Use Compose pointer input detection. */
     Auto,
@@ -25,6 +26,7 @@ enum class CaptionHitTest {
  * An explicit Auto region restores pointer detection even inside a forced drag area.
  * Does not affect system buttons, resize borders or points outside the caption.
  */
+@ExperimentalWindowApi
 fun Modifier.captionHitTest(behavior: CaptionHitTest, priority: Int = 0): Modifier = composed {
     val regions = LocalCaptionRegions.current ?: return@composed this
     val region = remember(regions, behavior, priority) { CaptionRegion(behavior, priority) }

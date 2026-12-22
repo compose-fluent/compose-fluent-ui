@@ -9,4 +9,5 @@ import androidx.compose.runtime.compositionLocalOf
  * disabled or unavailable. If neither this value nor [LocalWindowsBackdrop]
  * indicates an active material, draw an opaque background in Compose.
  */
+@ExperimentalWindowApi
 val LocalMacBackdrop = compositionLocalOf { MacOSBackdrop.None }

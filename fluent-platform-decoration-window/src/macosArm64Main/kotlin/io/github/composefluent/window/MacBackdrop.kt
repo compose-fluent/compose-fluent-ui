@@ -36,6 +36,7 @@ import platform.AppKit.NSVisualEffectView
  * unless the app supplies its own theme setting.
  */
 @OptIn(ExperimentalForeignApi::class)
+@ExperimentalWindowApi
 @Composable
 fun WindowScope.MacBackdrop(
     darkMode: Boolean = isSystemInDarkTheme(),

@@ -14,6 +14,9 @@ group = BuildConfig.group
 version = BuildConfig.libraryVersion
 
 kotlin {
+    compilerOptions {
+        optIn.add("io.github.composefluent.window.ExperimentalWindowApi")
+    }
     jvm { compilerOptions { applyJvmTarget() } }
     macosArm64()
     sourceSets {

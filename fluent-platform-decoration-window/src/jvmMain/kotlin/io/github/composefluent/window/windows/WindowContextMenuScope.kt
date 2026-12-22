@@ -5,6 +5,7 @@ import io.github.composefluent.window.windows.WindowCommand
 import io.github.composefluent.window.windows.WindowMenuRequest
 
 /** Builds the Windows caption menu in declaration order each time it opens. */
+@ExperimentalWindowApi
 class WindowContextMenuScope internal constructor(private val request: WindowMenuRequest) {
     private val entries = mutableListOf<WindowMenuItem>()
     private var pendingSeparator = false

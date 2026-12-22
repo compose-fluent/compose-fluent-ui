@@ -38,6 +38,7 @@ import org.jetbrains.skiko.hostOs
  * whether to draw an opaque fallback. [windowsBackdropFallbackColor] supplies the
  * AWT background while a requested Windows material is unavailable.
  */
+@ExperimentalWindowApi
 @Composable
 fun FrameWindowScope.WindowFrame(
     onCloseRequest: () -> Unit,

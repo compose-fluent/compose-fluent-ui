@@ -11,6 +11,7 @@ package io.github.composefluent.window
  * and may substitute a blending mode. The enum ordinals are unrelated to the
  * native `NSVisualEffectMaterial` values.
  */
+@ExperimentalWindowApi
 enum class MacOSBackdrop(internal val nativeValue: Int) {
     None(-1),
     Titlebar(3),
