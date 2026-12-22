@@ -1,4 +1,5 @@
 import io.github.composefluent.plugin.build.BuildConfig
+import io.github.composefluent.plugin.build.applyJvmTarget
 import io.github.composefluent.plugin.build.applyDistributions
 import io.github.composefluent.plugin.build.getTarget
 import io.github.composefluent.plugin.build.mac.configureMacOSPackageTask
@@ -15,7 +16,7 @@ plugins {
     alias(libs.plugins.compose.multiplatform)
 }
 kotlin {
-    jvmToolchain(BuildConfig.Jvm.jvmToolchainVersion)
+    compilerOptions { applyJvmTarget() }
 }
 
 // Match native runtime variants to the JVM that runs the desktop app.

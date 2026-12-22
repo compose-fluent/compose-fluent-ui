@@ -7,13 +7,21 @@ import org.jetbrains.compose.desktop.application.dsl.AbstractDistributions
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.dsl.KotlinJvmCompilerOptions
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
 import org.jetbrains.kotlin.gradle.plugin.KotlinSourceSetTree
 
+fun KotlinJvmCompilerOptions.applyJvmTarget() {
+    val release = BuildConfig.Jvm.targetVersion
+    jvmTarget.set(JvmTarget.fromTarget(release.toString()))
+    freeCompilerArgs.add("-Xjdk-release=$release")
+}
+
 @OptIn(ExperimentalWasmDsl::class, ExperimentalKotlinGradlePluginApi::class)
 fun KotlinMultiplatformExtension.applyTargets(namespaceModule: String = "") {
-    jvm()
+    jvm { compilerOptions { applyJvmTarget() } }
 
     extensions.findByType<KotlinMultiplatformAndroidLibraryTarget>()?.apply {
         compileSdk(BuildConfig.Android.compileSdk)
@@ -22,7 +30,6 @@ fun KotlinMultiplatformExtension.applyTargets(namespaceModule: String = "") {
         androidResources.enable = true
     }
 
-    jvmToolchain(BuildConfig.Jvm.jvmToolchainVersion)
     wasmJs { browser() }
     js { browser() }
     iosArm64()

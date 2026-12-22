@@ -1,4 +1,5 @@
 import io.github.composefluent.plugin.build.BuildConfig
+import io.github.composefluent.plugin.build.applyJvmTarget
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
@@ -8,8 +9,7 @@ group = BuildConfig.group
 version = BuildConfig.libraryVersion
 
 kotlin {
-    jvmToolchain(BuildConfig.Jvm.jvmToolchainVersion)
-    jvm()
+    jvm { compilerOptions { applyJvmTarget() } }
     sourceSets {
         jvmMain.dependencies {
             implementation(libs.squareup.kotlinpoet)

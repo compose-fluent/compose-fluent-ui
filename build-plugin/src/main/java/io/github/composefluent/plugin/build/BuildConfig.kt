@@ -32,7 +32,7 @@ object BuildConfig {
     }
 
     object Jvm {
-        const val jvmToolchainVersion = 17
+        const val targetVersion = 17
         val javaVersion = JavaVersion.VERSION_17
     }
 }

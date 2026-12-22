@@ -14,7 +14,6 @@ version = BuildConfig.libraryVersion
 
 java {
     withSourcesJar()
-    toolchain.languageVersion.set(JavaLanguageVersion.of(BuildConfig.Jvm.jvmToolchainVersion))
 }
 
 // The Maven publication is built on macOS. Use the same Windows cross-compiler
@@ -80,9 +79,7 @@ val installZig = tasks.register<Exec>("installZig") {
     }
 }
 
-val jniHeader = javaToolchains.compilerFor {
-    languageVersion.set(JavaLanguageVersion.of(BuildConfig.Jvm.jvmToolchainVersion))
-}.map { it.metadata.installationPath.file("include/jni.h") }
+val jniHeader = javaToolchains.compilerFor(java.toolchain).map { it.metadata.installationPath.file("include/jni.h") }
 val windowsLibraries = mapOf("X64" to "x86_64", "Arm64" to "aarch64").mapValues { (target, arch) ->
     tasks.register<Exec>("compileWindowsShades$target") {
         dependsOn(installZig)
@@ -139,7 +136,7 @@ fun registerRuntime(os: String, target: String? = null, machine: String? = null)
             attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
             attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
             attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling.EXTERNAL))
-            attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, BuildConfig.Jvm.jvmToolchainVersion)
+            attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, BuildConfig.Jvm.targetVersion)
             attribute(OperatingSystemFamily.OPERATING_SYSTEM_ATTRIBUTE, objects.named(os))
             if (machine != null) attribute(MachineArchitecture.ARCHITECTURE_ATTRIBUTE, objects.named(machine))
         }
