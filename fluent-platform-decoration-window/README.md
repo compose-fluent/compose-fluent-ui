@@ -12,6 +12,45 @@ buttons over 250 ms when Windows animations are enabled. With Snap Layouts
 enabled, hovering maximize or restore directly leaves the flyout to Windows.
 An existing tooltip fades away if the pointer stops on either button.
 
+Right-click a draggable caption region or press Alt+Space to open the
+window menu. Compose draws the menu in an owned popup with native acrylic.
+It opens above the anchor when there is insufficient space below it on
+the current monitor. JNI reads the localized system menu labels,
+mnemonics, and enabled commands. Arrow keys, Home, End, Enter, and Escape
+work while the menu is open. Close calls `onCloseRequest`. Windows handles
+the other standard commands. High contrast, fullscreen, and extended system
+menus retain native menu handling.
+
+Omit `windowContextMenu` to keep the six standard commands. Supply a builder
+to choose their order, mix in app actions, or replace the menu entirely.
+The builder runs each time the menu opens. The app owns toggle state and
+keyboard shortcuts. `shortcut` displays a hint, while `mnemonic` handles a
+single key when the menu is open. Custom items also accept a 16 dp `Painter`
+via `icon` and an `enabled` flag.
+
+```kotlin
+val pinned = remember { mutableStateOf(false) }
+Window(onCloseRequest = ::exitApplication, state = state, alwaysOnTop = pinned.value) {
+    WindowFrame(
+        onCloseRequest = ::exitApplication,
+        state = state,
+        windowContextMenu = {
+            restore()
+            move()
+            resize()
+            minimize()
+            maximize()
+            separator()
+            item("Always on top", checked = pinned.value, mnemonic = 'T') {
+                pinned.value = !pinned.value
+            }
+            separator()
+            close()
+        }
+    ) { bar, controls -> /* App content */ }
+}
+```
+
 ```kotlin
 import io.github.composefluent.window.WindowFrame
 

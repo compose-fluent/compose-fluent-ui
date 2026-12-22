@@ -2,25 +2,30 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <dwmapi.h>
+#include <imm.h>
 #include <jni.h>
 
 static const WCHAR property[] = L"ComposeFluent.Window";
 static const WCHAR fullScreenProperty[] = L"ComposeFluent.FullScreen";
 static UINT detachMessage;
 static UINT tooltipMessage;
+static UINT menuInputMessage;
 static JavaVM *vm;
 
 typedef struct {
     HWND frame;
     WNDPROC previous;
     jobject callbacks;
-    jmethodID hitTest, colorsChanged, maximizeState;
+    jmethodID hitTest, colorsChanged, maximizeState, windowMenu, menuPointer;
     int state;
     BOOL tracking, pressed;
     LONG originalCaptionStyle;
     BOOL backdropActive;
     HWND skiaCanvas;
     HWND tooltip;
+    HWND menuPopup;
+    HWND menuFocus;
+    HIMC menuInput;
     BOOL minimized;
     WINDOWPLACEMENT restore;
 } Decoration;
@@ -29,7 +34,8 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *java, void *reserved) {
     vm = java;
     detachMessage = RegisterWindowMessageW(L"ComposeFluent.DetachWindow");
     tooltipMessage = RegisterWindowMessageW(L"ComposeFluent.CaptionTooltip");
-    return detachMessage && tooltipMessage ? JNI_VERSION_1_8 : JNI_ERR;
+    menuInputMessage = RegisterWindowMessageW(L"ComposeFluent.MenuInput");
+    return detachMessage && tooltipMessage && menuInputMessage ? JNI_VERSION_1_8 : JNI_ERR;
 }
 
 // AWT owns the window thread and already attaches it to the JVM.
@@ -73,9 +79,88 @@ static void updateMaximize(Decoration *d, int state) {
     }
 }
 
+static const UINT windowCommands[] = {SC_RESTORE, SC_MOVE, SC_SIZE, SC_MINIMIZE, SC_MAXIMIZE, SC_CLOSE};
+
+// A Compose popup shares the owner's HWND. Keep menu mnemonics out of IME
+// composition only while the menu is open, on the AWT window thread.
+static void menuInput(Decoration *d, BOOL open) {
+    if (open && !d->menuInput) {
+        HWND focus = GetFocus();
+        if (focus && GetAncestor(focus, GA_ROOT) == d->frame) {
+            d->menuFocus = focus;
+            d->menuInput = ImmAssociateContext(focus, NULL);
+        }
+    } else if (!open && d->menuInput) {
+        HWND focus = d->menuFocus;
+        HIMC input = d->menuInput;
+        d->menuInput = NULL;
+        d->menuFocus = NULL;
+        if (GetAncestor(focus, GA_ROOT) == d->frame) ImmAssociateContext(focus, input);
+    }
+}
+
+JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_menuInput(
+    JNIEnv *env, jobject self, jlong handle, jboolean open) {
+    SendMessageW((HWND)(intptr_t)handle, menuInputMessage, open, 0);
+}
+
+// Leave extended system menus and high contrast rendering to Windows.
+static BOOL openWindowMenu(HWND hwnd, HMENU menu, int x, int y, BOOL keyboard) {
+    Decoration *d = GetPropW(hwnd, property);
+    HIGHCONTRASTW contrast = { .cbSize = sizeof(contrast) };
+    if (!d || !d->callbacks || GetMenuItemCount(menu) != 7 || GetPropW(hwnd, fullScreenProperty) ||
+        (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
+            (contrast.dwFlags & HCF_HIGHCONTRASTON))) return FALSE;
+    JNIEnv *env = environment();
+    if (!env) return FALSE;
+    if ((*env)->PushLocalFrame(env, 10) < 0) {
+        (*env)->ExceptionClear(env);
+        return FALSE;
+    }
+    BOOL shown = FALSE;
+    int enabled = 0;
+    jclass string = (*env)->FindClass(env, "java/lang/String");
+    jobjectArray labels = string ? (*env)->NewObjectArray(env, ARRAYSIZE(windowCommands), string, NULL) : NULL;
+    if (!labels) goto finish;
+    for (int i = 0; i < ARRAYSIZE(windowCommands); ++i) {
+        WCHAR text[128];
+        int length = GetMenuStringW(menu, windowCommands[i], text, ARRAYSIZE(text), MF_BYCOMMAND);
+        if (!length) goto finish;
+        jstring label = (*env)->NewString(env, (const jchar *)text, length);
+        if (!label) goto finish;
+        (*env)->SetObjectArrayElement(env, labels, i, label);
+        if ((*env)->ExceptionCheck(env)) goto finish;
+        if (!(GetMenuState(menu, windowCommands[i], MF_BYCOMMAND) & (MF_DISABLED | MF_GRAYED)))
+            enabled |= 1 << i;
+    }
+    POINT p = {x, y};
+    MONITORINFO monitor = { .cbSize = sizeof(monitor) };
+    if (!GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &monitor)) goto finish;
+    RECT r = monitor.rcWork;
+    jint coords[] = { x, y, r.left, r.top, r.right, r.bottom };
+    jintArray bounds = (*env)->NewIntArray(env, 6);
+    if (!bounds) goto finish;
+    (*env)->SetIntArrayRegion(env, bounds, 0, 6, coords);
+    shown = (*env)->CallBooleanMethod(env, d->callbacks, d->windowMenu, bounds, keyboard, labels, enabled);
+finish:
+    if ((*env)->ExceptionCheck(env)) {
+        (*env)->ExceptionClear(env);
+        shown = FALSE;
+    }
+    (*env)->PopLocalFrame(env, NULL);
+    return shown;
+}
+
+JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_windowCommand(
+    JNIEnv *env, jobject self, jlong handle, jint index) {
+    HWND hwnd = (HWND)(intptr_t)handle;
+    if (GetPropW(hwnd, property) && (UINT)index < ARRAYSIZE(windowCommands))
+        PostMessageW(hwnd, WM_SYSCOMMAND, windowCommands[index], 0);
+}
+
 // Windows needs WS_SYSMENU to retrieve the standard, localized menu.
 // Restore the custom style before tracking it so our caption stays visible.
-static void showSystemMenu(HWND hwnd, int x, int y) {
+static void showSystemMenu(HWND hwnd, int x, int y, BOOL keyboard) {
     LONG style = GetWindowLongW(hwnd, GWL_STYLE);
     SetWindowLongW(hwnd, GWL_STYLE, style | WS_SYSMENU);
     HMENU menu = GetSystemMenu(hwnd, FALSE);
@@ -88,6 +173,7 @@ static void showSystemMenu(HWND hwnd, int x, int y) {
     EnableMenuItem(menu, SC_SIZE, !zoomed && (style & WS_THICKFRAME) ? MF_ENABLED : MF_GRAYED);
     EnableMenuItem(menu, SC_MAXIMIZE, !zoomed && (style & WS_MAXIMIZEBOX) ? MF_ENABLED : MF_GRAYED);
     EnableMenuItem(menu, SC_MINIMIZE, (style & WS_MINIMIZEBOX) ? MF_ENABLED : MF_GRAYED);
+    if (openWindowMenu(hwnd, menu, x, y, keyboard)) return;
     SetMenuDefaultItem(menu, (UINT)-1, FALSE);
     UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, hwnd, NULL);
     if (command) PostMessageW(hwnd, WM_SYSCOMMAND, command, 0);
@@ -133,6 +219,8 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (!d) return DefWindowProcW(hwnd, msg, wp, lp);
     WNDPROC previous = d->previous;
     if (msg == WM_NCDESTROY || msg == detachMessage) {
+        if (hwnd == d->frame) menuInput(d, FALSE);
+        if (d->menuPopup && msg == detachMessage) DestroyWindow(d->menuPopup);
         if (d->tooltip && msg == detachMessage) DestroyWindow(d->tooltip);
         if (hwnd == d->skiaCanvas) {
             Decoration *owner = GetPropW(d->frame, property);
@@ -155,12 +243,21 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (msg == detachMessage) return 0;
     } else if (d->callbacks) {
+        if (hwnd == d->frame && msg == menuInputMessage) {
+            menuInput(d, wp != 0);
+            if (!wp && d->menuPopup) ShowWindow(d->menuPopup, SW_HIDE);
+            return 0;
+        }
         if (hwnd == d->frame && msg == tooltipMessage) {
+            if (wp == 2) {
+                if (!d->menuPopup) d->menuPopup = createCaptionPopup(hwnd, TRUE);
+                return (LRESULT)d->menuPopup;
+            }
             if (!wp) {
                 if (d->tooltip) ShowWindow(d->tooltip, SW_HIDE);
                 return 0;
             }
-            if (!d->tooltip) d->tooltip = createTooltip(hwnd);
+            if (!d->tooltip) d->tooltip = createCaptionPopup(hwnd, FALSE);
             return (LRESULT)d->tooltip;
         }
         if (hwnd == d->frame && msg == WM_SIZE) {
@@ -217,13 +314,14 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (hwnd == d->frame && msg == WM_NCRBUTTONUP && wp == HTCAPTION) {
-            showSystemMenu(hwnd, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+            showSystemMenu(hwnd, GET_X_LPARAM(lp), GET_Y_LPARAM(lp), FALSE);
             return 0;
         }
-        if (hwnd == d->frame && msg == WM_SYSCOMMAND && (wp & 0xfff0) == SC_KEYMENU && lp == VK_SPACE) {
+        if ((hwnd == d->frame && msg == WM_SYSCOMMAND && (wp & 0xfff0) == SC_KEYMENU && lp == VK_SPACE) ||
+            (msg == WM_SYSKEYDOWN && wp == VK_SPACE && (lp & (1L << 29)))) {
             POINT point = {0, 0};
-            ClientToScreen(hwnd, &point);
-            showSystemMenu(hwnd, point.x, point.y);
+            ClientToScreen(d->frame, &point);
+            showSystemMenu(d->frame, point.x, point.y, TRUE);
             return 0;
         }
         if (msg == WM_NCHITTEST) {
@@ -404,8 +502,11 @@ JNIEXPORT jboolean JNICALL Java_io_github_composefluent_window_NativeWindow_inst
     Decoration d = { .frame = hwnd, .callbacks = callbacks,
         .hitTest = (*env)->GetMethodID(env, type, "hitTest", "(II)I"),
         .maximizeState = (*env)->GetMethodID(env, type, "maximizeState", "(I)V"),
+        .windowMenu = (*env)->GetMethodID(env, type, "windowMenu", "([IZ[Ljava/lang/String;I)Z"),
+        .menuPointer = (*env)->GetMethodID(env, type, "menuPointer", "(III)V"),
         .colorsChanged = (*env)->GetMethodID(env, type, "colorsChanged", "()V") };
-    if (!d.hitTest || !d.maximizeState || !d.colorsChanged || !attach(hwnd, (LPARAM)&d)) return JNI_FALSE;
+    if (!d.hitTest || !d.maximizeState || !d.windowMenu || !d.menuPointer ||
+        !d.colorsChanged || !attach(hwnd, (LPARAM)&d)) return JNI_FALSE;
     LONG style = GetWindowLongW(hwnd, GWL_STYLE);
     // Keep the sizing and maximize styles for Snap, suppress the native caption buttons.
     ((Decoration *)GetPropW(hwnd, property))->originalCaptionStyle = style & (WS_CAPTION | WS_SYSMENU);

@@ -14,6 +14,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.platform.FontLoadResult
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -43,13 +44,15 @@ internal object NativeWindow {
     external fun setFullScreen(handle: Long, enabled: Boolean, manageBounds: Boolean)
     external fun uninstall(handle: Long)
     external fun frameAccent(): Int
+    external fun windowCommand(handle: Long, index: Int)
+    external fun menuInput(handle: Long, open: Boolean)
     external fun captionString(id: Int): String?
     external fun tooltipSettings(): IntArray
     external fun tooltipAnchor(handle: Long): Long
-    external fun prepareTooltip(handle: Long, darkMode: Boolean): Boolean
-    external fun drawTooltip(handle: Long, x: Int, y: Int, width: Int, height: Int, pixels: IntArray)
+    external fun preparePopup(handle: Long, darkMode: Boolean, menu: Boolean = false): Boolean
+    external fun drawPopup(handle: Long, x: Int, y: Int, width: Int, height: Int, pixels: IntArray, menu: Boolean = false)
     external fun hideTooltip(handle: Long)
-    external fun tooltipOpacity(handle: Long, alpha: Int)
+    external fun popupOpacity(handle: Long, alpha: Int, menu: Boolean = false)
     external fun needsTopBorder(handle: Long): Boolean
     external fun setCanvasInset(handle: Long, canvas: Long, enabled: Boolean): Int
     external fun clearFrameRow(handle: Long)
@@ -68,6 +71,20 @@ internal class WindowCallbacks(
         maximizeInteraction = state
     }
 
+    var menu by mutableStateOf<WindowMenuRequest?>(null)
+
+    fun windowMenu(screen: IntArray, keyboard: Boolean, labels: Array<String>, enabled: Int): Boolean {
+        if (labels.size != WindowCommand.entries.size || caption.isEmpty) return false
+        val position = IntOffset(screen[0], screen[1] + if (keyboard) caption.bottom.toInt() else 0)
+        menu = WindowMenuRequest(position, IntRect(screen[2], screen[3], screen[4], screen[5]), keyboard, labels, enabled)
+        return true
+    }
+
+    fun menuPointer(x: Int, y: Int, action: Int) {
+        val request = menu ?: return
+        EventQueue.invokeLater { if (menu === request) request.state?.pointer(x, y, action) }
+    }
+
     @Volatile var caption = Rect.Zero
     @Volatile var maximize = Rect.Zero
     @Volatile var controls = Rect.Zero
@@ -79,6 +96,7 @@ internal class WindowCallbacks(
 
     fun hitTest(x: Int, y: Int): Int {
         val point = Offset(x.toFloat(), y.toFloat())
+        if (menu != null) return HTCLIENT
         if (point !in caption) return HTCLIENT
         if (point in maximize) return HTMAXBUTTON
         if (point in controls) return HTCLIENT
@@ -116,6 +134,7 @@ internal fun rememberCaptionFont(): FontFamily? {
  * In Windows fullscreen, [isFullScreen] hides the bar until the pointer reaches the top pixel.
  * [onExitFullScreenClick] replaces maximize in the overlay. Both insets follow the slide.
  * [leading] supplies application content before the icon and title.
+ * [windowContextMenu] replaces the default six-command Windows menu. It is evaluated on each open.
  * On Windows, [captionHitTest] receives window-relative pixels on the native window thread.
  * Keep it fast and non-blocking. Explicit [Modifier.captionHitTest] regions take precedence.
  */
@@ -135,6 +154,7 @@ fun FrameWindowScope.WindowFrame(
     windowsBackdropFallbackColor: Color = if (darkMode) Color(0xFF202020) else Color(0xFFF3F3F3),
     isFullScreen: Boolean = state.placement == WindowPlacement.Fullscreen,
     onExitFullScreenClick: () -> Unit = { state.placement = WindowPlacement.Floating },
+    windowContextMenu: (WindowContextMenuScope.() -> Unit)? = null,
     content: @Composable (windowInset: WindowInsets, captionBarInset: WindowInsets) -> Unit
 ) {
     val colorsChanged by rememberUpdatedState(onSystemColorsChanged)
@@ -202,7 +222,7 @@ fun FrameWindowScope.WindowFrame(
     val maximized = state.placement == WindowPlacement.Maximized
     val legacyFrame = remember(installed, handle) { installed && NativeWindow.needsTopBorder(handle) }
     val hints = remember(handle) { CaptionHints(windowsCaptionLabels()) }
-    if (installed && style.active) {
+    if (installed && style.active && callbacks.menu == null) {
         WindowsCaptionTooltip(handle, hints, darkMode, legacyFrame)
     }
     if (legacyFrame && !maximized && !isFullScreen) DisposableEffect(window, handle) {
@@ -249,6 +269,7 @@ fun FrameWindowScope.WindowFrame(
         LocalCaptionRegions provides callbacks.regions,
         LocalWindowsBackdrop provides backdrop
     ) {
+        val menu = callbacks.menu
         Box(observeEdge) {
             val progress = when {
                 isFullScreen -> animateFloatAsState(if (overlay.visible) 1f else 0f, tween(160)).value
@@ -282,6 +303,34 @@ fun FrameWindowScope.WindowFrame(
                     hints.CaptionButton(Action.Close, style, onClick = onCloseRequest)
                 }
             }
+        }
+        if (menu != null) {
+            if (installed && style.active && !isFullScreen) {
+                val model = remember(menu) {
+                    WindowMenuState(WindowContextMenuScope(menu).build(windowContextMenu), menu.keyboard)
+                }
+                if (model.items.isEmpty()) {
+                    SideEffect { callbacks.menu = null }
+                } else key(menu) {
+                    DisposableEffect(handle, model) {
+                        menu.state = model
+                        NativeWindow.menuInput(handle, true)
+                        onDispose {
+                            menu.state = null
+                            NativeWindow.menuInput(handle, false)
+                        }
+                    }
+                    WindowsWindowMenu(menu, model, handle, style.font, darkMode,
+                        onDismiss = { callbacks.menu = null }) { item ->
+                        callbacks.menu = null
+                        when (val command = item.command) {
+                            WindowCommand.Close -> onCloseRequest()
+                            null -> item.onClick?.invoke()
+                            else -> NativeWindow.windowCommand(handle, command.ordinal)
+                        }
+                    }
+                }
+            } else SideEffect { callbacks.menu = null }
         }
     }
 }

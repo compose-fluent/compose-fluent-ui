@@ -81,7 +81,7 @@ internal fun WindowsCaptionTooltip(handle: Long, hints: CaptionHints, dark: Bool
     LaunchedEffect(action, handle, dark, density, direction, measurer, legacyFrame) {
         fun opacity(value: Float) {
             placement.opacity = value
-            NativeWindow.tooltipOpacity(handle, (value * 255).roundToInt())
+            NativeWindow.popupOpacity(handle, (value * 255).roundToInt())
         }
         suspend fun hide() {
             if (placement.width == 0) return
@@ -119,7 +119,7 @@ internal fun WindowsCaptionTooltip(handle: Long, hints: CaptionHints, dark: Bool
             return@LaunchedEffect
         }
         val target = IntOffset((cursor shr 32).toInt(), cursor.toInt() + with(density) { 20.dp.roundToPx() })
-        val acrylic = NativeWindow.prepareTooltip(handle, dark)
+        val acrylic = NativeWindow.preparePopup(handle, dark)
         val fill = if (dark) Color(0xff2c2c2c) else Color(0xfffcfcfc)
         val stroke = if (dark) Color(0x33000000) else Color(0x0f000000)
         val ink = if (dark) Color.White else Color(0xe4000000)
@@ -145,7 +145,7 @@ internal fun WindowsCaptionTooltip(handle: Long, hints: CaptionHints, dark: Bool
             }
             val pixels = IntArray(w * height)
             bitmap.readPixels(pixels)
-            NativeWindow.drawTooltip(handle, anchor.x, anchor.y, w, height, pixels)
+            NativeWindow.drawPopup(handle, anchor.x, anchor.y, w, height, pixels)
             placement.anchor = anchor
             placement.width = w
         }

@@ -5,9 +5,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.awt.ComposeWindow
@@ -30,6 +37,127 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class WindowFrameTest {
+    @Test
+    fun menuBorderMatchesFlyoutAndClipsContentAtFractionalScales() {
+        for (scale in listOf(1f, 1.25f, 1.5f, 2f, 2.5f, 3f)) {
+            for (dark in listOf(false, true)) {
+                val bitmap = ImageBitmap(100, 100)
+                CanvasDrawScope().draw(Density(scale), LayoutDirection.Ltr, Canvas(bitmap), Size(100f, 100f)) {
+                    drawWindowMenuSurface(dark) { drawRect(androidx.compose.ui.graphics.Color.Red) }
+                }
+                val pixels = IntArray(100 * 100)
+                bitmap.readPixels(pixels)
+                val edge = kotlin.math.ceil(scale).toInt()
+                val border = if (dark) 0xff242424.toInt() else 0xffd6d6d6.toInt()
+                assertEquals(0, pixels[0])
+                for (i in 0 until 100) {
+                    val expected = if (i in edge until 100 - edge) 0xffff0000.toInt() else border
+                    assertEquals(expected, pixels[5000 + i], "horizontal scan, scale=$scale x=$i")
+                    assertEquals(expected, pixels[i * 100 + 50], "vertical scan, scale=$scale y=$i")
+                }
+            }
+        }
+    }
+
+    private val menuLabels = arrayOf("还原(&R)", "移动(&M)", "大小(&S)", "最小化(&N)", "最大化(&X)", "关闭(&C)\tAlt+F4")
+
+    @Test
+    fun windowMenuKeepsLocalizedLabelsAndSkipsUnavailableCommands() {
+        val request = WindowMenuRequest(IntOffset.Zero, IntRect.Zero, true, menuLabels, 0b101001)
+        val items = WindowContextMenuScope(request).build(null)
+        val menu = WindowMenuState(items, true)
+        assertEquals(WindowCommand.entries, items.map { it.command })
+        assertEquals("关闭(C)", items.last().text)
+        assertEquals("Alt+F4", items.last().shortcut)
+        assertEquals(WindowCommand.Restore, menu.mnemonic('r')?.command)
+        assertEquals(null, menu.mnemonic('X'))
+        assertEquals(WindowCommand.Minimize, menu.next(items.first(), 1)?.command)
+        assertEquals(WindowCommand.Close, menu.next(items.first(), -1)?.command)
+        assertEquals(WindowCommand.Restore, menu.next(items.last(), 1)?.command)
+    }
+
+    @Test
+    fun customWindowMenuPreservesNativeCommandIdentityAndDispatchesOnce() {
+        val request = WindowMenuRequest(IntOffset.Zero, IntRect.Zero, true, menuLabels, 0b111110)
+        var clicks = 0
+        val items = WindowContextMenuScope(request).build {
+            separator()
+            close()
+            separator()
+            separator()
+            item("Disabled", enabled = false, mnemonic = 'D') { error("disabled") }
+            restore()
+            item("Pin", checked = true, shortcut = "Ctrl+P", mnemonic = 'P') { clicks++ }
+            separator()
+        }
+        assertEquals(listOf(false, true, false, false), items.map { it.separatorBefore })
+        assertEquals(WindowCommand.Close, items.first().command)
+        assertFalse(items[2].enabled)
+        val menu = WindowMenuState(items, true)
+        assertEquals(null, menu.mnemonic('d'))
+        val pin = items.last()
+        assertEquals(pin, menu.next(menu.selected, 1))
+        assertEquals(pin, menu.mnemonic('p'))
+        assertEquals("Ctrl+P", pin.shortcut)
+        assertEquals(true, pin.checked)
+        menu.hitTest = { _, _ -> pin }
+        menu.pointer(20, 20, 1)
+        menu.pointer(20, 20, 2)
+        menu.dismiss(items.first())
+        assertEquals(pin, menu.command)
+        menu.command?.onClick?.invoke()
+        assertEquals(1, clicks)
+    }
+
+    @Test
+    fun customOnlyMenuRespectsSeparatorsAndScrollsToKeyboardSelection() {
+        val request = WindowMenuRequest(IntOffset.Zero, IntRect.Zero, false, menuLabels, 0)
+        val items = WindowContextMenuScope(request).build {
+            repeat(8) { item("Action $it") {}; separator() }
+        }
+        val layout = WindowMenuLayout(items, row = 32, pad = 3, line = 1, maxHeight = 100)
+        assertEquals(100, layout.height)
+        assertEquals(null, layout.at(35))
+        assertEquals(items[1], layout.at(36))
+        layout.reveal(items.last())
+        assertEquals(items.last(), layout.at(layout.scroll + 90))
+        layout.wheel(-1)
+        assertEquals(items[6], layout.at(layout.scroll + 90))
+        layout.reveal(items.first())
+        assertEquals(0, layout.scroll)
+    }
+
+    @Test
+    fun windowMenuUsesScreenCoordinatesAndReleasesCaptionHitTestingOnDismiss() {
+        val frame = callbacks
+        frame.caption = Rect(0f, 0f, 800f, 72f)
+        frame.maximize = Rect(660f, 0f, 730f, 48f)
+        assertEquals(9, frame.hitTest(690, 20))
+        val bounds = intArrayOf(12, 34, 0, 0, 1920, 1080)
+        assertTrue(frame.windowMenu(bounds, false, menuLabels, 0b111110))
+        assertEquals(IntOffset(12, 34), frame.menu?.position)
+        assertEquals(1, frame.hitTest(690, 20))
+        frame.menu = null
+        assertEquals(9, frame.hitTest(690, 20))
+        assertTrue(frame.windowMenu(bounds, true, menuLabels, 0b111110))
+        assertEquals(IntOffset(12, 106), frame.menu?.position)
+    }
+
+    @Test
+    fun windowMenuFlipsAtMonitorEdgesAndKeepsAnchorDuringSlide() {
+        val work = IntRect(-1920, 0, 0, 1040)
+        val size = IntSize(202, 199)
+        val up = WindowMenuPosition(IntOffset(-50, 980), work, size)
+        assertTrue(up.above)
+        assertEquals(-252, up.x)
+        assertEquals(781, up.top(199))
+        assertEquals(880, up.top(100))
+        val down = WindowMenuPosition(IntOffset(-1920, 120), work, size)
+        assertFalse(down.above)
+        assertEquals(120, down.top(100))
+        assertEquals(-99, down.contentOffset(100))
+    }
+
     @Test
     fun tooltipSlideUsesCubicEaseOut() {
         assertEquals(0f, CaptionSlideEasing.transform(0f))

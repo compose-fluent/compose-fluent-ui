@@ -1,18 +1,41 @@
 // Included by windows.c. Create and destroy owned popups on the AWT HWND thread.
-static LRESULT CALLBACK tooltipProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_NCHITTEST) return HTTRANSPARENT;
+static LRESULT CALLBACK captionPopupProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCHITTEST)
+        return (GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT) ? HTTRANSPARENT : HTCLIENT;
     if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    if (msg == WM_MOUSEMOVE || msg == WM_MOUSELEAVE || msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP ||
+        msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP || msg == WM_MOUSEWHEEL) {
+        Decoration *d = GetPropW(GetWindow(hwnd, GW_OWNER), property);
+        JNIEnv *env = environment();
+        if (!d || !d->callbacks || !env || d->menuPopup != hwnd) return 0;
+        int action = 0; // move, press, release, leave
+        if (msg == WM_MOUSEMOVE) {
+            TRACKMOUSEEVENT track = {sizeof(track), TME_LEAVE, hwnd, 0};
+            TrackMouseEvent(&track);
+        } else if (msg == WM_MOUSEWHEEL) action = GET_WHEEL_DELTA_WPARAM(wp) > 0 ? 4 : 5;
+        else if (msg == WM_MOUSELEAVE) action = 3;
+        else if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN) {
+            SetCapture(hwnd);
+            action = 1;
+        } else {
+            if (GetCapture() == hwnd) ReleaseCapture();
+            action = 2;
+        }
+        (*env)->CallVoidMethod(env, d->callbacks, d->menuPointer, GET_X_LPARAM(lp), GET_Y_LPARAM(lp), action);
+        if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+        return 0;
+    }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-static HWND createTooltip(HWND owner) {
+static HWND createCaptionPopup(HWND owner, BOOL menu) {
     WNDCLASSW wc = {
-        .lpfnWndProc = tooltipProc,
+        .lpfnWndProc = captionPopupProc,
         .hInstance = GetModuleHandleW(NULL),
-        .lpszClassName = L"ComposeFluent.CaptionTooltip"
+        .lpszClassName = L"ComposeFluent.CaptionPopup"
     };
     if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return NULL;
-    return CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_LAYERED,
+    return CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | (menu ? 0 : WS_EX_TRANSPARENT) | WS_EX_LAYERED,
         wc.lpszClassName, NULL, WS_POPUP, 0, 0, 0, 0, owner, NULL, wc.hInstance, NULL);
 }
 
@@ -53,18 +76,18 @@ JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_hideTool
     SendMessageW((HWND)(intptr_t)handle, tooltipMessage, 0, 0);
 }
 
-JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_tooltipOpacity(
-    JNIEnv *env, jobject self, jlong handle, jint alpha) {
-    HWND tip = (HWND)SendMessageW((HWND)(intptr_t)handle, tooltipMessage, 1, 0);
+JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_popupOpacity(
+    JNIEnv *env, jobject self, jlong handle, jint alpha, jboolean menu) {
+    HWND tip = (HWND)SendMessageW((HWND)(intptr_t)handle, tooltipMessage, menu ? 2 : 1, 0);
     if (tip) SetLayeredWindowAttributes(tip, 0, (BYTE)alpha, LWA_ALPHA);
 }
 
-JNIEXPORT jboolean JNICALL Java_io_github_composefluent_window_NativeWindow_prepareTooltip(
-    JNIEnv *env, jobject self, jlong handle, jboolean darkMode) {
-    HWND tip = (HWND)SendMessageW((HWND)(intptr_t)handle, tooltipMessage, 1, 0);
+JNIEXPORT jboolean JNICALL Java_io_github_composefluent_window_NativeWindow_preparePopup(
+    JNIEnv *env, jobject self, jlong handle, jboolean darkMode, jboolean menu) {
+    HWND tip = (HWND)SendMessageW((HWND)(intptr_t)handle, tooltipMessage, menu ? 2 : 1, 0);
     if (!tip) return JNI_FALSE;
     BOOL dark = darkMode;
-    DWORD corner = 3; // DWMWCP_ROUNDSMALL
+    DWORD corner = menu ? 2 : 3; // DWMWCP_ROUND / DWMWCP_ROUNDSMALL
     DWORD border = 0xfffffffe; // DWMWA_COLOR_NONE: Compose paints the translucent flyout stroke.
     DwmSetWindowAttribute(tip, 20, &dark, sizeof(dark));
     DwmSetWindowAttribute(tip, 33, &corner, sizeof(corner));
@@ -89,16 +112,16 @@ JNIEXPORT jboolean JNICALL Java_io_github_composefluent_window_NativeWindow_prep
     return apply(tip, &config) && enabled;
 }
 
-JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_drawTooltip(
-    JNIEnv *env, jobject self, jlong handle, jint x, jint y, jint width, jint height, jintArray pixels) {
+JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_drawPopup(
+    JNIEnv *env, jobject self, jlong handle, jint x, jint y, jint width, jint height, jintArray pixels, jboolean menu) {
     HWND owner = (HWND)(intptr_t)handle;
     if (width <= 0 || height <= 0 || (jlong)width * height != (*env)->GetArrayLength(env, pixels)) return;
-    HWND tip = (HWND)SendMessageW(owner, tooltipMessage, 1, 0);
+    HWND tip = (HWND)SendMessageW(owner, tooltipMessage, menu ? 2 : 1, 0);
     if (!tip || IsIconic(owner) || !IsWindowVisible(owner)) return;
     POINT p = {x, y};
-    ClientToScreen(owner, &p);
+    if (!menu) ClientToScreen(owner, &p);
     MONITORINFO monitor = { .cbSize = sizeof(monitor) };
-    if (GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &monitor)) {
+    if (!menu && GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &monitor)) {
         RECT r = monitor.rcWork;
         p.x = max(r.left, min(p.x - width / 2, r.right - width));
         p.y = max(r.top, min(p.y, r.bottom - height));
