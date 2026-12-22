@@ -23,9 +23,11 @@ fun FrameWindowScope.MacOSWindowFrame(
 ) {
 
     LaunchedEffect(window, captionBarHeight) {
-        // Skiko assumes the old AppKit titlebar hierarchy and can abort on newer macOS.
+        // On the same macOS release, JBR retains the titlebar layout Skiko expects,
+        // while Homebrew OpenJDK can abort inside setUpCustomHeader.
+        val isJetBrainsRuntime = System.getProperty("java.vendor") == "JetBrains s.r.o."
         val majorVersion = System.getProperty("os.version").substringBefore('.').toIntOrNull()
-        if (majorVersion != null && majorVersion < 26) {
+        if (isJetBrainsRuntime || (majorVersion != null && majorVersion < 26)) {
             window.findSkiaLayer()?.disableTitleBar(captionBarHeight.value)
         }
     }

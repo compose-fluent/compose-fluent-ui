@@ -2,13 +2,13 @@ package io.github.composefluent.gallery.window.manager
 
 import kotlinx.cinterop.CValue
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.cValue
 import kotlinx.cinterop.readValue
 import platform.AppKit.NSEvent
 import platform.AppKit.NSLayoutConstraint
 import platform.AppKit.NSTextField
 import platform.AppKit.NSView
 import platform.AppKit.NSWindow
+import platform.AppKit.NSWindowBelow
 import platform.AppKit.NSWindowCloseButton
 import platform.AppKit.NSWindowDidExitFullScreenNotification
 import platform.AppKit.NSWindowMiniaturizeButton
@@ -21,7 +21,6 @@ import platform.AppKit.NSWindowZoomButton
 import platform.AppKit.bottomAnchor
 import platform.AppKit.centerXAnchor
 import platform.AppKit.centerYAnchor
-import platform.AppKit.constraints
 import platform.AppKit.heightAnchor
 import platform.AppKit.leftAnchor
 import platform.AppKit.rightAnchor
@@ -31,9 +30,7 @@ import platform.AppKit.widthAnchor
 import platform.CoreGraphics.CGFloat
 import platform.CoreGraphics.CGRectZero
 import platform.Foundation.NSNotificationCenter
-import platform.Foundation.NSOperatingSystemVersion
 import platform.Foundation.NSOperationQueue
-import platform.Foundation.NSProcessInfo
 import platform.Foundation.NSRect
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
@@ -59,38 +56,37 @@ class WindowManager(
     private val window: NSWindow
 ) {
 
-    private var _titlebarDisabled: Boolean = false
+    private var headerConstraints = emptyList<NSLayoutConstraint>()
+    private var originalAutoresizing = emptyMap<NSView, Boolean>()
+    private var dragView: WindowDragView? = null
     private var _customHeaderHeight: CGFloat = 0.0
 
     @OptIn(ExperimentalForeignApi::class)
     private fun setUpCustomHeader() {
-        val window = this.window
-        val themeFrame = window.contentView?.superview
-        val closeButton = window.standardWindowButton(NSWindowCloseButton)
-        val titlebarContainer = closeButton?.superview?.superview
-        val titlebar = titlebarContainer?.subviews?.getOrNull(0) as? NSView
-        val titlebarDecoration = titlebarContainer?.subviews?.getOrNull(1) as? NSView
+        resetHeader()
+        val themeFrame = window.contentView?.superview ?: return
+        val closeButton = window.standardWindowButton(NSWindowCloseButton) ?: return
+        // AppKit may insert a background before the titlebar. Follow the buttons instead of indices.
+        val titlebar = closeButton.superview ?: return
+        val container = titlebar.superview ?: return
+        if (container.superview != themeFrame) return
 
-        if (themeFrame == null || titlebarContainer == null || titlebar == null || titlebarDecoration == null) {
-            println("Error: Could not find essential view hierarchy elements.")
-            return
-        }
-
-        // The following two views are only there on Big Sur and forward
-        val runningAtLeastBigSur = NSProcessInfo.processInfo().isOperatingSystemAtLeastVersion(
-            NSOperatingSystemVersion(majorVersion = 11, minorVersion = 0, patchVersion = 0)
+        val dragger = WindowDragView()
+        titlebar.addSubview(dragger, positioned = NSWindowBelow, relativeTo = closeButton)
+        dragView = dragger
+        val buttons = listOfNotNull(
+            closeButton,
+            window.standardWindowButton(NSWindowMiniaturizeButton),
+            window.standardWindowButton(NSWindowZoomButton)
         )
-        val titlebarVisualEffect =
-            if (runningAtLeastBigSur) titlebar.subviews.getOrNull(0) as? NSView else null
-        val titlebarBackground =
-            if (runningAtLeastBigSur) titlebar.subviews.getOrNull(1) as? NSView else null
-
-        val dragger = WindowDragView() // Initial frame, constraints will set it.
-        titlebar.addSubview(dragger)
+        val title = titlebar.subviews.filterIsInstance<NSTextField>().firstOrNull()
+        val overlays = container.subviews.filterIsInstance<NSView>().filter { it != titlebar }
+        val alignedViews = overlays + container + dragger
+        val managedViews = alignedViews + titlebar + buttons + listOfNotNull(title)
+        originalAutoresizing = managedViews.associateWith { it.translatesAutoresizingMaskIntoConstraints }
+        managedViews.forEach { it.translatesAutoresizingMaskIntoConstraints = false }
 
         val newConstraints = mutableListOf<NSLayoutConstraint>()
-
-        titlebar.translatesAutoresizingMaskIntoConstraints = false
         newConstraints.addAll(
             listOf(
                 titlebar.leftAnchor.constraintEqualToAnchor(themeFrame.leftAnchor),
@@ -100,17 +96,7 @@ class WindowManager(
             )
         )
 
-        val viewsToChange = mutableListOf<NSView>()
-        viewsToChange.add(titlebarContainer)
-        viewsToChange.add(titlebarDecoration)
-        if (runningAtLeastBigSur) {
-            titlebarVisualEffect?.let { viewsToChange.add(it) }
-            titlebarBackground?.let { viewsToChange.add(it) }
-        }
-        viewsToChange.add(dragger)
-
-        for (view in viewsToChange) {
-            view.translatesAutoresizingMaskIntoConstraints = false
+        for (view in alignedViews) {
             newConstraints.addAll(
                 listOf(
                     view.leftAnchor.constraintEqualToAnchor(titlebar.leftAnchor),
@@ -124,10 +110,7 @@ class WindowManager(
         // In some scenarios, we still have an `NSTextField` inside the `NSTitlebar` containing the window title, even
         // though we called `setTitleVisibility` with `NSWindowTitleHidden`. We need to make it zero size because otherwise,
         // it would swallow click events.
-        val potentialTitleIndex = if (runningAtLeastBigSur) 2 else 0
-        val title = (titlebar.subviews.getOrNull(potentialTitleIndex) as? NSTextField)
         if (title != null) {
-            title.translatesAutoresizingMaskIntoConstraints = false
             newConstraints.addAll(
                 listOf(
                     title.heightAnchor.constraintEqualToConstant(0.0),
@@ -136,79 +119,32 @@ class WindowManager(
             )
         }
 
-        val miniaturizeButtonView = window.standardWindowButton(NSWindowMiniaturizeButton)
-        val zoomButtonView = window.standardWindowButton(NSWindowZoomButton)
         val horizontalButtonOffset: CGFloat = 20.0
-
-        // Use indexed iteration for buttons
-        listOfNotNull(closeButton, miniaturizeButtonView, zoomButtonView)
-            .forEachIndexed { i, button ->
-                button.translatesAutoresizingMaskIntoConstraints = false
-                newConstraints.addAll(
-                    listOf(
-                        button.centerYAnchor.constraintEqualToAnchor(titlebar.centerYAnchor),
-                        button.centerXAnchor.constraintEqualToAnchor(
-                            titlebar.leftAnchor,
-                            constant = (_customHeaderHeight / 2.0 + (i * horizontalButtonOffset))
-                        )
+        buttons.forEachIndexed { i, button ->
+            newConstraints.addAll(
+                listOf(
+                    button.centerYAnchor.constraintEqualToAnchor(titlebar.centerYAnchor),
+                    button.centerXAnchor.constraintEqualToAnchor(
+                        titlebar.leftAnchor,
+                        constant = (_customHeaderHeight / 2.0 + (i * horizontalButtonOffset))
                     )
                 )
-            }
-
-        NSLayoutConstraint.activateConstraints(newConstraints)
+            )
+        }
+        headerConstraints = newConstraints
+        NSLayoutConstraint.activateConstraints(headerConstraints)
     }
 
-    @OptIn(ExperimentalForeignApi::class)
     private fun resetHeader() {
-        val window = this.window
-
-        val themeFrame = window.contentView?.superview
-        val closeButton = window.standardWindowButton(NSWindowCloseButton)
-        val titlebarContainer = closeButton?.superview?.superview
-        val titlebar = titlebarContainer?.subviews?.getOrNull(0) as? NSView
-        val titlebarDecoration = titlebarContainer?.subviews?.getOrNull(1) as? NSView
-
-        if (themeFrame == null || titlebarContainer == null || titlebar == null || titlebarDecoration == null) {
-            println("Error: Could not find essential view hierarchy elements for reset.")
-            return
+        // Only undo constraints installed by this manager, leaving AppKit's constraints intact.
+        NSLayoutConstraint.deactivateConstraints(headerConstraints)
+        headerConstraints = emptyList()
+        originalAutoresizing.forEach { (view, original) ->
+            view.translatesAutoresizingMaskIntoConstraints = original
         }
-
-        val runningAtLeastBigSur = NSProcessInfo.processInfo().isOperatingSystemAtLeastVersion(
-            NSOperatingSystemVersion(majorVersion = 11, minorVersion = 0, patchVersion = 0)
-        )
-        val titlebarVisualEffect =
-            if (runningAtLeastBigSur) titlebar.subviews.getOrNull(0) as? NSView else null
-        val titlebarBackground =
-            if (runningAtLeastBigSur) titlebar.subviews.getOrNull(1) as? NSView else null
-
-        val miniaturizeButtonView = window.standardWindowButton(NSWindowMiniaturizeButton)
-        val zoomButtonView = window.standardWindowButton(NSWindowZoomButton)
-
-        val changedViews = mutableListOf<NSView>()
-        changedViews.add(titlebarContainer)
-        changedViews.add(titlebarDecoration)
-        changedViews.add(titlebar)
-        listOfNotNull(closeButton, miniaturizeButtonView, zoomButtonView)
-            .forEach { changedViews.add(it) }
-        if (runningAtLeastBigSur) {
-            titlebarVisualEffect?.let { changedViews.add(it) }
-            titlebarBackground?.let { changedViews.add(it) }
-        }
-
-        for (changedView in changedViews) {
-            NSLayoutConstraint.deactivateConstraints(changedView.constraints())
-            changedView.translatesAutoresizingMaskIntoConstraints = true
-        }
-
-        val potentialTitleIndex = if (runningAtLeastBigSur) 2 else 0
-        val title = (titlebar.subviews.getOrNull(potentialTitleIndex) as? NSTextField)
-        if (title != null) {
-            NSLayoutConstraint.deactivateConstraints(title.constraints())
-            title.translatesAutoresizingMaskIntoConstraints = true
-        }
-
-        val dragger = titlebar.subviews.firstOrNull { it is WindowDragView } as? WindowDragView
-        dragger?.removeFromSuperview()
+        originalAutoresizing = emptyMap()
+        dragView?.removeFromSuperview()
+        dragView = null
     }
 
     private fun setWindowControlsHidden(hidden: Boolean) {
@@ -218,10 +154,6 @@ class WindowManager(
     @OptIn(ExperimentalForeignApi::class)
     fun disableTitlebar(customHeaderHeight: CGFloat) {
         _customHeaderHeight = customHeaderHeight
-        // On macOS 26+ the titlebar hierarchy changed. Use only public window APIs there.
-        val useCustomHeader = !NSProcessInfo.processInfo().isOperatingSystemAtLeastVersion(
-            NSOperatingSystemVersion(26, 0, 0)
-        )
         dispatch_async(dispatch_get_main_queue()) {
             val window = this.window
             window.setStyleMask(window.styleMask() or NSWindowStyleMaskFullSizeContentView)
@@ -231,12 +163,10 @@ class WindowManager(
                 layer?.setBounds(bounds())
                 setNeedsDisplay(true)
             }
-            if (useCustomHeader && !isFullScreen()) {
+            if (!isFullScreen()) {
                 setUpCustomHeader()
             }
         }
-
-        if (!useCustomHeader) return
 
         val defaultCenter = NSNotificationCenter.defaultCenter()
         val mainQueue = NSOperationQueue.mainQueue()
@@ -264,7 +194,6 @@ class WindowManager(
             setUpCustomHeader()
             setWindowControlsHidden(false)
         }
-        _titlebarDisabled = true
     }
 
     fun isFullScreen(): Boolean {
@@ -287,13 +216,4 @@ class WindowManager(
         }
     }
 
-}
-
-@OptIn(ExperimentalForeignApi::class)
-private fun NSOperatingSystemVersion(majorVersion: Long, minorVersion: Long, patchVersion: Long): CValue<NSOperatingSystemVersion> {
-    return cValue {
-        this.majorVersion = majorVersion
-        this.minorVersion = minorVersion
-        this.patchVersion = patchVersion
-    }
 }
