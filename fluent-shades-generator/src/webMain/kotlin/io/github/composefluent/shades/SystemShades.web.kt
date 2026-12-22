@@ -19,7 +19,13 @@ private fun browserAccent(): Int = js("""
         document.body.appendChild(node);
         var color = getComputedStyle(node).color;
         node.remove();
-        var ctx = document.createElement('canvas').getContext('2d');
+        // Opaque sRGB system colors already have byte channels in computed CSS.
+        var rgb = /^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/.exec(color);
+        if (rgb) return (255 << 24) | (rgb[1] << 16) | (rgb[2] << 8) | rgb[3];
+
+        var canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 1;
+        var ctx = canvas.getContext('2d');
         ctx.fillStyle = color;
         ctx.fillRect(0, 0, 1, 1);
         var c = ctx.getImageData(0, 0, 1, 1).data;
