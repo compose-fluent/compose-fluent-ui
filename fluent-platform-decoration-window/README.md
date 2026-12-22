@@ -165,3 +165,8 @@ Build with `./gradlew :fluent-platform-decoration-window:jvmJar`. The shared
 Zig toolchain builds Windows and macOS libraries for x86-64 and ARM64.
 `:fluent-platform-decoration-window:jvmTest` exercises window attachment on
 a Windows desktop and the notification bridge on macOS.
+
+## Acknowledgments
+
+Thanks to HO-COOH and the [WinUIEssentials](https://github.com/HO-COOH/WinUIEssentials)
+contributors for inspiring the customizable Windows title bar context menu.

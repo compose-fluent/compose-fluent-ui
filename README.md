@@ -219,6 +219,12 @@ This project is built upon the foundations laid by several remarkable open-sourc
 | [microsoft/fluentui-system-icons](https://github.com/microsoft/fluentui-system-icons) | Supplies the icon assets used in the project. | [MIT License](https://github.com/microsoft/fluentui-system-icons/blob/main/LICENSE) |
 | [DevSrSouza/svg-to-compose](https://github.com/DevSrSouza/svg-to-compose) | Facilitates the conversion of SVG icons to Compose icons, aiding in the implementation of Fluent icons. | [MIT License](https://github.com/DevSrSouza/svg-to-compose/blob/master/LICENSE) |
 
+### Fluent-Platform-Decoration-Window
+
+| Project | Description | License |
+|---|---|---|
+| [HO-COOH/WinUIEssentials](https://github.com/HO-COOH/WinUIEssentials) | Inspired the customizable Windows title bar context menu. | [MIT License](https://github.com/HO-COOH/WinUIEssentials/blob/master/LICENSE.txt) |
+
 ### Gallery
 | Project | Description | License |
 |---|---|---|
