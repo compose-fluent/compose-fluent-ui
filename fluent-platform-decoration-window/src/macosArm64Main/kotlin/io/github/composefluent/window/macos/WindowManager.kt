@@ -1,4 +1,4 @@
-package io.github.composefluent.window
+package io.github.composefluent.window.macos
 
 import kotlinx.cinterop.CValue
 import kotlinx.cinterop.ExperimentalForeignApi
