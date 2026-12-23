@@ -6,6 +6,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -84,6 +85,42 @@ class FlyoutAnimationTest {
             assertEquals(List(16) { 17 }, starts(Color.Green), direction.name)
             assertEquals(List(24) { 45 }, starts(Color.Red), direction.name)
             assertEquals(List(24) { 119 }, starts(Color.Blue), direction.name)
+        }
+    }
+
+    @Test
+    fun menuAlignsLabelsAndShortcutsAcrossDifferentRowInsets() {
+        for (direction in LayoutDirection.entries) withScene { scene, recomposer ->
+            scene.setContent {
+                CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                    MenuFlyoutColumn(Modifier.size(220.dp, 100.dp)) {
+                        MenuFlyoutItem(
+                            onClick = {},
+                            modifier = Modifier.padding(horizontal = 6.dp),
+                            text = { Box(Modifier.size(30.dp, 8.dp).background(Color.Red)) },
+                            trailing = { Box(Modifier.size(12.dp, 8.dp).background(Color.Blue)) }
+                        )
+                        MenuFlyoutItem(
+                            onClick = {},
+                            icon = { Box(Modifier.size(16.dp)) },
+                            text = { Box(Modifier.size(24.dp, 8.dp).background(Color.Red)) },
+                            trailing = { Box(Modifier.size(30.dp, 8.dp).background(Color.Blue)) }
+                        )
+                    }
+                }
+            }
+            recomposer.performFrame(1_000_000_000L)
+            scene.measureAndLayout()
+            val image = ImageBitmap(300, 300)
+            scene.draw(Canvas(image))
+            val pixels = image.toPixelMap()
+            fun starts(color: Color) = (0 until 100).mapNotNull { y ->
+                (0 until 220).firstOrNull { x ->
+                    pixels[if (direction == LayoutDirection.Ltr) x else 219 - x, y] == color
+                }
+            }
+            assertEquals(List(16) { 51 }, starts(Color.Red), direction.name)
+            assertEquals(List(16) { 167 }, starts(Color.Blue), direction.name)
         }
     }
 

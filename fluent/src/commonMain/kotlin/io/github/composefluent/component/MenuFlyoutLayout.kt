@@ -3,45 +3,44 @@ package io.github.composefluent.component
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.IntrinsicMeasurable
 import androidx.compose.ui.layout.IntrinsicMeasureScope
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.VerticalAlignmentLine
+import androidx.compose.ui.layout.VerticalRuler
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
 private val ColumnGap = 12.dp
 private val SelectionSize = 16.dp
-
-internal data class MenuSlots(val iconX: Int, val labelX: Int, val trailingWidth: Int)
+private val ContentStart = VerticalAlignmentLine(::minOf)
+private val RowInset = mapOf<AlignmentLine, Int>(ContentStart to 0)
 
 // A menu's widest label and widest accelerator can occur in different rows.
 // Collect their preferred sizes during the existing intrinsic width pass, before
 // constraining the labels. This scratch space belongs to one menu, never to a frame.
 internal class MenuColumns {
-    var slots by mutableStateOf(MenuSlots(0, 0, 0))
-        private set
+    // A nested menu must never consume its parent's rulers.
+    val iconStart = VerticalRuler()
+    val labelStart = VerticalRuler()
+    val shortcutStart = VerticalRuler()
 
     var check = 0
     var icon = 0
     var label = 0
     var trailing = 0
-
-    // Publish only the final widths, so cached rows also update when the
-    // available width stays fixed and another item changes its icon or shortcut.
-    fun publish() {
-        slots = MenuSlots(check, check + icon, trailing)
-    }
 
     fun reset() {
         check = 0
@@ -60,12 +59,23 @@ internal fun MenuFlyoutColumn(modifier: Modifier, content: @Composable MenuFlyou
         val preferred = items.maxOfOrNull { it.maxIntrinsicWidth(Constraints.Infinity) } ?: 0
         val width = constraints.constrainWidth(preferred)
         val rowConstraints = Constraints.fixedWidth(width)
-        columns.publish()
         var totalHeight = 0
+        var inset = 0
         val rows = items.map { item ->
-            item.measure(rowConstraints).also { totalHeight += it.height }
+            val row = item.measure(rowConstraints)
+            totalHeight += row.height
+            // Only the inset depends on the wrappers around a row.
+            inset = maxOf(inset, row[ContentStart])
+            row
         }
-        layout(width, constraints.constrainHeight(totalHeight)) {
+        val check = columns.check
+        val icon = columns.icon
+        val trailing = (columns.trailing - ColumnGap.roundToPx()).coerceAtLeast(0)
+        layout(width, constraints.constrainHeight(totalHeight), rulers = {
+            columns.iconStart providesRelative (inset + check).toFloat()
+            columns.labelStart providesRelative (inset + check + icon).toFloat()
+            columns.shortcutStart providesRelative (width - inset - trailing).toFloat()
+        }) {
             var y = 0
             rows.forEach {
                 it.place(0, y)
@@ -121,18 +131,28 @@ private class MenuRowPolicy(
             val gap = ColumnGap.roundToPx()
             val check = if (hasSelection) measurables[0].measure(loose) else null
             val icon = if (hasIcon) measurables[iconIndex].measure(loose) else null
-            val (iconX, labelX, trailingWidth) = columns.slots
+            val iconX = columns.check
+            val labelX = iconX + columns.icon
             val available = (maxWidth - labelX).coerceAtLeast(0)
-            val shortcutWidth = (trailingWidth - gap).coerceIn(0, available)
+            val shortcutWidth = (columns.trailing - gap).coerceIn(0, available)
             val shortcut = measurables.getOrNull(labelIndex + 1)?.measure(loose.copy(maxWidth = shortcutWidth))
-            val label = measurables[labelIndex].measure(loose.copy(maxWidth = (available - trailingWidth).coerceAtLeast(0)))
+            val label = measurables[labelIndex].measure(loose.copy(maxWidth = (available - columns.trailing).coerceAtLeast(0)))
             val height = constrainHeight(maxOf(check?.height ?: 0, icon?.height ?: 0, label.height, shortcut?.height ?: 0))
             val shortcutX = maxWidth - shortcutWidth
-            layout(maxWidth, height) {
+            layout(maxWidth, height, alignmentLines = RowInset) {
+                // Reading coordinates schedules real placement after the alignment pass.
+                if (coordinates == null) return@layout
+                fun placeAt(child: Placeable, ruler: VerticalRuler, start: Int) {
+                    val rtl = layoutDirection == LayoutDirection.Rtl
+                    val fallback = if (rtl) maxWidth - start else start
+                    val x = ruler.current(fallback.toFloat()).roundToInt()
+                    val left = if (rtl) x - child.width else x
+                    child.place(left, (height - child.height) / 2)
+                }
                 check?.placeRelative(0, (height - check.height) / 2)
-                icon?.placeRelative(iconX, (height - icon.height) / 2)
-                label.placeRelative(labelX, (height - label.height) / 2)
-                shortcut?.placeRelative(shortcutX, (height - shortcut.height) / 2)
+                if (icon != null) placeAt(icon, columns.iconStart, iconX)
+                placeAt(label, columns.labelStart, labelX)
+                if (shortcut != null) placeAt(shortcut, columns.shortcutStart, shortcutX)
             }
         }
 }
