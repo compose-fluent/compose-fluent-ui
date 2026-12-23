@@ -17,6 +17,8 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.component.Button
+import io.github.composefluent.component.ComboBox
+import io.github.composefluent.component.FlyoutPlacement
 import io.github.composefluent.component.Icon
 import io.github.composefluent.component.ListItemDefaults
 import io.github.composefluent.component.ListItemSelectionType
@@ -48,10 +50,20 @@ fun MenuFlyoutScreen() {
         componentPath = FluentSourceFile.MenuFlyout,
         galleryPath = ComponentPagePath.MenuFlyoutScreen
     ) {
+        var placement by remember { mutableStateOf(FlyoutPlacement.Auto) }
         Section(
             title = "A CommandBarButton with MenuFlyout",
             sourceCode = sourceCodeOfBasicMenuFlyoutSample,
-            content = { BasicMenuFlyoutSample() }
+            content = { BasicMenuFlyoutSample(placement) },
+            options = {
+                ComboBox(
+                    items = FlyoutPlacement.entries,
+                    selected = placement.ordinal,
+                    onSelectionChange = { _, value -> placement = value },
+                    header = { Text("Placement") },
+                    content = { _, value -> Text(value.name) }
+                )
+            }
         )
 
         Section(
@@ -82,8 +94,9 @@ fun MenuFlyoutScreen() {
 
 @Sample
 @Composable
-private fun BasicMenuFlyoutSample() {
+private fun BasicMenuFlyoutSample(placement: FlyoutPlacement) {
     MenuFlyoutContainer(
+        placement = placement,
         flyout = {
             MenuFlyoutItem(
                 onClick = { isFlyoutVisible = false },
@@ -134,7 +147,6 @@ private fun SelectableMenuFlyoutSample() {
                     resetKey += 1
                     isFlyoutVisible = false
                 },
-                icon = { },
                 text = { Text("Reset") }
             )
             MenuFlyoutSeparator()
@@ -233,12 +245,10 @@ private fun MenuFlyoutWithIconSample() {
             MenuFlyoutSeparator()
             MenuFlyoutItem(
                 onClick = { isFlyoutVisible = false },
-                icon = { },
                 text = { Text("Rename") }
             )
             MenuFlyoutItem(
                 onClick = { isFlyoutVisible = false },
-                icon = { },
                 text = { Text("Select") }
             )
         },
@@ -260,9 +270,9 @@ private fun MenuFlyoutWithKeyboardSample() {
         onKeyEvent = {
             val key = it.key
             when(key) {
-                Key.C, Key.S, Key.Delete -> {
+                Key.C, Key.S, Key.Delete, Key.F2 -> {
                     val accept = when {
-                        Key.Delete == key -> true
+                        Key.Delete == key || Key.F2 == key -> true
                         isMacOs -> it.isMetaPressed
                         else -> it.isCtrlPressed
                     }
@@ -314,12 +324,11 @@ private fun MenuFlyoutWithKeyboardSample() {
             MenuFlyoutSeparator()
             MenuFlyoutItem(
                 onClick = { isFlyoutVisible = false },
-                icon = { },
-                text = { Text("Rename") }
+                text = { Text("Rename") },
+                trailing = { Text("F2") }
             )
             MenuFlyoutItem(
                 onClick = { isFlyoutVisible = false },
-                icon = { },
                 text = { Text("Select") }
             )
         },

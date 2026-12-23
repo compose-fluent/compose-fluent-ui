@@ -3,10 +3,16 @@ package io.github.composefluent.gallery.screen.dialogs
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.component.Button
+import io.github.composefluent.component.ComboBox
+import io.github.composefluent.component.FlyoutPlacement
 import io.github.composefluent.component.FlyoutContainer
 import io.github.composefluent.component.Text
 import io.github.composefluent.gallery.annotation.Component
@@ -26,18 +32,29 @@ fun FlyoutScreen() {
         componentPath = FluentSourceFile.Flyout,
         galleryPath = ComponentPagePath.FlyoutScreen
     ) {
+        var placement by remember { mutableStateOf(FlyoutPlacement.Auto) }
         Section(
             title = "A button with flyout",
             sourceCode = sourceCodeOfBasicFlyoutSample,
-            content = { BasicFlyoutSample() }
+            content = { BasicFlyoutSample(placement) },
+            options = {
+                ComboBox(
+                    items = FlyoutPlacement.entries,
+                    selected = placement.ordinal,
+                    onSelectionChange = { _, value -> placement = value },
+                    header = { Text("Placement") },
+                    content = { _, value -> Text(value.name) }
+                )
+            }
         )
     }
 }
 
 @Sample
 @Composable
-private fun BasicFlyoutSample() {
+private fun BasicFlyoutSample(placement: FlyoutPlacement) {
     FlyoutContainer(
+        placement = placement,
         flyout = {
             Column {
                 Text(
