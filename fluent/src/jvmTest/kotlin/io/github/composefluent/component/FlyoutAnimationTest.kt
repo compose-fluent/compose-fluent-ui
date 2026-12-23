@@ -18,7 +18,10 @@ import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.FrameRecomposer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.registerSkikoComposeImplementation
@@ -85,6 +88,105 @@ class FlyoutAnimationTest {
     }
 
     @Test
+    fun menuUpdatesOtherRowsWhenIconChangesAtFixedWidth() = withScene { scene, recomposer ->
+        val hasIcon = mutableStateOf(false)
+        scene.setContent {
+            MenuFlyoutColumn(Modifier.size(200.dp, 110.dp)) {
+                MenuFlyoutItem(onClick = {}, text = { Box(Modifier.size(14.dp).background(Color.Red)) })
+                MenuFlyoutItem(
+                    onClick = {},
+                    icon = if (hasIcon.value) ({ Box(Modifier.size(16.dp)) }) else null,
+                    text = { Box(Modifier.size(14.dp)) }
+                )
+            }
+        }
+        listOf(false, true, false).forEachIndexed { index, visible ->
+            hasIcon.value = visible
+            recomposer.performFrame(1_000_000_000L + index * 16_000_000L)
+            scene.measureAndLayout()
+            val image = ImageBitmap(300, 300)
+            scene.draw(Canvas(image))
+            val pixels = image.toPixelMap()
+            val start = (0 until 200).first { x -> (0 until 50).any { y -> pixels[x, y] == Color.Red } }
+            assertEquals(if (visible) 45 else 17, start)
+        }
+    }
+
+    @Test
+    fun submenuArrowLeavesRoomForNewLabel() = withScene { scene, recomposer ->
+        var menuLines = 0
+        var standaloneLines = 0
+        scene.setContent {
+            val container = rememberNavigationItemsFlyoutScope(true) {}
+            MenuFlyoutColumn(Modifier) {
+                val scope = rememberMenuContainerScope(container)
+                scope.MenuFlyoutItem(
+                    items = {},
+                    text = { Text("New", onTextLayout = { menuLines = it.lineCount }) }
+                )
+                scope.MenuFlyoutItem(onClick = {}, text = { Text("Open") })
+            }
+            container.MenuFlyoutItem(
+                items = {},
+                modifier = Modifier.size(108.dp, 100.dp),
+                text = { Text("New", onTextLayout = { standaloneLines = it.lineCount }) }
+            )
+        }
+        recomposer.performFrame(1_000_000_000L)
+        scene.measureAndLayout()
+        scene.draw(Canvas(ImageBitmap(300, 300)))
+        assertEquals(1, menuLines)
+        assertEquals(1, standaloneLines)
+    }
+
+    @Test
+    fun menuAnimationKeepsMeasurementStable() = withScene { scene, recomposer ->
+        var popupMeasures = 0
+        var contentMeasures = 0
+        val provider = FlyoutPositionProvider(Density(1f), FlyoutPlacement.Bottom, PaddingValues(0.dp), false)
+        scene.setContent {
+            BasicFlyout(
+                visible = true,
+                onDismissRequest = {},
+                positionProvider = provider,
+                motion = FlyoutMotion.Menu,
+                useAcrylic = false,
+                modifier = Modifier.layout { measurable, constraints ->
+                    popupMeasures++
+                    val child = measurable.measure(constraints)
+                    layout(child.width, child.height) { child.place(0, 0) }
+                }
+            ) {
+                MenuFlyoutColumn(Modifier.layout { measurable, constraints ->
+                    contentMeasures++
+                    val child = measurable.measure(constraints)
+                    layout(child.width, child.height) { child.place(0, 0) }
+                }) {
+                    repeat(6) { index ->
+                        MenuFlyoutItem(
+                            onClick = {},
+                            text = { Box(Modifier.size(60.dp, 12.dp)) },
+                            trailing = { Box(Modifier.size((10 + index).dp, 12.dp)) }
+                        )
+                    }
+                }
+            }
+        }
+        val canvas = Canvas(ImageBitmap(300, 300))
+        fun frame(ms: Int) {
+            recomposer.performFrame(1_000_000_000L + ms * 1_000_000L)
+            scene.measureAndLayout()
+            scene.draw(canvas)
+        }
+        repeat(3) { frame(0) }
+        popupMeasures = 0
+        contentMeasures = 0
+        repeat(16) { frame((it + 1) * 16) }
+        assertEquals(0, popupMeasures)
+        assertEquals(0, contentMeasures)
+    }
+
+    @Test
     fun menuOpensUpFromFirstFrame() = checkFrames(FlyoutMotion.Menu, 250, 50)
 
     @Test
@@ -104,6 +206,100 @@ class FlyoutAnimationTest {
         )) {
             checkFrames(FlyoutMotion.Menu, 140, 50, placement)
             checkFrames(FlyoutMotion.Popup, 140, 0, placement)
+        }
+    }
+
+    @Test
+    fun commandBarRecoversWhenResizedBelowItsPadding() = withScene { scene, recomposer ->
+        val width = mutableStateOf(240)
+        var placed = 0
+        scene.setContent {
+            LargeCommandBar(
+                expanded = false,
+                onExpandedChanged = {},
+                modifier = Modifier.size(width.value.dp, 60.dp)
+            ) {
+                items(3) {
+                    Box(Modifier.layout { measurable, constraints ->
+                        val child = measurable.measure(constraints)
+                        layout(child.width, child.height) {
+                            placed++
+                            child.place(0, 0)
+                        }
+                    }.size(40.dp))
+                }
+            }
+        }
+        val canvas = Canvas(ImageBitmap(300, 300))
+        listOf(240, 16, 8, 0, 240).forEachIndexed { index, w ->
+            width.value = w
+            placed = 0
+            recomposer.performFrame(1_000_000_000L + index * 16_000_000L)
+            scene.measureAndLayout()
+            scene.draw(canvas)
+            if (w == 240) assertTrue(placed > 0)
+        }
+    }
+
+    @Test
+    fun moreButtonReopensAfterOutsideClick() = withScene { scene, recomposer ->
+        var visibleItems = 0
+        scene.setContent {
+            CompositionLocalProvider(LocalAcrylicPopupEnabled provides false) {
+                OverflowMenuBar(Modifier.offset(0.dp, 150.dp).size(110.dp, 48.dp)) {
+                    items(3) {
+                        if (isOverflow) {
+                            DisposableEffect(Unit) {
+                                visibleItems++
+                                onDispose { visibleItems-- }
+                            }
+                        }
+                        Box(Modifier.size(110.dp, 32.dp))
+                    }
+                }
+            }
+        }
+        val canvas = Canvas(ImageBitmap(300, 300))
+        var time = 1_000_000_000L
+        fun settle() {
+            repeat(8) {
+                time += 60_000_000L
+                recomposer.performFrame(time)
+                scene.measureAndLayout()
+                scene.draw(canvas)
+            }
+        }
+        fun click(position: Offset) {
+            scene.sendPointerEvent(PointerEventType.Move, position)
+            scene.sendPointerEvent(PointerEventType.Press, position, button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Release, position, button = PointerButton.Primary)
+            settle()
+        }
+        settle()
+        val more = Offset(20f, 174f)
+        click(more)
+        assertEquals(3, visibleItems, "open")
+        click(Offset(270f, 260f))
+        assertEquals(0, visibleItems, "dismiss")
+        click(more)
+        assertEquals(3, visibleItems, "reopen")
+    }
+
+    @Test
+    fun overflowMenuFlipsAboveButtonAndKeepsEndAlignment() {
+        val provider = FlyoutPositionProvider(
+            Density(1f), FlyoutPlacement.BottomAlignedEnd, PaddingValues(0.dp), adaptivePlacement = true
+        )
+        for (direction in LayoutDirection.entries) {
+            val x = if (direction == LayoutDirection.Ltr) 240 else 20
+            fun position(y: Int) = provider.calculatePosition(
+                IntRect(x, y, x + 40, y + 32), IntSize(300, 400), direction, IntSize(116, 198)
+            )
+            val left = if (direction == LayoutDirection.Ltr) 164 else 20
+            assertEquals(IntOffset(left, 72), position(40))
+            assertEquals(FlyoutPlacement.BottomAlignedEnd, provider.targetPlacement)
+            assertEquals(IntOffset(left, 122), position(320))
+            assertEquals(FlyoutPlacement.TopAlignedEnd, provider.targetPlacement)
         }
     }
 
