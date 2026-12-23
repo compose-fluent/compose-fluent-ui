@@ -358,8 +358,11 @@ class FlyoutAnimationTest {
         val opened = frame(250)
         assertTrue(opened.height in 98..100)
         assertEquals(0f, opened.shadow)
-        val fadingIn = frame(300)
+        val firstShadowFrame = frame(267)
+        val fadingIn = frame(333)
         val settled = frame(750)
+        assertTrue(firstShadowFrame.shadow <= 1f / 255f)
+        assertTrue(firstShadowFrame.shadow < fadingIn.shadow)
         assertTrue(fadingIn.shadow > 0f && fadingIn.shadow < settled.shadow)
         assertEquals(1f, fadingIn.opacity)
         visible.value = false

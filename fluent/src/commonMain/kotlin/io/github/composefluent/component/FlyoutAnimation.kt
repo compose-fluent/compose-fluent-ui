@@ -36,7 +36,8 @@ private val PopupEasing = CubicBezierEasing(0.1f, 0.9f, 0.2f, 1f)
 private const val PopupDuration = 367
 internal const val FlyoutFadeDuration = 83
 private const val SplitOpenDuration = 250
-private val ComboBoxShadowEasing = CubicBezierEasing(0.17f, 0.8f, 0.33f, 0.99f)
+// Fade the full-size shadow from rest. Low elevations draw a stroke instead of a shadow.
+private val ComboBoxShadowEasing = CubicBezierEasing(0.25f, 0f, 0.33f, 1f)
 
 // The presenter shrinks inside a popup that always reports its final size.
 internal val MenuFullHeight = HorizontalAlignmentLine(::maxOf)
