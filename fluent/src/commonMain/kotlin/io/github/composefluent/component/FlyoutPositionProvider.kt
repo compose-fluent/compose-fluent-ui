@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.PopupPositionProvider
 import kotlin.jvm.JvmInline
+import kotlin.math.roundToInt
 
 /**
  * Creates and remembers a [FlyoutPositionProvider] that can be used to position a flyout relative to an anchor.
@@ -86,6 +87,22 @@ open class FlyoutPositionProvider(
                     )
                     when {
                         hasHorizontalSpace && hasVerticalSpace -> initialPlacement
+                        horizontalPlacement == HorizontalPlacement.AlignedStart ||
+                            horizontalPlacement == HorizontalPlacement.AlignedEnd -> {
+                            // Preserve vertical opening when only the aligned edge needs to flip.
+                            if (!hasHorizontalSpace) {
+                                horizontalPlacement = if (horizontalPlacement == HorizontalPlacement.AlignedStart) {
+                                    HorizontalPlacement.AlignedEnd
+                                } else {
+                                    HorizontalPlacement.AlignedStart
+                                }
+                            }
+                            if (!hasVerticalSpace) {
+                                verticalPlacement = calculateTopOrBottomPlacement(anchorBounds, windowSize, popupActualSize)
+                            }
+                            transformPlacement(horizontalPlacement, verticalPlacement)
+                        }
+
                         hasHorizontalSpace -> transformPlacement(
                             horizontalPlacement,
                             calculateTopOrBottomPlacement(
@@ -139,7 +156,7 @@ open class FlyoutPositionProvider(
             }
             val popupActualCenter = popupActualSize.center
             val anchorCenter = anchorBounds.center
-            return IntOffset(
+            val position = IntOffset(
                 x = (getOffsetX(
                     horizontalPlacement,
                     layoutDirection,
@@ -157,6 +174,13 @@ open class FlyoutPositionProvider(
                     popupActualCenter,
                     windowSize
                 ) - popupPadding).toInt()
+            )
+            // An expanded toolbar may fit in the window but on neither side of its anchor.
+            if (!adaptivePlacement || windowSize.width <= 0 || windowSize.height <= 0) return position
+            val inset = popupPadding.roundToInt()
+            return IntOffset(
+                position.x.coerceIn(-inset, maxOf(-inset, windowSize.width - popupContentSize.width + inset)),
+                position.y.coerceIn(-inset, maxOf(-inset, windowSize.height - popupContentSize.height + inset))
             )
         }
     }

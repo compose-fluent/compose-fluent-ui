@@ -341,6 +341,22 @@ class FlyoutAnimationTest {
     }
 
     @Test
+    fun commandBarFlipsWhenCollapsedOrExpandedNearWindowBottom() {
+        val provider = FlyoutPositionProvider(
+            Density(1f), FlyoutPlacement.BottomAlignedStart, adaptivePlacement = true
+        )
+        fun position(top: Int, height: Int, left: Int = 20) = provider.calculatePosition(
+            IntRect(left, top, left + 100, top + 100), IntSize(400, 400), LayoutDirection.Ltr, IntSize(250, height)
+        )
+        assertEquals(IntOffset(20, 218), position(290, 64))
+        assertEquals(IntOffset(20, 308), position(200, 64))
+        assertEquals(IntOffset(20, 52), position(200, 140))
+        assertEquals(IntOffset(20, 0), position(150, 170))
+        assertEquals(IntOffset(140, 52), position(200, 140, 290))
+        assertEquals(FlyoutPlacement.TopAlignedEnd, provider.targetPlacement)
+    }
+
+    @Test
     fun adaptiveTopFlipsOnlyWhenThereIsNotEnoughRoom() {
         val provider = FlyoutPositionProvider(Density(1f), FlyoutPlacement.Top, adaptivePlacement = true)
         for (y in listOf(250, 20)) {

@@ -50,7 +50,10 @@ fun CommandBarFlyout(
     modifier: Modifier = Modifier,
     secondary: (@Composable MenuFlyoutScope.(hasOverFlowItem: Boolean) -> Unit)? = null,
     spacing: Dp = 4.dp,
-    positionProvider: FlyoutPositionProvider = rememberFlyoutPositionProvider(initialPlacement = FlyoutPlacement.BottomAlignedEnd),
+    positionProvider: FlyoutPositionProvider = rememberFlyoutPositionProvider(
+        initialPlacement = FlyoutPlacement.BottomAlignedEnd,
+        adaptivePlacement = true
+    ),
     content: OverflowRowScope.() -> Unit
 ) {
     BasicCommandBarFlyout(
@@ -91,7 +94,8 @@ fun LargeCommandBarFlyout(
     secondary: (@Composable MenuFlyoutScope.(hasOverFlowItem: Boolean) -> Unit)? = null,
     spacing: Dp = 4.dp,
     positionProvider: FlyoutPositionProvider = rememberFlyoutPositionProvider(
-        initialPlacement = FlyoutPlacement.BottomAlignedEnd
+        initialPlacement = FlyoutPlacement.BottomAlignedEnd,
+        adaptivePlacement = true
     ),
     content: OverflowRowScope.() -> Unit
 ) {
