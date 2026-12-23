@@ -1,0 +1,156 @@
+package io.github.composefluent.window.windows
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.platform.FontLoadResult
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+internal val CaptionButtonWidth = 46.dp
+internal val CaptionButtonHeight = 32.dp
+
+internal enum class Action(val glyph: Char) {
+    Minimize('\uE921'), Maximize('\uE922'), Restore('\uE923'), ExitFullScreen('\uE73F'), Close('\uE8BB')
+}
+
+internal class CaptionHints(val labels: Map<Action, String>) {
+    var hoveredAction by mutableStateOf<Action?>(null)
+}
+
+internal data class CaptionStyle(
+    val foreground: Color,
+    val font: FontFamily? = null,
+    val active: Boolean = true,
+    val accent: Color = Color.Unspecified
+) {
+    val dark = foreground.luminance() > .5f
+    val disabled = if (dark) Color(0x5DFFFFFF) else Color(0x5C000000)
+    val secondary = if (dark) Color(0xC8FFFFFF) else Color(0x9B000000)
+    val tertiary = if (dark) Color(0x8BFFFFFF) else Color(0x72000000)
+    val hoverFill = if (dark) Color(0x0FFFFFFF) else Color(0x09000000)
+    val pressFill = if (dark) Color(0x0BFFFFFF) else Color(0x06000000)
+}
+
+@Composable
+internal fun CaptionHints.CaptionButton(
+    action: Action,
+    style: CaptionStyle,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    nativeState: Int = 0,
+    onClick: () -> Unit
+) {
+    val label = labels.getValue(action)
+    val source = remember { MutableInteractionSource() }
+    val hover by source.collectIsHoveredAsState()
+    val press by source.collectIsPressedAsState()
+    val hovered = enabled && (hover || nativeState == 1)
+    val pressed = enabled && (press || nativeState == 2)
+    val accent = when (action) {
+        Action.Close -> Color(0xFFC42B1C)
+        else -> style.accent
+    }
+    val background = when {
+        pressed -> if (accent != Color.Unspecified) accent.copy(alpha = .9f) else style.pressFill
+        hovered -> if (accent != Color.Unspecified) accent else style.hoverFill
+        else -> Color.Transparent
+    }
+    val ink = when {
+        !enabled -> style.disabled
+        pressed && accent != Color.Unspecified -> Color.White.copy(alpha = .7f)
+        hovered && accent != Color.Unspecified -> Color.White
+        pressed -> if (style.active) style.secondary else style.tertiary
+        !style.active && !hovered -> style.disabled
+        else -> style.foreground
+    }
+    val bounds = modifier.size(CaptionButtonWidth, CaptionButtonHeight).background(background)
+    Box(
+        bounds.semantics { contentDescription = label }.clickable(source, null, enabled, label, Role.Button, onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        if (hovered && !pressed) DisposableEffect(this@CaptionButton, action) {
+            hoveredAction = action
+            onDispose { if (hoveredAction == action) hoveredAction = null }
+        }
+        if (style.font != null) {
+            BasicText(action.glyph.toString(), style = TextStyle(
+                color = ink, fontFamily = style.font, fontSize = 10.sp
+            ))
+        } else {
+            FallbackGlyph(action, ink)
+        }
+    }
+}
+
+@Composable
+private fun FallbackGlyph(action: Action, ink: Color) {
+    Canvas(Modifier.size(13.dp)) {
+        val stroke = 1.dp.toPx().coerceAtLeast(1f)
+        fun point(x: Int, y: Int) = center + Offset(x.dp.toPx(), y.dp.toPx())
+        fun line(x: Int, y: Int, endX: Int, endY: Int) =
+            drawLine(ink, point(x, y), point(endX, endY), stroke)
+        when (action) {
+            Action.Minimize -> line(-5, 0, 5, 0)
+            Action.Maximize -> drawRect(ink, point(-5, -5), Size(10.dp.toPx(), 10.dp.toPx()), style = Stroke(stroke))
+            Action.Restore -> {
+                drawRect(ink, point(-5, -3), Size(8.dp.toPx(), 8.dp.toPx()), style = Stroke(stroke))
+                line(-3, -3, -3, -5)
+                line(-3, -5, 5, -5)
+                line(5, -5, 5, 3)
+                line(5, 3, 3, 3)
+            }
+            Action.ExitFullScreen -> {
+                for (d in -1..1 step 2) {
+                    line(d * 5, -d * 5, d, -d)
+                    line(d, -d, d, -d * 5)
+                    line(d, -d, d * 5, -d)
+                }
+            }
+            Action.Close -> {
+                line(-5, -5, 5, 5)
+                line(-5, 5, 5, -5)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalTextApi::class)
+@Composable
+internal fun rememberCaptionFont(): FontFamily? {
+    val resolver = LocalFontFamilyResolver.current
+    return remember(resolver) {
+        sequenceOf("Segoe Fluent Icons", "Segoe MDL2 Assets").firstNotNullOfOrNull { name ->
+            val family = FontFamily(name)
+            runCatching {
+                val result = resolver.resolve(family).value as FontLoadResult
+                family.takeIf { result.typeface?.familyName == name }
+            }.getOrNull()
+        }
+    }
+}

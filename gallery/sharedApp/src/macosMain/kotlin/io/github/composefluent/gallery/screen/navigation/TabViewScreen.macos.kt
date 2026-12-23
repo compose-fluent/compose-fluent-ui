@@ -1,9 +1,7 @@
 package io.github.composefluent.gallery.screen.navigation
 
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -40,10 +38,13 @@ internal actual fun GalleryPageScope.PlatformTabViewSection() {
                                             40.dp
                                         ).windowInsetsPadding(
                                             captionBarInset.only(
-                                                WindowInsetsSides.Left
-                                            ).add(WindowInsets(right = 0.dp))
+                                                WindowInsetsSides.Start
+                                            )
                                         )
                                     )
+                                },
+                                footer = {
+                                    Spacer(Modifier.windowInsetsPadding(captionBarInset.only(WindowInsetsSides.End)))
                                 }
                             )
                         }

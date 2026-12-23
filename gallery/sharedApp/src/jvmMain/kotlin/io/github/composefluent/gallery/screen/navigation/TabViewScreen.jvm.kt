@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.rememberWindowState
 import io.github.composefluent.ExperimentalFluentApi
+import io.github.composefluent.window.ExperimentalWindowApi
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.FluentThemeConfiguration
 import io.github.composefluent.component.Button
@@ -23,12 +24,14 @@ import io.github.composefluent.component.Text
 import io.github.composefluent.gallery.LocalStore
 import io.github.composefluent.gallery.component.GalleryPageScope
 import io.github.composefluent.gallery.window.WindowFrame
+import io.github.composefluent.window.WindowsBackdrop
+import io.github.composefluent.gallery.window.rememberGalleryFullScreen
 import io.github.composefluent.gallery.resources.Res
 import io.github.composefluent.gallery.resources.icon
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.skiko.hostOs
 
-@OptIn(ExperimentalFluentApi::class)
+@OptIn(ExperimentalFluentApi::class, ExperimentalWindowApi::class)
 @Composable
 internal actual fun GalleryPageScope.PlatformTabViewSection() {
     Section(
@@ -45,12 +48,16 @@ internal actual fun GalleryPageScope.PlatformTabViewSection() {
                 }
             )
             val windowState = rememberWindowState(width = 1600.dp, height = 1000.dp)
+            val fullScreen = rememberGalleryFullScreen()
+            val closeWindow = {
+                if (fullScreen.isFullScreen) fullScreen.exit()
+                windowVisible.value = false
+            }
             val store = LocalStore.current
             Window(
                 visible = windowVisible.value,
-                onCloseRequest = {
-                    windowVisible.value = false
-                },
+                onPreviewKeyEvent = fullScreen::onPreviewKeyEvent,
+                onCloseRequest = closeWindow,
                 state = windowState,
                 title = "TabView Window",
                 icon = painterResource(Res.drawable.icon)
@@ -60,15 +67,19 @@ internal actual fun GalleryPageScope.PlatformTabViewSection() {
                     useAcrylicPopup = store.enabledAcrylicPopup
                 ) {
                     WindowFrame(
-                        onCloseRequest = { windowVisible.value = false },
+                        onCloseRequest = closeWindow,
+                        isFullScreen = fullScreen.isFullScreen,
+                        onExitFullScreenClick = fullScreen::exit,
                         state = windowState,
                         backButtonVisible = false,
                         captionBarHeight = 40.dp,
+                        windowsBackdrop = WindowsBackdrop.MicaAlt,
                     ) { _, captionBarInset ->
                         val windowStore = LocalStore.current
                         LaunchedEffect(colors.darkMode) {
                             windowStore.darkMode = colors.darkMode
                         }
+                        val tabSpacing = WindowInsets(right = if (hostOs.isMacOS) 0.dp else 8.dp)
                         TabViewWindowContent(
                             paddingInsets = WindowInsets(0),
                             header = {
@@ -77,8 +88,8 @@ internal actual fun GalleryPageScope.PlatformTabViewSection() {
                                         40.dp
                                     ).windowInsetsPadding(
                                         captionBarInset.only(
-                                            WindowInsetsSides.Left
-                                        ).add(WindowInsets(right = if (!hostOs.isMacOS ) 8.dp else 0.dp))
+                                            WindowInsetsSides.Start
+                                        ).add(tabSpacing)
                                     )
                                 )
                             },
@@ -88,8 +99,8 @@ internal actual fun GalleryPageScope.PlatformTabViewSection() {
                                         40.dp
                                     ).windowInsetsPadding(
                                         captionBarInset.only(
-                                            WindowInsetsSides.Right
-                                        ).add(WindowInsets(right = 8.dp))
+                                            WindowInsetsSides.End
+                                        ).add(tabSpacing)
                                     )
                                 )
                             }

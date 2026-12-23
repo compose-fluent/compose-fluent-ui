@@ -46,6 +46,7 @@ class Store(
 fun GalleryTheme(
     displayMicaLayer: Boolean = true,
     shades: Shades = rememberSystemShades(),
+    windowBackground: @Composable () -> Unit = {},
     content: @Composable () -> Unit
 ) {
     val systemDarkMode = isSystemInDarkTheme()
@@ -64,36 +65,15 @@ fun GalleryTheme(
     CompositionLocalProvider(
         LocalStore provides store
     ) {
+        // Keep native window clears out of the acrylic source recorded by FluentTheme.
+        windowBackground()
         FluentTheme(
             colors = remember(shades, store.darkMode) { Colors(shades, store.darkMode) },
             useAcrylicPopup = store.enabledAcrylicPopup,
             compactMode = store.compactMode
         ) {
             if (displayMicaLayer) {
-                val gradient = if (store.darkMode) {
-                    listOf(
-                        Color(0xff282C51),
-                        Color(0xff2A344A),
-                    )
-                } else {
-                    listOf(
-                        Color(0xffB1D0ED),
-                        Color(0xffDAE3EC),
-                    )
-                }
-
-                Mica(
-                    background = {
-                        Image(
-                            painter = BrushPainter(Brush.linearGradient(gradient)),
-                            contentDescription = null,
-                            contentScale = ContentScale.FillBounds
-                        )
-                    },
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    content()
-                }
+                GalleryMicaBackground(content)
             } else {
                 CompositionLocalProvider(
                     LocalContentColor provides FluentTheme.colors.text.text.primary,
@@ -101,5 +81,33 @@ fun GalleryTheme(
                 )
             }
         }
+    }
+}
+
+@Composable
+internal fun GalleryMicaBackground(content: @Composable () -> Unit = {}) {
+    val gradient = if (LocalStore.current.darkMode) {
+        listOf(
+            Color(0xff282C51),
+            Color(0xff2A344A),
+        )
+    } else {
+        listOf(
+            Color(0xffB1D0ED),
+            Color(0xffDAE3EC),
+        )
+    }
+
+    Mica(
+        background = {
+            Image(
+                painter = BrushPainter(Brush.linearGradient(gradient)),
+                contentDescription = null,
+                contentScale = ContentScale.FillBounds
+            )
+        },
+        modifier = Modifier.fillMaxSize()
+    ) {
+        content()
     }
 }

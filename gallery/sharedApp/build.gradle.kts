@@ -46,10 +46,11 @@ kotlin {
             implementation(kotlin("test"))
         }
 
+        getByName("desktopMain").dependencies {
+            api(project(":fluent-platform-decoration-window"))
+        }
         jvmMain.dependencies {
             implementation(libs.compose.ui.tooling.preview)
-            implementation(libs.jna.platform)
-            implementation(libs.jna)
         }
     }
 }

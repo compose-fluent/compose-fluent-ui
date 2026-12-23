@@ -19,6 +19,7 @@ kotlin {
             api(project(":fluent"))
         }
         jvmMain.dependencies {
+            implementation(project(":fluent-platform-native-loader"))
             runtimeOnly(project(":fluent-shades-generator-runtime"))
         }
         jvmTest.dependencies {
