@@ -217,7 +217,7 @@ internal fun WindowsWindowMenu(
         }
     }
     LaunchedEffect(handle, menu, dark, density, direction, font, measurer, legacyFrame) {
-        val acrylic = NativeWindow.preparePopup(handle, dark, menu = true)
+        val popup = WindowsPopupSurface(handle, dark, legacyFrame, menu = true)
         NativeWindow.popupOpacity(handle, 255, menu = true)
         val ink = if (dark) Color.White else Color(0xe4000000)
         val disabled = if (dark) Color(0x5dffffff) else Color(0x5c000000)
@@ -316,20 +316,16 @@ internal fun WindowsWindowMenu(
                         lastScroll = scroll
                     }
                     fun paint(top: Int, bottom: Int) {
-                        raster.draw(width, visible, top, bottom) {
-                            drawWindowsPopupSurface(dark, if (legacyFrame) 0.dp else 8.dp) {
-                                if (!acrylic) drawRect(if (dark) Color(0xff2c2c2c) else Color(0xfffcfcfc))
-                                if (index >= 0) {
-                                    val y = shift + layout.tops[index] - scroll
-                                    val fill = if (dark) Color(0x0fffffff) else Color(0x09000000)
-                                    drawRoundRect(if (pressed == selected) fill.copy(alpha = fill.alpha * .65f) else fill,
-                                        Offset(5.dp.toPx(), y + 2.dp.toPx()), Size(size.width - 10.dp.toPx(), row - 4.dp.toPx()),
-                                        CornerRadius(4.dp.toPx()))
-                                }
-                                drawContext.canvas.nativeCanvas.drawImage(checkNotNull(content), 0f, shift.toFloat())
+                        popup.present(raster, position.x, position.top(visible), width, visible, top, bottom) {
+                            if (index >= 0) {
+                                val y = shift + layout.tops[index] - scroll
+                                val fill = if (dark) Color(0x0fffffff) else Color(0x09000000)
+                                drawRoundRect(if (pressed == selected) fill.copy(alpha = fill.alpha * .65f) else fill,
+                                    Offset(5.dp.toPx(), y + 2.dp.toPx()), Size(size.width - 10.dp.toPx(), row - 4.dp.toPx()),
+                                    CornerRadius(4.dp.toPx()))
                             }
+                            drawContext.canvas.nativeCanvas.drawImage(checkNotNull(content), 0f, shift.toFloat())
                         }
-                        raster.present(handle, position.x, position.top(visible), width, visible, true, top, bottom)
                     }
                     fun paintRow(i: Int) {
                         if (i < 0) return

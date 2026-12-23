@@ -18,9 +18,11 @@ internal object NativeWindow {
     external fun xamlCaptionString(id: Int): String?
     external fun tooltipSettings(): IntArray
     external fun tooltipScreenInfo(handle: Long): IntArray?
-    external fun preparePopup(handle: Long, darkMode: Boolean, menu: Boolean = false): Boolean
+    // 0 = opaque fallback, 1 = acrylic fallback, 2 = Composition.
+    external fun preparePopup(handle: Long, darkMode: Boolean, menu: Boolean = false): Int
+    // -1 = done, otherwise repaint the entire frame in the returned fallback mode.
     external fun drawPopup(handle: Long, x: Int, y: Int, width: Int, height: Int,
-                           pixels: Long, stride: Int, menu: Boolean, top: Int, bottom: Int)
+                           pixels: Long, stride: Int, menu: Boolean, top: Int, bottom: Int): Int
     external fun hideTooltip(handle: Long)
     external fun popupOpacity(handle: Long, alpha: Int, menu: Boolean = false)
     external fun needsTopBorder(handle: Long): Boolean

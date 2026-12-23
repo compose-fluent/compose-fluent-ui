@@ -12,7 +12,41 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.composefluent.window.NativeWindow
 import kotlin.math.ceil
+
+internal class WindowsPopupSurface(
+    private val handle: Long, private val dark: Boolean, legacyFrame: Boolean, private val menu: Boolean
+) {
+    private var mode = NativeWindow.preparePopup(handle, dark, menu)
+    private val fallbackRadius = if (legacyFrame) 0.dp else if (menu) 8.dp else 4.dp
+
+    fun present(
+        raster: PopupRaster, x: Int, y: Int, width: Int, height: Int, top: Int = 0, bottom: Int = height,
+        content: DrawScope.() -> Unit
+    ) {
+        fun paint(first: Int, end: Int): Int {
+            raster.draw(width, height, first, end) {
+                if (mode == Composition) content() else drawWindowsPopupSurface(dark, fallbackRadius) {
+                    if (mode == Opaque) drawRect(if (dark) Color(0xff2c2c2c) else Color(0xfffcfcfc))
+                    content()
+                }
+            }
+            return raster.present(handle, x, y, width, height, menu, first, end)
+        }
+        val fallback = paint(top, bottom)
+        if (fallback >= 0) {
+            // The replacement HWND has no previous rows, even if only the selection changed.
+            mode = fallback
+            paint(0, height)
+        }
+    }
+
+    private companion object {
+        const val Opaque = 0
+        const val Composition = 2
+    }
+}
 
 // Match Flyout's InnerBorderEdge geometry without depending on :fluent.
 // DWM supplies the acrylic behind the bitmap, so the rim must mask it completely.

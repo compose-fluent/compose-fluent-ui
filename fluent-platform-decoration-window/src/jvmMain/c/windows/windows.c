@@ -38,6 +38,7 @@ typedef struct {
     HWND skiaCanvas;
     HWND tooltip;
     HWND menuPopup;
+    BOOL popupDeviceOwner;
     HWND menuFocus;
     HIMC menuInput;
     BOOL minimized;
@@ -286,6 +287,10 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (hwnd == d->frame) menuInput(d, FALSE);
         if (d->menuPopup && msg == detachMessage) DestroyWindow(d->menuPopup);
         if (d->tooltip && msg == detachMessage) DestroyWindow(d->tooltip);
+        if (d->popupDeviceOwner) {
+            d->popupDeviceOwner = FALSE;
+            if (!--gpu.owners) releasePopupDevice();
+        }
         if (hwnd == d->skiaCanvas) {
             Decoration *owner = GetPropW(d->frame, property);
             if (owner && owner->skiaCanvas == hwnd) owner->skiaCanvas = NULL;
@@ -320,7 +325,16 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             // Only preparePopup creates a window. Late animation frames must not reopen it.
             HWND *slot = wp == 2 ? &d->menuPopup : &d->tooltip;
-            if (lp && !*slot && !IsIconic(hwnd)) *slot = createCaptionPopup(hwnd, wp == 2);
+            if (lp == PopupFallback && (!*slot || IsIconic(hwnd))) return 0;
+            if (lp && !IsIconic(hwnd)) {
+                PopupVisual *v = *slot ? popupVisual(*slot) : NULL;
+                if (v && (!(lp & PopupCompose) || v->dark != !!(lp & PopupDark))) closeCaptionPopup(slot);
+                if (!*slot) *slot = createCaptionPopup(hwnd, wp == 2, lp);
+                if (gpu.queue && !d->popupDeviceOwner) {
+                    d->popupDeviceOwner = TRUE;
+                    ++gpu.owners;
+                }
+            }
             return (LRESULT)*slot;
         }
         // A minimized owner can restore a visible owned popup without a mouse-leave event.

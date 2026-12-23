@@ -20,7 +20,7 @@ Use `captionBarInset.only(WindowInsetsSides.Start)` and
 
 Windows caption buttons use localized USER32 labels for accessibility and
 tooltips, with English fallbacks. Exit fullscreen has English and Chinese
-labels. A non-activating popup displays Compose content over DWM Acrylic
+labels. A non-activating popup displays Compose content over a blurred backdrop
 where supported, with an opaque fallback. Timing follows the Windows hover
 and accessibility settings. An open tooltip slides and resizes between
 buttons over 250 ms when Windows animations are enabled. With Snap Layouts
@@ -35,6 +35,19 @@ mnemonics, and enabled commands. Arrow keys, Home, End, Enter, and Escape
 work while the menu is open. Close calls `onCloseRequest`. Windows handles
 the other standard commands. High contrast, fullscreen, and extended system
 menus retain native menu handling.
+
+Windows.UI.Composition draws the tint, border and masked shadow. The shadow
+blur is 16 dp for menus and 8 dp for tooltips. Windows 10 uses square corners
+and a separate, non-interactive acrylic window behind the popup. Windows 11
+uses a host backdrop brush with an 8 dp corner radius for menus and 4 dp for
+tooltips. The backdrop, tint and content stop at the inner edge of the 1 dp
+border, rounded up to whole pixels. Compose supplies the content and animation
+timing.
+
+If composition is unavailable or drawing fails, Compose paints the border
+and content in a layered popup with native acrylic or an opaque fill. The
+fallback keeps the square DWM frame on Windows 10 and requests the matching
+system corner preference on Windows 11.
 
 Omit `windowContextMenu` to keep the six standard commands. Supply a builder
 to choose their order, mix in app actions, or replace the menu entirely.

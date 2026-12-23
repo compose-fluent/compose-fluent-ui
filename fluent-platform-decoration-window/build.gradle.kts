@@ -58,7 +58,8 @@ for (arch in listOf("x86_64", "aarch64")) {
             doFirst {
                 commandLine(compiler.get(), "cc", "-target", target, "-Os", "-shared",
                     "-I${jni.get().asFile.parent}", "-I$source", platformSource.file(if (windows) "windows.c" else "macos.m"))
-                if (windows) args("-s", "-luser32", "-lgdi32", "-ldwmapi", "-ladvapi32", "-limm32")
+                if (windows) args("-s", "-luser32", "-lgdi32", "-ldwmapi", "-ladvapi32", "-limm32",
+                    "-ld3d11", "-lapi-ms-win-core-winrt-l1-1-0", "-lapi-ms-win-core-winrt-string-l1-1-0")
                 else args("-Wl,-undefined,dynamic_lookup")
                 args("-o", output.get().asFile)
             }

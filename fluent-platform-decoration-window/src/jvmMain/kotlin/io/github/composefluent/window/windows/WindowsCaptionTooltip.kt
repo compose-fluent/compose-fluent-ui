@@ -134,8 +134,7 @@ internal fun WindowsCaptionTooltip(
             hide()
             return@LaunchedEffect
         }
-        val acrylic = NativeWindow.preparePopup(handle, dark)
-        val fill = if (dark) Color(0xff2c2c2c) else Color(0xfffcfcfc)
+        val popup = WindowsPopupSurface(handle, dark, legacyFrame, menu = false)
         val ink = if (dark) Color.White else Color(0xe4000000)
         val text = measurer.measure(hints.labels.getValue(action),
             style = TextStyle(color = ink, fontSize = 12.sp, lineHeight = 16.sp), maxLines = 1)
@@ -157,13 +156,9 @@ internal fun WindowsCaptionTooltip(
             fun draw(progress: Float) {
                 val anchor = lerp(start, target, progress)
                 val w = (initialWidth + (width - initialWidth) * progress).roundToInt()
-                raster.draw(w, height) {
-                    drawWindowsPopupSurface(dark, if (legacyFrame) 0.dp else 4.dp) {
-                        if (!acrylic) drawRect(fill)
-                        drawText(text, topLeft = Offset((w - text.size.width) / 2f, 7.dp.roundToPx().toFloat()))
-                    }
+                popup.present(raster, anchor.x, anchor.y, w, height) {
+                    drawText(text, topLeft = Offset((w - text.size.width) / 2f, 7.dp.roundToPx().toFloat()))
                 }
-                raster.present(handle, anchor.x, anchor.y, w, height, menu = false)
                 placement.anchor = anchor
                 placement.width = w
             }
