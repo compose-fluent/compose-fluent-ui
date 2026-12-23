@@ -14,10 +14,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -36,6 +38,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.ExperimentalFluentApi
+import io.github.composefluent.FluentTheme
 import io.github.composefluent.LocalAcrylicPopupEnabled
 import io.github.composefluent.scheme.VisualState
 import io.github.composefluent.scheme.VisualStateScheme
@@ -48,6 +51,34 @@ import kotlin.test.assertTrue
 
 @OptIn(InternalComposeUiApi::class, ExperimentalFluentApi::class, ExperimentalFoundationApi::class)
 class FlyoutAnimationTest {
+    @Test
+    fun menuMeasuresEachLabelOnceAfterIntrinsicSizing() = withScene { scene, recomposer ->
+        val calls = IntArray(12)
+        scene.setContent {
+            MenuFlyoutColumn(Modifier) {
+                repeat(calls.size) { index ->
+                    MenuFlyoutItem(
+                        onClick = {},
+                        modifier = Modifier.padding(horizontal = (index % 3).dp),
+                        text = {
+                            Box(Modifier.layout { measurable, constraints ->
+                                calls[index]++
+                                val child = measurable.measure(constraints)
+                                layout(child.width, child.height) { child.place(0, 0) }
+                            }.size(32.dp, 12.dp))
+                        },
+                        trailing = { Text("Ctrl+$index") }
+                    )
+                }
+            }
+        }
+        recomposer.performFrame(1_000_000_000L)
+        scene.measureAndLayout()
+        scene.draw(Canvas(ImageBitmap(300, 300)))
+        // Modifier.layout runs once for maxIntrinsicWidth and once for actual measurement.
+        assertEquals(List(calls.size) { 2 }, calls.toList())
+    }
+
     @Test
     fun menuAlignsMixedIconsAndShortcutsOnFirstFrame() {
         for (direction in LayoutDirection.entries) withScene { scene, recomposer ->
@@ -174,6 +205,130 @@ class FlyoutAnimationTest {
         scene.draw(Canvas(ImageBitmap(300, 300)))
         assertEquals(1, menuLines)
         assertEquals(1, standaloneLines)
+    }
+
+    @Test
+    fun openMenuAcrylicTracksDrawOnlyBackgroundChanges() = checkLiveAcrylic(FlyoutMotion.Menu)
+
+    @Test
+    fun openFlyoutAcrylicTracksDrawOnlyBackgroundChanges() = checkLiveAcrylic(FlyoutMotion.Popup)
+
+    private fun checkLiveAcrylic(motion: FlyoutMotion) = withScene { scene, recomposer ->
+        val color = mutableStateOf(Color.Red)
+        val provider = object : FlyoutPositionProvider(Density(1f), FlyoutPlacement.Bottom) {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize
+            ): IntOffset {
+                applyAnimation = true
+                return IntOffset(70, 70)
+            }
+        }
+        scene.setContent {
+            FluentTheme(useAcrylicPopup = true) {
+                Box(Modifier.size(300.dp).background(Color.White)) {
+                    Box(Modifier.size(300.dp).graphicsLayer().drawBehind { drawRect(color.value) })
+                    BasicFlyout(visible = true, onDismissRequest = {}, positionProvider = provider, motion = motion) {
+                        Box(Modifier.size(160.dp))
+                    }
+                }
+            }
+        }
+        val image = ImageBitmap(300, 300)
+        val canvas = Canvas(image)
+        var time = 1_000_000_000L
+        fun frame() {
+            recomposer.performFrame(time)
+            time += 16_666_667L
+            scene.measureAndLayout()
+            scene.draw(canvas)
+        }
+        repeat(24) { frame() }
+        val red = image.toPixelMap()[150, 150]
+        // Invalidate only the source layer after the popup has finished opening.
+        color.value = Color.Blue
+        frame()
+        val blue = image.toPixelMap()[150, 150]
+        assertTrue(red != Color.Red && blue != Color.Blue)
+        assertTrue(red.red > red.blue && blue.blue > blue.red, "$red -> $blue")
+    }
+
+    @Test
+    fun comboBoxMeasuresEachOptionOnceAfterFindingTheWidestLabel() = withScene { scene, recomposer ->
+        val calls = IntArray(10)
+        val widths = IntArray(calls.size)
+        scene.setContent {
+            ComboBoxPopup(true, 80.dp, 100.dp, false, {}) {
+                repeat(calls.size) { index ->
+                    Item(selected = false) {
+                        Box(Modifier.layout { measurable, constraints ->
+                            calls[index]++
+                            val child = measurable.measure(constraints)
+                            widths[index] = constraints.maxWidth
+                            layout(child.width, child.height) { child.place(0, 0) }
+                        }.size(if (index == calls.lastIndex) 160.dp else 40.dp, 30.dp))
+                    }
+                }
+            }
+        }
+        recomposer.performFrame(1_000_000_000L)
+        scene.measureAndLayout()
+        assertEquals(List(calls.size) { 2 }, calls.toList())
+        assertEquals(List(widths.size) { 160 }, widths.toList())
+    }
+
+    @Test
+    fun commandBarRevealsSecondaryItemsWithoutRemeasuringOrRemovingThemEarly() = withScene { scene, recomposer ->
+        val expanded = mutableStateOf(false)
+        var measures = 0
+        var mounted = false
+        scene.setContent {
+            CommandBarFlyout(
+                visible = true,
+                onDismissRequest = {},
+                expanded = expanded.value,
+                onExpandedChanged = { expanded.value = it },
+                positionProvider = rememberFlyoutPositionProvider(FlyoutPlacement.Bottom),
+                secondary = {
+                    DisposableEffect(Unit) {
+                        mounted = true
+                        onDispose { mounted = false }
+                    }
+                    MenuFlyoutItem(onClick = {}, text = {
+                        Box(Modifier.layout { measurable, constraints ->
+                            measures++
+                            val child = measurable.measure(constraints)
+                            layout(child.width, child.height) { child.place(0, 0) }
+                        }.size(50.dp, 12.dp))
+                    })
+                }
+            ) {
+                items(2) { Box(Modifier.size(48.dp, 32.dp)) }
+            }
+        }
+        val canvas = Canvas(ImageBitmap(300, 300))
+        var time = 1_000_000_000L
+        fun frame() {
+            recomposer.performFrame(time)
+            time += 16_666_667L
+            scene.measureAndLayout()
+            scene.draw(canvas)
+        }
+        repeat(26) { frame() }
+        for (open in listOf(true, false)) {
+            expanded.value = open
+            repeat(3) { frame() }
+            measures = 0
+            repeat(5) {
+                frame()
+                assertTrue(mounted)
+            }
+            assertEquals(0, measures)
+            repeat(10) { frame() }
+            assertEquals(open, mounted)
+        }
     }
 
     @Test
