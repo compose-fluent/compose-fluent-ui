@@ -27,6 +27,68 @@ import kotlin.test.assertTrue
 @OptIn(InternalComposeUiApi::class, ExperimentalFluentApi::class)
 class MaterialRenderingTest {
     @Test
+    fun zeroOpacitiesKeepBackdropEdgesNeutralDespiteSkyBlueFallback() = withScene { scene, recomposer ->
+        val surface = Color(0xFFF3F3F3)
+        val material = MaterialDefaults.customAcrylic(
+            tint = Color(0xFF87CEEB),
+            backgroundColor = surface,
+            lightTintOpacity = 0f,
+            lightLuminosityOpacity = 0f
+        )
+        scene.setContent {
+            MaterialContainer {
+                Box(Modifier.fillMaxSize().behindMaterial().background(surface))
+                Box(Modifier.fillMaxSize().materialOverlay(material))
+            }
+        }
+        val image = ImageBitmap(300, 300)
+        repeat(3) {
+            recomposer.performFrame(1_000_000_000L + it * 16_000_000L)
+            scene.draw(Canvas(image))
+        }
+        val corner = image.toPixelMap()[295, 5]
+        assertEquals(surface.red, corner.red, 0.025f)
+        assertEquals(corner.red, corner.blue, 0.01f)
+    }
+
+    @Test
+    fun opaqueSkyBlueHidesBackdropAtBothLuminosityExtremes() = withScene { scene, recomposer ->
+        val skyBlue = Color(0xFF87CEEB)
+        scene.setContent {
+            MaterialContainer {
+                Box(Modifier.fillMaxSize().behindMaterial().background(Color.White)) {
+                    Box(Modifier.size(150.dp, 300.dp).background(Color.Black))
+                }
+                for (row in 0..1) {
+                    val material = MaterialDefaults.customAcrylic(
+                        tint = skyBlue,
+                        fallback = Color.Red,
+                        lightTintOpacity = 1f,
+                        lightLuminosityOpacity = row.toFloat()
+                    )
+                    Box(Modifier.offset(y = (row * 150).dp).size(300.dp, 150.dp).materialOverlay(material))
+                }
+            }
+        }
+        val image = ImageBitmap(300, 300)
+        repeat(3) {
+            recomposer.performFrame(1_000_000_000L + it * 16_000_000L)
+            scene.draw(Canvas(image))
+        }
+        val pixels = image.toPixelMap()
+        for (y in listOf(75, 225)) {
+            val samples = (25..275).map { x ->
+                val pixel = pixels[x, y]
+                assertEquals(skyBlue.red, pixel.red, 0.025f)
+                assertEquals(skyBlue.green, pixel.green, 0.025f)
+                assertEquals(skyBlue.blue, pixel.blue, 0.025f)
+                pixel.red
+            }
+            assertTrue(samples.distinct().size > 1)
+        }
+    }
+
+    @Test
     fun skyBlueLuminosityPreservesMagentaAndKeepsGrayNeutral() = withScene { scene, recomposer ->
         val material = MaterialDefaults.customAcrylic(
             tint = Color(0xFF87CEEB),
@@ -106,7 +168,7 @@ class MaterialRenderingTest {
     @Test
     fun grayTintPreservesBackdropLuminosityAndShowsGrain() = withScene { scene, recomposer ->
         val material = MaterialDefaults.customAcrylic(
-            tint = Color.Gray,
+            tint = Color.Gray.copy(alpha = 0.5f),
             isDark = false,
             lightTintOpacity = 1f,
             lightLuminosityOpacity = 0f
@@ -123,12 +185,12 @@ class MaterialRenderingTest {
             scene.draw(Canvas(image))
         }
         val pixels = image.toPixelMap()
-        // Color blending a neutral tint over red preserves red's luminosity (0.30).
+        // Half-alpha gray blends red with neutral gray at the same luminosity (0.30).
         val samples = (100..200).map { x ->
             val pixel = pixels[x, 150]
-            assertEquals(0.30f, pixel.red, 0.03f)
-            assertEquals(pixel.red, pixel.green, 0.01f)
-            assertEquals(pixel.red, pixel.blue, 0.01f)
+            assertEquals(0.65f, pixel.red, 0.03f)
+            assertEquals(0.15f, pixel.green, 0.03f)
+            assertEquals(pixel.green, pixel.blue, 0.01f)
             pixel.red
         }
         assertTrue(samples.distinct().size > 1)

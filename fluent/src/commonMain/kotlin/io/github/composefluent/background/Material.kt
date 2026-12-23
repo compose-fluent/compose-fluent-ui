@@ -404,7 +404,7 @@ object MaterialDefaults {
      *
      * @param tint The base color for the acrylic effect.
      * @param fallback The fallback color to use if the acrylic effect is not supported. Defaults to `tint`.
-     * @param backgroundColor The background color behind the material, Defaults to `fallback`.
+     * @param backgroundColor Color behind the blur source. Defaults to an opaque `fallback`.
      * @param isDark Determines if the material should be rendered in dark mode. Defaults to `true` if the luminance of `tint` is less than 0.5, otherwise `false`.
      * @param lightTintOpacity The opacity of the tint color when in light mode. Defaults to `0.8f`.
      * @param lightLuminosityOpacity The opacity of the luminosity effect when in light mode. Defaults to `0.8f`.
@@ -415,7 +415,7 @@ object MaterialDefaults {
     fun customAcrylic(
         tint: Color,
         fallback: Color = tint,
-        backgroundColor: Color = fallback,
+        backgroundColor: Color = fallback.copy(alpha = 1f),
         isDark: Boolean = tint.luminance() < 0.5f,
         lightTintOpacity: Float = 0.8f,
         lightLuminosityOpacity: Float = 0.8f,
@@ -489,26 +489,26 @@ object MaterialDefaults {
         darkTintOpacity: Float,
         darkLuminosityOpacity: Float,
     ): Material {
-        val tintColor = containerColor.copy(if (isDark) darkTintOpacity else lightTintOpacity)
+        val tintOpacity = if (isDark) darkTintOpacity else lightTintOpacity
+        val tintColor = containerColor.copy(alpha = containerColor.alpha * tintOpacity)
+        // WinUI uses the tint directly when fully opaque, irrespective of luminosity.
+        val opaque = tintColor.alpha == 1f
+        val effects = if (opaque) {
+            listOf(HazeColorEffect.tint(tintColor, BlendMode.SrcOver), materialNoise)
+        } else {
+            val luminosity = if (isDark) darkLuminosityOpacity else lightLuminosityOpacity
+            listOf(
+                HazeColorEffect.tint(containerColor.copy(alpha = luminosity), BlendMode.Luminosity),
+                HazeColorEffect.tint(tintColor, BlendMode.Color),
+                materialNoise
+            )
+        }
         return Material(
             style = HazeBlurStyle {
-                blurRadius(blurRadius)
+                blurRadius(if (opaque) 0.dp else blurRadius)
                 noiseFactor(0f)
                 backgroundColor(backgroundColor)
-                // Haze composites in list order, from the blurred backdrop towards the viewer.
-                colorEffects(
-                    listOf(
-                        HazeColorEffect.tint(
-                            color = containerColor.copy(if (isDark) darkLuminosityOpacity else lightLuminosityOpacity),
-                            blendMode = BlendMode.Luminosity,
-                        ),
-                        HazeColorEffect.tint(
-                            color = tintColor,
-                            blendMode = BlendMode.Color,
-                        ),
-                        materialNoise
-                    )
-                )
+                colorEffects(effects)
                 fallbackColorEffect(HazeColorEffect.tint(fallbackColor))
             },
             fallbackColor = fallbackColor,

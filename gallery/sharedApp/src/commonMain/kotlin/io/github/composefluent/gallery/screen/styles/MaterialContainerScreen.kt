@@ -205,6 +205,8 @@ private fun CustomMaterialSample(
                 isDark = FluentTheme.colors.darkMode,
                 tint = color,
                 fallback = color,
+                // Haze samples beyond the colored shapes. Continue the gallery surface there.
+                backgroundColor = FluentTheme.colors.background.solid.base,
                 lightTintOpacity = tintOpacity,
                 lightLuminosityOpacity = luminosityOpacity,
                 darkTintOpacity = tintOpacity,
