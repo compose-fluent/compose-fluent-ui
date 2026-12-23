@@ -27,6 +27,38 @@ import kotlin.test.assertTrue
 @OptIn(InternalComposeUiApi::class, ExperimentalFluentApi::class)
 class MaterialRenderingTest {
     @Test
+    fun skyBlueLuminosityPreservesMagentaAndKeepsGrayNeutral() = withScene { scene, recomposer ->
+        val material = MaterialDefaults.customAcrylic(
+            tint = Color(0xFF87CEEB),
+            lightTintOpacity = 0f,
+            lightLuminosityOpacity = 1f
+        )
+        scene.setContent {
+            MaterialContainer {
+                Box(Modifier.fillMaxSize().behindMaterial().background(Color.LightGray)) {
+                    Box(Modifier.size(150.dp, 300.dp).background(Color.Magenta))
+                }
+                Box(Modifier.fillMaxSize().materialOverlay(material))
+            }
+        }
+        val image = ImageBitmap(300, 300)
+        repeat(3) {
+            recomposer.performFrame(1_000_000_000L + it * 16_000_000L)
+            scene.draw(Canvas(image))
+        }
+        val pixels = image.toPixelMap()
+        val pink = pixels[75, 150]
+        val gray = pixels[225, 150]
+        assertTrue(pink.red > 0.95f && pink.blue > 0.95f && pink.green < 0.65f)
+        for (pixel in listOf(pink, gray)) {
+            val luminosity = 0.30f * pixel.red + 0.59f * pixel.green + 0.11f * pixel.blue
+            assertEquals(0.737f, luminosity, 0.025f)
+        }
+        assertEquals(gray.red, gray.green, 0.025f)
+        assertEquals(gray.red, gray.blue, 0.025f)
+    }
+
+    @Test
     fun thinAcrylicBlursEdgesOnSparseBackdrop() = withScene { scene, recomposer ->
         scene.setContent {
             MaterialContainer(Modifier.background(Color.White)) {

@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -22,6 +23,7 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withLink
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.FluentTheme
@@ -95,9 +97,10 @@ fun MaterialContainerScreen() {
             }
         )
 
-        val tintOpacity = remember { mutableStateOf(0.8f) }
-        val luminosityOpacity = remember { mutableStateOf(0.8f) }
-        val colorPickerState = rememberColorPickerState(Color.White)
+        // Match the WinUI Gallery in-app luminosity sample (SkyBlue).
+        val tintOpacity = remember { mutableStateOf(0f) }
+        val luminosityOpacity = remember { mutableStateOf(1f) }
+        val colorPickerState = rememberColorPickerState(Color(0xFF87CEEB))
 
         Section(
             title = "Custom Acrylic Material",
@@ -196,19 +199,19 @@ private fun CustomMaterialSample(
     tintOpacity: Float,
     luminosityOpacity: Float
 ) {
-    SampleContainer {
+    SampleContainer(width = 400.dp, backdrop = FluentTheme.colors.background.solid.base) {
         Material(
             material = MaterialDefaults.customAcrylic(
                 isDark = FluentTheme.colors.darkMode,
                 tint = color,
+                fallback = color,
                 lightTintOpacity = tintOpacity,
                 lightLuminosityOpacity = luminosityOpacity,
-                backgroundColor = FluentTheme.colors.background.acrylic.default
+                darkTintOpacity = tintOpacity,
+                darkLuminosityOpacity = luminosityOpacity
             ),
-            modifier = Modifier.align(Alignment.Center)
-        ) {
-            MaterialOverlayContent()
-        }
+            modifier = Modifier.matchParentSize().padding(12.dp)
+        ) {}
     }
 }
 
@@ -218,9 +221,16 @@ private fun MaterialOverlayContent() {
 }
 
 @Composable
-private fun SampleContainer(content: @Composable MaterialContainerScope.() -> Unit) {
+private fun SampleContainer(
+    width: Dp = 360.dp,
+    backdrop: Color = Color.Transparent,
+    content: @Composable MaterialContainerScope.() -> Unit
+) {
     MaterialContainer {
-        Box(modifier = Modifier.defaultMinSize(minWidth = 360.dp).height(250.dp).behindMaterial()) {
+        Box(
+            Modifier.defaultMinSize(minWidth = width).height(250.dp)
+                .behindMaterial().background(backdrop)
+        ) {
             Box(Modifier.align(Alignment.TopStart).size(100.dp, 200.dp).background(Color.Cyan))
             Box(
                 Modifier.align(Alignment.Center).size(152.dp)
