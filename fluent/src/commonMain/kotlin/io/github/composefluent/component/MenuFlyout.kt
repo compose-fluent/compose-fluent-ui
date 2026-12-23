@@ -379,7 +379,7 @@ private fun MenuFlyoutScope.MenuRow(
         ListItem(onClick, text, modifier, selection, indicator, icon, trailing, interaction, enabled, colors)
         return
     }
-    ListItemSurface(modifier, onClick, indicator, interaction, enabled, colors) { rowModifier, color ->
+    ListItemSurface(modifier.menuRowInset(), onClick, indicator, interaction, enabled, colors) { rowModifier, color ->
         MenuItemRow(columns, rowModifier, selection, icon, text, trailing, color)
     }
 }

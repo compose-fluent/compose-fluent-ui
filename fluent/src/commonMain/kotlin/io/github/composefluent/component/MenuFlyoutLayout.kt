@@ -16,6 +16,7 @@ import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.VerticalAlignmentLine
 import androidx.compose.ui.layout.VerticalRuler
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.constrainHeight
@@ -27,6 +28,13 @@ private val ColumnGap = 12.dp
 private val SelectionSize = 16.dp
 private val ContentStart = VerticalAlignmentLine(::minOf)
 private val RowInset = mapOf<AlignmentLine, Int>(ContentStart to 0)
+
+// Publish the caller's inset outside ListItemSurface. Looking up a line on the
+// inner content would place the row before its column rulers are available.
+internal fun Modifier.menuRowInset(): Modifier = layout { measurable, constraints ->
+    val row = measurable.measure(constraints)
+    layout(row.width, row.height, alignmentLines = RowInset) { row.place(0, 0) }
+}
 
 // A menu's widest label and widest accelerator can occur in different rows.
 // Collect their preferred sizes during the existing intrinsic width pass, before
@@ -60,18 +68,20 @@ internal fun MenuFlyoutColumn(modifier: Modifier, content: @Composable MenuFlyou
         val width = constraints.constrainWidth(preferred)
         val rowConstraints = Constraints.fixedWidth(width)
         var totalHeight = 0
-        var inset = 0
         val rows = items.map { item ->
             val row = item.measure(rowConstraints)
             totalHeight += row.height
-            // Only the inset depends on the wrappers around a row.
-            inset = maxOf(inset, row[ContentStart])
             row
         }
+        // Match the two separate padding modifiers at fractional densities.
+        val padding = ListItemOuterPadding.roundToPx() + ListItemInnerPadding.roundToPx()
         val check = columns.check
         val icon = columns.icon
         val trailing = (columns.trailing - ColumnGap.roundToPx()).coerceAtLeast(0)
         layout(width, constraints.constrainHeight(totalHeight), rulers = {
+            // Insets affect placement only. Reading them during measure would
+            // invalidate the entire column when a row's alignment lines change.
+            val inset = padding + (rows.maxOfOrNull { it[ContentStart] } ?: 0).coerceAtLeast(0)
             columns.iconStart providesRelative (inset + check).toFloat()
             columns.labelStart providesRelative (inset + check + icon).toFloat()
             columns.shortcutStart providesRelative (width - inset - trailing).toFloat()
@@ -139,9 +149,7 @@ private class MenuRowPolicy(
             val label = measurables[labelIndex].measure(loose.copy(maxWidth = (available - columns.trailing).coerceAtLeast(0)))
             val height = constrainHeight(maxOf(check?.height ?: 0, icon?.height ?: 0, label.height, shortcut?.height ?: 0))
             val shortcutX = maxWidth - shortcutWidth
-            layout(maxWidth, height, alignmentLines = RowInset) {
-                // Reading coordinates schedules real placement after the alignment pass.
-                if (coordinates == null) return@layout
+            layout(maxWidth, height) {
                 fun placeAt(child: Placeable, ruler: VerticalRuler, start: Int) {
                     val rtl = layoutDirection == LayoutDirection.Rtl
                     val fallback = if (rtl) maxWidth - start else start

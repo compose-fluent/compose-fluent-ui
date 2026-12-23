@@ -195,7 +195,7 @@ internal fun ListItemSurface(
     Layer(
         modifier = modifier
             .defaultMinSize(minWidth = 108.dp, if (LocalCompactMode.current) ListItemCompactHeight else ListItemHeight)
-            .padding(horizontal = 5.dp, vertical = 2.dp)
+            .padding(horizontal = ListItemOuterPadding, vertical = 2.dp)
             .fillMaxWidth(),
         shape = FluentTheme.shapes.control,
         color = fillColor,
@@ -215,7 +215,7 @@ internal fun ListItemSurface(
                     indication = null,
                     enabled = enabled
                 )
-                .padding(horizontal = 12.dp)
+                .padding(horizontal = ListItemInnerPadding)
             content(rowModifier, color)
         }
     }
@@ -485,5 +485,7 @@ data class ListItemColor(
 
 typealias ListItemColorScheme = PentaVisualScheme<ListItemColor>
 
+internal val ListItemOuterPadding = 5.dp
+internal val ListItemInnerPadding = 12.dp
 private val ListItemHeight = 40.dp
 private val ListItemCompactHeight = 32.dp
