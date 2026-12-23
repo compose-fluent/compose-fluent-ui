@@ -139,6 +139,46 @@ fun ListItem(
     enabled: Boolean = true,
     colors: VisualStateScheme<ListItemColor> = ListItemDefaults.defaultListItemColors(),
 ) {
+    ListItemSurface(modifier, onClick, indicator, interaction, enabled, colors) { rowModifier, color ->
+        Row(
+            modifier = rowModifier,
+            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.Start),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (selectionIcon != null && indicator == null) {
+                Box(
+                    contentAlignment = Alignment.CenterStart,
+                    modifier = Modifier.padding(horizontal = 2.dp).size(12.dp)
+                ) {
+                    selectionIcon()
+                }
+            }
+            if (icon != null) {
+                Box(
+                    modifier = Modifier.size(ListItemDefaults.iconSize),
+                    contentAlignment = Alignment.Center
+                ) {
+                    icon()
+                }
+            }
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                text()
+            }
+            ListItemTrailing(color, trailing)
+        }
+    }
+}
+
+@Composable
+internal fun ListItemSurface(
+    modifier: Modifier,
+    onClick: () -> Unit,
+    indicator: (@Composable () -> Unit)?,
+    interaction: MutableInteractionSource?,
+    enabled: Boolean,
+    colors: VisualStateScheme<ListItemColor>,
+    content: @Composable (Modifier, ListItemColor) -> Unit
+) {
     val actualInteraction = interaction ?: remember { MutableInteractionSource() }
     val color = colors.schemeFor(actualInteraction.collectVisualState(!enabled))
 
@@ -151,6 +191,7 @@ fun ListItem(
         color.contentColor,
         animationSpec = tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
     )
+
     Layer(
         modifier = modifier
             .defaultMinSize(minWidth = 108.dp, if (LocalCompactMode.current) ListItemCompactHeight else ListItemHeight)
@@ -167,47 +208,28 @@ fun ListItem(
             modifier = Modifier
         ) {
             indicator?.invoke()
-            Row(
-                modifier = Modifier
-                    .clickable(
-                        onClick = onClick,
-                        interactionSource = actualInteraction,
-                        indication = null,
-                        enabled = enabled
-                    )
-                    .padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.Start),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (selectionIcon != null && indicator == null) {
-                    Box(
-                        contentAlignment = Alignment.CenterStart,
-                        modifier = Modifier.padding(horizontal = 2.dp).size(12.dp)
-                    ) {
-                        selectionIcon()
-                    }
-                }
-                if (icon != null) {
-                    Box(
-                        modifier = Modifier.size(ListItemDefaults.iconSize),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        icon()
-                    }
-                }
-                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    text()
-                }
-                CompositionLocalProvider(
-                    LocalContentColor provides color.trailingColor,
-                    LocalContentAlpha provides color.trailingColor.alpha,
-                    LocalTextStyle provides FluentTheme.typography.caption.copy(fontWeight = FontWeight.Normal)
-                ) {
-                    trailing?.invoke()
-                }
-            }
+            val rowModifier = Modifier
+                .clickable(
+                    onClick = onClick,
+                    interactionSource = actualInteraction,
+                    indication = null,
+                    enabled = enabled
+                )
+                .padding(horizontal = 12.dp)
+            content(rowModifier, color)
         }
     }
+}
+
+@Composable
+internal fun ListItemTrailing(color: ListItemColor, trailing: (@Composable () -> Unit)?) {
+    if (trailing == null) return
+    CompositionLocalProvider(
+        LocalContentColor provides color.trailingColor,
+        LocalContentAlpha provides color.trailingColor.alpha,
+        LocalTextStyle provides FluentTheme.typography.caption.copy(fontWeight = FontWeight.Normal),
+        content = trailing
+    )
 }
 
 /**
