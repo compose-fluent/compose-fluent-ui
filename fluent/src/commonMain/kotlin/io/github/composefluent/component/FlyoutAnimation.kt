@@ -15,7 +15,6 @@ import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.animation.FluentEasing
@@ -120,8 +119,7 @@ internal class FlyoutAnimation(
     val comboBoxShadowAlpha: Float get() = checkNotNull(shadowOpacity).value
 
     // Resolve the direction during placement, after Popup has measured the content.
-    fun modifier(elevation: Dp, closing: State<Float>): Modifier {
-        val shadowBounds = LayerOutsets(elevation * 2)
+    fun modifier(shadowBounds: LayerOutsets, closing: State<Float>): Modifier {
         val surface = Modifier.graphicsLayer {
             outsets = shadowBounds
             alpha = if (motion == FlyoutMotion.ComboBox && !provider.applyAnimation) {

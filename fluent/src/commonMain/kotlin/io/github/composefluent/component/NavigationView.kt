@@ -77,6 +77,8 @@ import io.github.composefluent.animation.FluentDuration
 import io.github.composefluent.animation.FluentEasing
 import io.github.composefluent.background.BackgroundSizing
 import io.github.composefluent.background.ElevationDefaults
+import io.github.composefluent.background.elevation
+import io.github.composefluent.background.shadowOutsets
 import io.github.composefluent.background.Layer
 import io.github.composefluent.background.MaterialContainer
 import io.github.composefluent.background.MaterialDefaults
@@ -438,7 +440,15 @@ private fun LeftCollapsedLayout(
                     }
                 ).padding(contentPadding)
         )
-        val expandedTransition = updateTransition(state.expanded)
+        val shadowAlpha = updateTransition(state.expanded).animateFloat(
+            transitionSpec = {
+                tween(
+                    durationMillis = FluentDuration.ShortDuration,
+                    easing = FluentEasing.FadeInFadeOutEasing,
+                    delayMillis = FluentDuration.QuickDuration
+                )
+            }
+        ) { if (it) 1f else 0f }
 
         var backButtonSize by remember { mutableStateOf(IntSize.Zero) }
         var expandedButtonSize by remember { mutableStateOf(IntSize.Zero) }
@@ -460,84 +470,84 @@ private fun LeftCollapsedLayout(
             )
         ) {
             val useAcrylic = LocalAcrylicPopupEnabled.current
-            Layer(
-                backgroundSizing = BackgroundSizing.InnerBorderEdge,
-                border = BorderStroke(1.dp, FluentTheme.colors.stroke.surface.flyout),
-                color = if (useAcrylic) Color.Transparent else FluentTheme.colors.background.acrylic.default,
-                shape = FluentTheme.shapes.overlay,
-                elevation = expandedTransition.animateDp(
-                    targetValueByState = { if (it) ElevationDefaults.flyout else 0.dp },
-                    transitionSpec = {
-                        tween(
-                            durationMillis = FluentDuration.ShortDuration,
-                            easing = FluentEasing.FadeInFadeOutEasing,
-                            delayMillis = FluentDuration.QuickDuration
+            val shape = FluentTheme.shapes.overlay
+            val bounds = remember { shadowOutsets(ElevationDefaults.flyout) }
+            Box(propagateMinConstraints = true) {
+                Spacer(
+                    Modifier.matchParentSize().graphicsLayer {
+                        outsets = bounds
+                        alpha = shadowAlpha.value
+                    }.elevation(ElevationDefaults.flyout, shape)
+                )
+                Layer(
+                    backgroundSizing = BackgroundSizing.InnerBorderEdge,
+                    border = BorderStroke(1.dp, FluentTheme.colors.stroke.surface.flyout),
+                    color = if (useAcrylic) Color.Transparent else FluentTheme.colors.background.acrylic.default,
+                    shape = shape,
+                    modifier = Modifier.clickable(
+                        interactionSource = null,
+                        onClick = {},
+                        indication = null
+                    )
+                ) {
+                    this@MaterialContainer.FlyoutContentLayout(
+                        shape = shape,
+                        material = MaterialDefaults.acrylicDefault(),
+                        contentPadding = PaddingValues()
+                    ) {
+                        SideNav(
+                            expanded = true,
+                            autoSuggestionBox = autoSuggestBox,
+                            onExpandStateChange = { state.expanded = it },
+                            header = {
+                                SideNavHeaderArea(
+                                    title = {},
+                                    backButton = {
+                                        Spacer(
+                                            modifier = Modifier.size(
+                                                size = with(LocalDensity.current) {
+                                                    backButtonSize.toSize().toDpSize()
+                                                }
+                                            )
+                                        )
+                                    },
+                                    expandButton = {
+                                        Spacer(
+                                            modifier = Modifier.size(
+                                                size = with(LocalDensity.current) {
+                                                    expandedButtonSize.toSize().toDpSize()
+                                                }
+                                            )
+                                        )
+                                    },
+                                    displayMode = NavigationDisplayMode.LeftCollapsed
+                                )
+                            },
+                            indicatorState = state.indicatorState,
+                            footer = if (footerItemIntervals.size > 0) {
+                                {
+                                    val scope = ValueNavigationMenuItemScope(
+                                        displayMode = displayMode,
+                                        isFooter = true,
+                                        onFlyoutDismissRequest = { state.expanded = false }
+                                    )
+                                    footerItemIntervals.forEachItem { item(scope, it) }
+                                }
+                            } else {
+                                null
+                            },
+                            content = {
+                                val menuItemIntervals = rememberNavigationMenuInterval(menuItems)
+                                val scope =
+                                    ValueNavigationMenuItemScope(
+                                        displayMode = displayMode,
+                                        isFooter = true,
+                                        onFlyoutDismissRequest = { state.expanded = false }
+                                    )
+                                menuItemIntervals.forEachItem { item(scope, it) }
+                            }
                         )
                     }
-                ).value,
-                modifier = Modifier.clickable(
-                    interactionSource = null,
-                    onClick = {},
-                    indication = null
-                )
-            ) {
-                FlyoutContentLayout(
-                    shape = FluentTheme.shapes.overlay,
-                    material = MaterialDefaults.acrylicDefault(),
-                    contentPadding = PaddingValues()
-                ) {
-                    SideNav(
-                        expanded = true,
-                        autoSuggestionBox = autoSuggestBox,
-                        onExpandStateChange = { state.expanded = it },
-                        header = {
-                            SideNavHeaderArea(
-                                title = {},
-                                backButton = {
-                                    Spacer(
-                                        modifier = Modifier.size(
-                                            size = with(LocalDensity.current) {
-                                                backButtonSize.toSize().toDpSize()
-                                            }
-                                        )
-                                    )
-                                },
-                                expandButton = {
-                                    Spacer(
-                                        modifier = Modifier.size(
-                                            size = with(LocalDensity.current) {
-                                                expandedButtonSize.toSize().toDpSize()
-                                            }
-                                        )
-                                    )
-                                },
-                                displayMode = NavigationDisplayMode.LeftCollapsed
-                            )
-                        },
-                        indicatorState = state.indicatorState,
-                        footer = if (footerItemIntervals.size > 0) {
-                            {
-                                val scope = ValueNavigationMenuItemScope(
-                                    displayMode = displayMode,
-                                    isFooter = true,
-                                    onFlyoutDismissRequest = { state.expanded = false }
-                                )
-                                footerItemIntervals.forEachItem { item(scope, it) }
-                            }
-                        } else {
-                            null
-                        },
-                        content = {
-                            val menuItemIntervals = rememberNavigationMenuInterval(menuItems)
-                            val scope =
-                                ValueNavigationMenuItemScope(
-                                    displayMode = displayMode,
-                                    isFooter = true,
-                                    onFlyoutDismissRequest = { state.expanded = false }
-                                )
-                            menuItemIntervals.forEachItem { item(scope, it) }
-                        }
-                    )
                 }
             }
         }
