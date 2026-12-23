@@ -1,9 +1,8 @@
 package io.github.composefluent.component
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BasicTooltipBox
 import androidx.compose.foundation.BasicTooltipDefaults
 import androidx.compose.foundation.BasicTooltipState
@@ -24,26 +23,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.center
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.plus
 import androidx.compose.ui.window.PopupPositionProvider
 import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.ProvideTextStyle
-import io.github.composefluent.animation.FluentDuration
-import io.github.composefluent.animation.FluentEasing
 import io.github.composefluent.background.ElevationDefaults
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -75,28 +71,25 @@ fun TooltipBox(
     enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    FlyoutAnchorScope {
-        BasicTooltipBox(
-            state = state,
-            positionProvider = positionProvider,
-            enableUserInput = false,
-            tooltip = {
-                TooltipBoxDefaults.Tooltip(
-                    visible = state.isVisible,
-                    content = tooltip,
-                    modifier = Modifier.flyoutSize()
-                )
-            },
-            modifier = modifier
-        ) {
-            Box(
-                modifier = Modifier
-                    .flyoutAnchor()
-                    .gestureHandle(enabled, state)
-            ) {
-                content()
-            }
+    val visibility = remember(state) { MutableTransitionState(false) }
+    visibility.targetState = state.isVisible
+    // BasicTooltipBox removes its Popup as soon as isVisible becomes false.
+    val popupState = remember(state) {
+        object : BasicTooltipState by state {
+            override val isVisible: Boolean
+                get() = visibility.targetState || visibility.currentState || !visibility.isIdle
         }
+    }
+    BasicTooltipBox(
+        state = popupState,
+        positionProvider = positionProvider,
+        enableUserInput = false,
+        tooltip = {
+            TooltipBoxDefaults.Tooltip(visibleState = visibility, content = tooltip)
+        },
+        modifier = modifier
+    ) {
+        Box(Modifier.gestureHandle(enabled, state)) { content() }
     }
 }
 
@@ -141,11 +134,7 @@ private fun Modifier.gestureHandle(
                                 waitForUpOrCancellation(pass)
                             }
                         } catch (_: PointerEventTimeoutCancellationException) {
-                            state.pointerPosition = change.position - if (inputType == PointerType.Touch) {
-                                viewConfiguration.minimumTouchTargetSize.toSize().center
-                            } else {
-                                Offset.Zero
-                            }
+                            state.pointerPosition = change.position
                             state.pointerType = inputType
                             launch {
                                 state.show(MutatePriority.UserInput)
@@ -161,13 +150,12 @@ private fun Modifier.gestureHandle(
                 var hoveredJob: Job? = null
                 awaitEachGesture {
                     val event = awaitPointerEvent(PointerEventPass.Main)
-                    val longPressTimeout = viewConfiguration.longPressTimeoutMillis
                     val change = event.changes[0]
                     if (change.type != PointerType.Mouse) return@awaitEachGesture
                     if (event.type == PointerEventType.Enter) {
                         hoveredJob?.cancel()
                         hoveredJob = launch {
-                            delay(longPressTimeout)
+                            delay(MouseHoverDelayMillis)
                             state.show(mutatePriority = MutatePriority.UserInput)
                         }
                     }
@@ -202,17 +190,30 @@ private fun Modifier.gestureHandle(
  *                      calculating the tooltip position. Defaults to 0.dp.
  * @return A [PopupPositionProvider] that can be used to position the tooltip popup.
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalFluentApi::class)
 @Composable
 fun rememberTooltipPositionProvider(
     state: TooltipState?,
     anchorPadding: Dp = 0.dp
 ): PopupPositionProvider {
-    val anchorPadding = with(LocalDensity.current) { (anchorPadding + flyoutPopPaddingFixShadowRender + flyoutDefaultPadding).toPx().roundToInt() }
-    val mouseOverflowPadding =
-        with(LocalDensity.current) { defaultMousePadding.toPx().roundToInt() }
-    return remember(state, anchorPadding, mouseOverflowPadding) {
-        TooltipPopupPositionProvider(state, anchorPadding, mouseOverflowPadding)
+    return rememberTooltipPositionProvider(state, TooltipPlacement.Auto, anchorPadding)
+}
+
+/** Auto lets the framework choose a side. Start and End follow layout direction. */
+@ExperimentalFluentApi
+enum class TooltipPlacement { Auto, Top, Bottom, Start, End }
+
+@OptIn(ExperimentalFoundationApi::class)
+@ExperimentalFluentApi
+@Composable
+fun rememberTooltipPositionProvider(
+    state: TooltipState?,
+    placement: TooltipPlacement,
+    anchorPadding: Dp = 0.dp
+): PopupPositionProvider {
+    val density = LocalDensity.current
+    return remember(state, density, placement, anchorPadding) {
+        TooltipPopupPositionProvider(state, density, placement, anchorPadding)
     }
 }
 
@@ -299,22 +300,13 @@ object TooltipBoxDefaults {
         AcrylicPopupContent(
             elevation = ElevationDefaults.tooltip,
             visibleState = visibleState,
-            enterTransition = fadeIn(
-                tween(
-                    FluentDuration.ShortDuration,
-                    easing = FluentEasing.FastInvokeEasing
-                )
-            ),
-            exitTransition = fadeOut(
-                tween(
-                    FluentDuration.QuickDuration,
-                    easing = FluentEasing.FastDismissEasing
-                )
-            ),
+            enterTransition = EnterTransition.None,
+            exitTransition = ExitTransition.None,
+            fadeDurationMillis = 167,
             shape = FluentTheme.shapes.control,
             contentPadding = PaddingValues(
-                start = 8.dp,
-                end = 8.dp,
+                start = 9.dp,
+                end = 9.dp,
                 top = 6.dp,
                 bottom = 8.dp
             ),
@@ -329,51 +321,74 @@ object TooltipBoxDefaults {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalFluentApi::class)
 internal class TooltipPopupPositionProvider(
     private val state: TooltipState?,
-    private val anchorPadding: Int,
-    private val mouseOverflowPadding: Int,
+    private val density: Density,
+    private val placement: TooltipPlacement,
+    private val anchorPadding: Dp,
 ) : PopupPositionProvider {
+    // Pointer exit clears the hover coordinates before the popup finishes fading.
+    private var lastPosition: IntOffset? = null
+
     override fun calculatePosition(
         anchorBounds: IntRect,
         windowSize: IntSize,
         layoutDirection: LayoutDirection,
         popupContentSize: IntSize
-    ): IntOffset {
-        return Snapshot.withoutReadObservation {
-            val pointerPosition = state?.pointerPosition
-            val alignmentPosition = pointerPosition ?: Offset(
-                x = anchorBounds.width / 2f,
-                y = 0f
-            )
-            var (offsetX, offsetY) = alignmentPosition + IntOffset(
-                x = anchorBounds.left - popupContentSize.width / 2,
-                y = anchorBounds.top - anchorPadding - popupContentSize.height
-            )
-            val topOverflow = -offsetY
-
-            if (topOverflow > 0) {
-
-                if (pointerPosition != null) {
-                    // Fixed pointer overflow dismiss
-                    offsetY = pointerPosition.y + anchorPadding + mouseOverflowPadding
-                } else {
-                    offsetY -= topOverflow
-                }
+    ): IntOffset = Snapshot.withoutReadObservation {
+        if (state != null && !state.isVisible) {
+            lastPosition?.let { return@withoutReadObservation it }
+        }
+        with(density) {
+            val pointer = state?.pointerPosition
+            val touch = state?.pointerType == PointerType.Touch
+            val gap = when {
+                pointer == null -> 12.dp
+                touch -> 44.dp
+                else -> 20.dp
             }
-
-            val rightOverflow = offsetX + popupContentSize.width - windowSize.width
-            if (rightOverflow > 0) {
-                offsetX -= rightOverflow
+            val anchor = if (pointer == null) anchorBounds else {
+                val x = anchorBounds.left + pointer.x.roundToInt()
+                val y = anchorBounds.top + pointer.y.roundToInt() - if (touch) 5.dp.roundToPx() else 0
+                IntRect(x, y, x, y)
             }
-
-            offsetX = offsetX.coerceAtLeast(0f)
-            offsetY = offsetY.coerceAtLeast(0f)
-
-            return IntOffset(offsetX.roundToInt(), offsetY.roundToInt())
+            tooltipPosition(
+                anchor, windowSize, popupContentSize, layoutDirection, placement, (gap + anchorPadding).roundToPx()
+            ).also { lastPosition = it }
         }
     }
 }
 
-private val defaultMousePadding = 16.dp
+@OptIn(ExperimentalFluentApi::class)
+internal fun tooltipPosition(
+    anchor: IntRect,
+    window: IntSize,
+    popup: IntSize,
+    direction: LayoutDirection,
+    placement: TooltipPlacement,
+    gap: Int
+): IntOffset {
+    val maxX = (window.width - popup.width).coerceAtLeast(0)
+    val maxY = (window.height - popup.height).coerceAtLeast(0)
+    val centerX = (anchor.center.x - popup.width / 2).coerceIn(0, maxX)
+    val centerY = (anchor.center.y - popup.height / 2).coerceIn(0, maxY)
+    val top = IntOffset(centerX, anchor.top - gap - popup.height)
+    val bottom = IntOffset(centerX, anchor.bottom + gap)
+    val left = IntOffset(anchor.left - gap - popup.width, centerY)
+    val right = IntOffset(anchor.right + gap, centerY)
+    val start = if (direction == LayoutDirection.Ltr) left else right
+    val end = if (direction == LayoutDirection.Ltr) right else left
+    val candidates = when (placement) {
+        // WinUI tries above the pointer first when no side is specified.
+        TooltipPlacement.Auto, TooltipPlacement.Top -> listOf(top, bottom, left, right)
+        TooltipPlacement.Bottom -> listOf(bottom, top, left, right)
+        TooltipPlacement.Start -> listOf(start, end, top, bottom)
+        TooltipPlacement.End -> listOf(end, start, top, bottom)
+    }
+    return candidates.firstOrNull { it.x in 0..maxX && it.y in 0..maxY }
+        ?: candidates.first().let { IntOffset(it.x.coerceIn(0, maxX), it.y.coerceIn(0, maxY)) }
+}
+
+// WinUI uses twice the system mouse hover time (400 ms by default).
+private const val MouseHoverDelayMillis = 800L
