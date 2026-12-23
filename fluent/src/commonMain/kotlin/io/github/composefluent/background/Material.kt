@@ -437,7 +437,9 @@ object MaterialDefaults {
     private fun acrylicMaterial(
         containerColor: Color,
         fallbackColor: Color = containerColor,
-        backgroundColor: Color = fallbackColor,
+        // Seal gaps in sparse backdrop sources before blurring. A translucent fallback
+        // (Thin Acrylic) would otherwise reveal the sharp source underneath the blur.
+        backgroundColor: Color = fallbackColor.copy(alpha = 1f),
         isDark: Boolean,
         lightTintOpacity: Float,
         lightLuminosityOpacity: Float,

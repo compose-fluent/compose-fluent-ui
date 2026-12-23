@@ -27,6 +27,28 @@ import kotlin.test.assertTrue
 @OptIn(InternalComposeUiApi::class, ExperimentalFluentApi::class)
 class MaterialRenderingTest {
     @Test
+    fun thinAcrylicBlursEdgesOnSparseBackdrop() = withScene { scene, recomposer ->
+        scene.setContent {
+            MaterialContainer(Modifier.background(Color.White)) {
+                Box(Modifier.fillMaxSize().behindMaterial()) {
+                    Box(Modifier.size(150.dp, 300.dp).background(Color.Magenta))
+                }
+                val thin = MaterialDefaults.thinAcrylic(isDark = false)
+                Box(Modifier.fillMaxSize().materialOverlay(thin))
+            }
+        }
+        val image = ImageBitmap(300, 300)
+        repeat(3) {
+            recomposer.performFrame(1_000_000_000L + it * 16_000_000L)
+            scene.draw(Canvas(image))
+        }
+        val pixels = image.toPixelMap()
+        // The magenta source ends at x=150. Only the smooth blur and grain should remain.
+        assertTrue(pixels[90, 150].green + 0.1f < pixels[210, 150].green)
+        assertEquals(pixels[149, 150].green, pixels[150, 150].green, 0.04f)
+    }
+
+    @Test
     fun micaKeepsTiledGrainAboveFullLuminosity() = withScene { scene, recomposer ->
         scene.setContent {
             // At full resolution the 256px source tile should repeat every 256 output pixels.
