@@ -133,6 +133,8 @@ internal class FlyoutAnimation(
             val fraction = progress.value
             val elapsed = fraction * PopupDuration
             alpha *= ((elapsed - FlyoutFadeDuration) / FlyoutFadeDuration).coerceIn(0f, 1f)
+            // A fully transparent presenter does not need to move the Haze sample region.
+            if (elapsed <= FlyoutFadeDuration) return@graphicsLayer
             val distance = 50.dp.toPx() * (1f - PopupEasing.transform(fraction))
             val placement = provider.targetPlacement
             translationX = horizontalSign * distance

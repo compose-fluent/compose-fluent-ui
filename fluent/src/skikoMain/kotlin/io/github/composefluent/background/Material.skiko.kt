@@ -34,23 +34,28 @@ private object AcrylicNoise : ShaderBrush() {
         ))
     }
 
+    private const val MaxEdge = 1024
+    private val procedural by lazy { noise.makeWithColorFilter(opacity).asComposeShader() }
+
     private class Texture(val width: Int, val height: Int, val shader: Shader)
 
     @Volatile
     private var cached: Texture? = null
 
     override fun createShader(size: Size): Shader {
-        // Keep a single origin-aligned texture, at most 1 MiB. Large surfaces
-        // retain the procedural shader instead of stretching or tiling the grain.
-        if (size.isEmpty() || size.width > 512 || size.height > 512) {
-            return noise.makeWithColorFilter(opacity).asComposeShader()
-        }
+        // Bound the shared raster to 4 MiB, without repeating or rescaling the grain.
+        if (size.isEmpty() || size.width > MaxEdge || size.height > MaxEdge) return procedural
         val previous = cached
         if (previous != null && previous.width >= size.width && previous.height >= size.height) {
             return previous.shader
         }
-        val width = maxOf(previous?.width ?: 0, ceil(size.width).toInt())
-        val height = maxOf(previous?.height ?: 0, ceil(size.height).toInt())
+        // Leave room for incremental changes during resize and popup expansion.
+        fun grow(current: Int, requested: Float): Int {
+            if (current >= requested) return current
+            return maxOf(ceil(requested).toInt(), current + current / 4).coerceAtMost(MaxEdge)
+        }
+        val width = grow(previous?.width ?: 0, size.width)
+        val height = grow(previous?.height ?: 0, size.height)
         val shader = Surface.makeRasterN32Premul(width, height).use { surface ->
             Paint().use { paint ->
                 paint.shader = noise
