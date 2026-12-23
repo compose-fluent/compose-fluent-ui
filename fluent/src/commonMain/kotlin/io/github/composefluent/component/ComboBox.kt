@@ -11,7 +11,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -632,9 +631,8 @@ internal fun ComboBoxPopup(
         onDismissRequest = onDismissRequest,
         modifier = modifier
     ) {
-        Column(
+        PopupItemColumn(
             modifier = Modifier
-                .width(IntrinsicSize.Max)
                 .widthIn(min = minWidth.coerceAtLeast(0.dp))
                 .heightIn(max = maxHeight)
                 .scrollbar(scrollState, Orientation.Vertical)
