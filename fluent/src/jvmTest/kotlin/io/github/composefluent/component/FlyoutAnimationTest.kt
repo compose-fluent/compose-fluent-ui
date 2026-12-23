@@ -1,0 +1,449 @@
+package io.github.composefluent.component
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.platform.FrameRecomposer
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.registerSkikoComposeImplementation
+import androidx.compose.ui.scene.CanvasLayersComposeScene
+import androidx.compose.ui.scene.ComposeScene
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import io.github.composefluent.ExperimentalFluentApi
+import io.github.composefluent.LocalAcrylicPopupEnabled
+import io.github.composefluent.scheme.VisualState
+import io.github.composefluent.scheme.VisualStateScheme
+import java.awt.EventQueue
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlin.coroutines.CoroutineContext
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+@OptIn(InternalComposeUiApi::class, ExperimentalFluentApi::class, ExperimentalFoundationApi::class)
+class FlyoutAnimationTest {
+    @Test
+    fun menuAlignsMixedIconsAndShortcutsOnFirstFrame() {
+        for (direction in LayoutDirection.entries) withScene { scene, recomposer ->
+            scene.setContent {
+                CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                    MenuFlyoutColumn(Modifier) {
+                        MenuFlyoutItem(
+                            onClick = {},
+                            text = { Box(Modifier.size(62.dp, 12.dp).background(Color.Red)) },
+                            trailing = { Box(Modifier.size(16.dp, 12.dp).background(Color.Blue)) }
+                        )
+                        MenuFlyoutSeparator()
+                        MenuFlyoutItem(
+                            onClick = {},
+                            icon = { Box(Modifier.size(16.dp).background(Color.Green)) },
+                            text = { Box(Modifier.size(20.dp, 12.dp).background(Color.Red)) },
+                            trailing = { Box(Modifier.size(48.dp, 12.dp).background(Color.Blue)) }
+                        )
+                        // A plain list item in the same subtree keeps its own layout.
+                        ListItem(onClick = {}, text = { Box(Modifier.size(12.dp).background(Color.Magenta)) })
+                    }
+                }
+            }
+            recomposer.performFrame(1_000_000_000L)
+            scene.measureAndLayout()
+            val image = ImageBitmap(300, 300)
+            scene.draw(Canvas(image))
+            val pixels = image.toPixelMap()
+            fun starts(color: Color) = (0 until 150).mapNotNull { y ->
+                (0 until 184).firstOrNull { x ->
+                    pixels[if (direction == LayoutDirection.Ltr) x else 183 - x, y] == color
+                }
+            }
+            assertEquals(List(12) { 17 }, starts(Color.Magenta), direction.name)
+            assertEquals(List(16) { 17 }, starts(Color.Green), direction.name)
+            assertEquals(List(24) { 45 }, starts(Color.Red), direction.name)
+            assertEquals(List(24) { 119 }, starts(Color.Blue), direction.name)
+        }
+    }
+
+    @Test
+    fun menuOpensUpFromFirstFrame() = checkFrames(FlyoutMotion.Menu, 250, 50)
+
+    @Test
+    fun submenuOpensDownFromFirstFrame() = checkFrames(FlyoutMotion.Submenu, 20, 33)
+
+    @Test
+    fun popupSlidesFromAnchor() = checkFrames(FlyoutMotion.Popup, 250, 0)
+
+    @Test
+    fun dropdownTracksAnchorOnReopen() = checkFrames(FlyoutMotion.Menu, 250, 50, dropdown = true)
+
+    @Test
+    fun explicitSidePlacementsOpenFromTheAnchor() {
+        for (placement in listOf(
+            FlyoutPlacement.Start, FlyoutPlacement.StartAlignedTop, FlyoutPlacement.StartAlignedBottom,
+            FlyoutPlacement.End, FlyoutPlacement.EndAlignedTop, FlyoutPlacement.EndAlignedBottom
+        )) {
+            checkFrames(FlyoutMotion.Menu, 140, 50, placement)
+            checkFrames(FlyoutMotion.Popup, 140, 0, placement)
+        }
+    }
+
+    @Test
+    fun adaptiveTopFlipsOnlyWhenThereIsNotEnoughRoom() {
+        val provider = FlyoutPositionProvider(Density(1f), FlyoutPlacement.Top, adaptivePlacement = true)
+        for (y in listOf(250, 20)) {
+            provider.calculatePosition(IntRect(100, y, 200, y + 20), IntSize(300, 300), LayoutDirection.Ltr, IntSize(100, 100))
+            assertEquals(if (y == 250) FlyoutPlacement.Top else FlyoutPlacement.Bottom, provider.targetPlacement)
+        }
+    }
+
+    @Test
+    fun shadowFollowsSurfaceDuringFade() {
+        checkFrames(FlyoutMotion.Popup, 250, 0, shadow = true)
+        checkFrames(FlyoutMotion.Menu, 250, 50, shadow = true)
+    }
+
+    @Test
+    fun submenuParentStaysHighlightedWithoutPointerUntilClosed() = withScene { scene, recomposer ->
+        lateinit var setExpanded: (Boolean) -> Unit
+        val menu = object : MenuFlyoutScope {
+            @Composable
+            override fun registerHoveredMenuItem(
+                interaction: MutableInteractionSource,
+                onDelayedHoveredChanged: (Boolean) -> Unit
+            ) {
+                setExpanded = onDelayedHoveredChanged
+            }
+        }
+        var parentState: VisualState? = null
+        scene.setContent {
+            val colors = ListItemDefaults.defaultListItemColors()
+            menu.MenuFlyoutItem(
+                items = { Box(Modifier.size(50.dp)) },
+                text = {},
+                colors = VisualStateScheme {
+                    parentState = it
+                    colors.schemeFor(it)
+                }
+            )
+        }
+        fun frame(ms: Long) {
+            recomposer.performFrame(1_000_000_000L + ms * 1_000_000L)
+            scene.measureAndLayout()
+            scene.draw(Canvas(ImageBitmap(300, 300)))
+        }
+        frame(0)
+        assertEquals(VisualState.Default, parentState)
+        setExpanded(true)
+        frame(16)
+        frame(300)
+        assertEquals(VisualState.Hovered, parentState)
+        setExpanded(false)
+        frame(320)
+        frame(500)
+        assertEquals(VisualState.Default, parentState)
+    }
+
+    @Test
+    fun submenuOverlapIsIncludedWhenChoosingSides() {
+        for (scale in listOf(1, 2)) {
+            val provider = SubMenuFlyoutPositionProvider(Density(scale.toFloat()), FlyoutPlacement.Auto, PaddingValues(0.dp))
+            fun position(x: Int, y: Int, direction: LayoutDirection) = provider.calculatePosition(
+                IntRect(x * scale, y * scale, (x + 100) * scale, (y + 32) * scale),
+                IntSize(400 * scale, 300 * scale), direction, IntSize(120 * scale, 100 * scale)
+            )
+            // A 120 dp submenu needs 114 dp of free space with a 6 dp overlap.
+            assertEquals(280 * scale, position(186, 40, LayoutDirection.Ltr).x)
+            assertEquals(73 * scale, position(187, 40, LayoutDirection.Ltr).x)
+            assertEquals(72 * scale, position(186, 40, LayoutDirection.Rtl).x)
+            assertEquals(194 * scale, position(100, 40, LayoutDirection.Rtl).x)
+            assertEquals(40 * scale, position(186, 40, LayoutDirection.Ltr).y)
+            assertEquals(182 * scale, position(186, 250, LayoutDirection.Ltr).y)
+        }
+    }
+
+    private fun checkFrames(
+        motion: FlyoutMotion,
+        y: Int,
+        initialHeight: Int,
+        side: FlyoutPlacement? = null,
+        dropdown: Boolean = false,
+        shadow: Boolean = false
+    ) {
+        withScene { scene, recomposer ->
+            val visible = mutableStateOf(true)
+            val anchorY = mutableStateOf(y)
+            var mounts = 0
+            // The headless scene reports a zero-sized platform window.
+            val provider = if (dropdown) DropdownMenuPositionProvider(Density(1f), DpOffset.Zero)
+            else object : FlyoutPositionProvider(
+                Density(1f), side ?: FlyoutPlacement.Bottom, PaddingValues(0.dp), adaptivePlacement = side == null
+            ) {
+                override fun calculatePosition(
+                    anchorBounds: IntRect,
+                    windowSize: IntSize,
+                    layoutDirection: LayoutDirection,
+                    popupContentSize: IntSize
+                ) = super.calculatePosition(anchorBounds, IntSize(300, 300), layoutDirection, popupContentSize)
+            }
+            scene.setContent {
+                Box(Modifier.offset(100.dp, anchorY.value.dp).size(100.dp, 20.dp)) {
+                    BasicFlyout(
+                        visible = visible.value,
+                        onDismissRequest = {},
+                        motion = motion,
+                        positionProvider = provider,
+                        contentPadding = PaddingValues(0.dp),
+                        useAcrylic = false,
+                        elevation = if (shadow) 32.dp else 0.dp
+                    ) {
+                        DisposableEffect(Unit) {
+                            mounts++
+                            onDispose {}
+                        }
+                        Box(Modifier.size(100.dp).background(Color.Red))
+                    }
+                }
+            }
+            var shadowAlpha = 0f
+            var alpha = 0f
+            fun frame(ms: Long): List<Int> {
+                recomposer.performFrame(1_000_000_000L + ms * 1_000_000L)
+                scene.measureAndLayout()
+                val image = ImageBitmap(300, 300)
+                scene.draw(Canvas(image))
+                val pixels = image.toPixelMap()
+                shadowAlpha = pixels[96, 220].alpha
+                if (side != null) return (0 until 300).filter { pixels[it, 150].alpha > 0.1f }
+                alpha = pixels[150, if (anchorY.value == 250) 210 else 60].alpha
+                return (0 until 300).filter { pixels[150, it].alpha > 0.1f }
+            }
+
+            // Attach the popup layer and draw its first frame without advancing the clock.
+            frame(0)
+            val gap = if (dropdown) 4 else 0
+            val first = frame(0)
+            if (shadow) {
+                frame(125)
+                val entering = shadowAlpha
+                frame(400)
+                val settled = shadowAlpha
+                assertTrue(settled > 0f)
+                assertEquals(if (motion == FlyoutMotion.Popup) settled / 2 else settled, entering, 0.008f)
+                visible.value = false
+                frame(410)
+                frame(420)
+                frame(460)
+                assertEquals(settled / 2, shadowAlpha, 0.008f)
+                frame(530)
+                assertEquals(0f, shadowAlpha)
+                return@withScene
+            }
+            assertEquals(initialHeight, first.size)
+            if (side != null) {
+                val left = side.name.startsWith("Start")
+                val middle = frame(125)
+                val last = frame(400)
+                assertEquals(if (left) (0..99).toList() else (200..299).toList(), last, side.name)
+                if (motion == FlyoutMotion.Menu) {
+                    assertEquals(if (left) 99 else 200, if (left) first.last() else first.first())
+                    assertTrue(middle.size in 51..99)
+                } else {
+                    assertTrue(if (left) middle.last() > 99 else middle.first() < 200)
+                }
+                return@withScene
+            }
+            val early = frame(30)
+            val middle = frame(125)
+            if (motion == FlyoutMotion.Popup) {
+                assertTrue(early.isEmpty())
+                assertEquals(0.506f, alpha, 0.01f)
+                assertTrue(middle.last() in 253..254)
+            } else {
+                assertTrue(middle.size in (initialHeight + 1)..99)
+                if (y == 250) assertEquals(249 - gap, first.last())
+                else assertEquals(40 + gap, first.first())
+            }
+            val last = frame(400)
+            assertEquals(100, last.size)
+            assertEquals(1, mounts)
+            visible.value = false
+            frame(410)
+            frame(420)
+            frame(460)
+            assertEquals(0.52f, alpha, 0.03f)
+            assertTrue(frame(530).isEmpty())
+
+            // Reuse the provider after the anchor changes sides.
+            frame(550)
+            anchorY.value = if (y == 250) 20 else 250
+            visible.value = true
+            frame(600)
+            val reopened = frame(600)
+            assertEquals(2, mounts)
+            assertEquals(initialHeight, reopened.size)
+            if (motion == FlyoutMotion.Popup) {
+                assertTrue(frame(725).first() in 35..36)
+            } else {
+                if (y == 250) assertEquals(40 + gap, reopened.first())
+                else assertEquals(249 - gap, reopened.last())
+                frame(625)
+                visible.value = false
+                frame(630)
+                val interrupted = frame(640)
+                assertTrue(interrupted.size < 100)
+                assertEquals(interrupted, frame(670))
+                assertTrue(frame(750).isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun comboBoxShadowFadesInAfterSplitAndDisappearsWithPopup() = withScene { scene, recomposer ->
+        val visible = mutableStateOf(true)
+        scene.setContent {
+            CompositionLocalProvider(LocalAcrylicPopupEnabled provides false) {
+                // Draw the field content separately so the popup cannot obscure its opacity.
+                Box(Modifier.offset(180.dp, 40.dp).size(20.dp).comboBoxContentOpacity(visible.value).background(Color.Blue))
+                Box(Modifier.offset(0.dp, 40.dp).size(100.dp, 20.dp)) {
+                    ComboBoxPopup(visible.value, 100.dp, 100.dp, hasSelectedItem = true, onDismissRequest = {}) {
+                        Item(selected = true) {
+                            Box(Modifier.size(100.dp, 92.dp).background(Color.Red))
+                        }
+                    }
+                }
+            }
+        }
+        data class Frame(val height: Int, val shadow: Float, val opacity: Float, val field: Float, val edge: Float)
+        fun frame(ms: Long): Frame {
+            recomposer.performFrame(1_000_000_000L + ms * 1_000_000L)
+            scene.measureAndLayout()
+            val image = ImageBitmap(300, 300)
+            scene.draw(Canvas(image))
+            val pixels = image.toPixelMap()
+            val height = (0 until 120).count { pixels[50, it].alpha > 0.2f }
+            val firstRow = (0 until 120).firstOrNull { pixels[50, it].alpha > 0.2f }
+            val edge = firstRow?.let { pixels[2, it].alpha } ?: 0f
+            return Frame(height, pixels[103, 50].alpha, pixels[50, 50].alpha, pixels[190, 50].alpha, edge)
+        }
+        repeat(6) { frame(0) }
+        val initial = frame(0)
+        assertEquals(50, initial.height)
+        assertEquals(1f, initial.edge)
+        assertEquals(0.5f, frame(83).field, 0.01f)
+        assertEquals(0f, initial.shadow)
+        // The two translucent border rows can fall below the pixel threshold.
+        val opening = frame(125)
+        assertTrue(opening.height in 92..94)
+        assertEquals(0f, opening.shadow)
+        val opened = frame(250)
+        assertTrue(opened.height in 98..100)
+        assertEquals(0f, opened.shadow)
+        val fadingIn = frame(300)
+        val settled = frame(750)
+        assertTrue(fadingIn.shadow > 0f && fadingIn.shadow < settled.shadow)
+        assertEquals(1f, fadingIn.opacity)
+        visible.value = false
+        assertEquals(Frame(0, 0f, 0f, 1f, 0f), frame(800))
+        visible.value = true
+        repeat(6) { frame(820) }
+        assertEquals(initial, frame(820))
+        visible.value = false
+        assertEquals(Frame(0, 0f, 0f, 1f, 0f), frame(850))
+    }
+
+    @Test
+    fun tooltipFallsBackAndMirrorsLogicalSides() {
+        fun position(anchor: IntRect, side: TooltipPlacement, direction: LayoutDirection = LayoutDirection.Ltr) =
+            tooltipPosition(anchor, IntSize(300, 200), IntSize(80, 30), direction, side, 20)
+
+        val anchor = IntRect(130, 80, 170, 120)
+        assertEquals(IntOffset(110, 30), position(anchor, TooltipPlacement.Auto))
+        assertEquals(IntOffset(220, 41), position(IntRect(290, 21, 290, 21), TooltipPlacement.Auto))
+        assertEquals(IntOffset(30, 85), position(IntRect(130, 10, 170, 190), TooltipPlacement.Auto))
+        assertEquals(IntOffset(110, 30), position(anchor, TooltipPlacement.Top))
+        assertEquals(IntOffset(110, 140), position(anchor, TooltipPlacement.Bottom))
+        assertEquals(IntOffset(30, 85), position(anchor, TooltipPlacement.Start))
+        assertEquals(IntOffset(190, 85), position(anchor, TooltipPlacement.Start, LayoutDirection.Rtl))
+        assertEquals(IntOffset(220, 41), position(IntRect(290, 21, 290, 21), TooltipPlacement.Top))
+        assertEquals(IntOffset(0, 140), position(IntRect(5, 190, 5, 190), TooltipPlacement.Bottom))
+    }
+
+    @Test
+    fun tooltipFadesAtPointerUntilDismissalCompletes() = withScene { scene, recomposer ->
+        val state = TooltipState(initialIsVisible = true).apply {
+            pointerPosition = Offset(20f, 10f)
+            pointerType = PointerType.Mouse
+        }
+        val provider = TooltipPopupPositionProvider(state, Density(1f), TooltipPlacement.Auto, 0.dp)
+        fun position() = provider.calculatePosition(
+            IntRect(100, 150, 200, 190), IntSize(300, 300), LayoutDirection.Ltr, IntSize(48, 30)
+        )
+        assertEquals(IntOffset(96, 110), position())
+        scene.setContent {
+            CompositionLocalProvider(LocalAcrylicPopupEnabled provides false) {
+                Box(Modifier.offset(100.dp, 150.dp)) {
+                    TooltipBox(state = state, positionProvider = provider, tooltip = {
+                        Box(Modifier.size(30.dp, 16.dp).background(Color.Red))
+                    }) { Box(Modifier.size(100.dp, 40.dp)) }
+                }
+            }
+        }
+        fun alpha(ms: Long): Float {
+            recomposer.performFrame(1_000_000_000L + ms * 1_000_000L)
+            scene.measureAndLayout()
+            val image = ImageBitmap(300, 300)
+            scene.draw(Canvas(image))
+            // BasicTooltipBox clips to the headless platform window (zero size),
+            // so its layer is drawn at (0, 0). Verify placement separately above.
+            return image.toPixelMap()[24, 15].alpha
+        }
+        repeat(6) { alpha(0) }
+        assertEquals(IntOffset(96, 110), position())
+        assertEquals(0.5f, alpha(84), 0.02f)
+        assertEquals(1f, alpha(170))
+        state.pointerPosition = null
+        state.pointerType = null
+        state.dismiss()
+        assertEquals(IntOffset(96, 110), position())
+        repeat(3) { alpha(200) }
+        assertEquals(0.5f, alpha(284), 0.02f)
+        assertEquals(0f, alpha(370))
+    }
+
+    private fun withScene(block: (ComposeScene, FrameRecomposer) -> Unit) {
+        EventQueue.invokeAndWait {
+            registerSkikoComposeImplementation()
+            val recomposer = FrameRecomposer(object : CoroutineDispatcher() {
+                override fun isDispatchNeeded(context: CoroutineContext) = !EventQueue.isDispatchThread()
+                override fun dispatch(context: CoroutineContext, block: Runnable) = EventQueue.invokeLater(block)
+            })
+            val scene = CanvasLayersComposeScene(recomposer, size = IntSize(300, 300))
+            try {
+                block(scene, recomposer)
+            } finally {
+                scene.close()
+                recomposer.close()
+            }
+        }
+    }
+}
