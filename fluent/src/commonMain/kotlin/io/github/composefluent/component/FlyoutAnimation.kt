@@ -14,9 +14,6 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.HorizontalAlignmentLine
-import androidx.compose.ui.layout.VerticalAlignmentLine
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -38,10 +35,6 @@ internal const val FlyoutFadeDuration = 83
 private const val SplitOpenDuration = 250
 // Fade the full-size shadow from rest. Low elevations draw a stroke instead of a shadow.
 private val ComboBoxShadowEasing = CubicBezierEasing(0.25f, 0f, 0.33f, 1f)
-
-// The presenter shrinks inside a popup that always reports its final size.
-internal val MenuFullHeight = HorizontalAlignmentLine(::maxOf)
-internal val MenuFullWidth = VerticalAlignmentLine(::maxOf)
 
 @Composable
 internal fun rememberFlyoutAnimation(
@@ -149,16 +142,6 @@ internal class FlyoutAnimation(
                 else -> 0f
             }
         }
-        if (motion == FlyoutMotion.Popup) return surface
-        if (motion == FlyoutMotion.ComboBox) return surface.splitClip()
-        return surface.layout { measurable, constraints ->
-            val surface = measurable.measure(constraints)
-            val width = surface[MenuFullWidth]
-            val height = surface[MenuFullHeight]
-            layout(width, height) {
-                val y = if (opensUp) height - surface.height else 0
-                surface.place(if (opensLeft) width - surface.width else 0, y)
-            }
-        }
+        return if (motion == FlyoutMotion.ComboBox) surface.splitClip() else surface
     }
 }

@@ -22,19 +22,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.translate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.key.KeyEvent
-import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
@@ -52,6 +57,8 @@ import io.github.composefluent.background.BackgroundSizing
 import io.github.composefluent.background.ElevationDefaults
 import io.github.composefluent.background.elevation
 import io.github.composefluent.background.Layer
+import io.github.composefluent.background.LayerContent
+import io.github.composefluent.background.layer
 import io.github.composefluent.background.InnerBorderShape
 
 /**
@@ -336,23 +343,28 @@ internal fun AcrylicPopupContent(
                     alpha = opacity.value
                 }
             } else Modifier
+            val border = BorderStroke(1.dp, strokeColor)
+            val fill = if (useAcrylic) Color.Transparent else color
+            if (animation?.motion == FlyoutMotion.Menu || animation?.motion == FlyoutMotion.Submenu) {
+                LayerContent(FluentTheme.colors.text.text.primary) {
+                    MenuPresenter(
+                        modifier.then(surfaceModifier), animation, shape, contentPadding,
+                        Modifier.layer(elevation, shape, border, BackgroundSizing.InnerBorderEdge, fill, false),
+                        useAcrylic, content
+                    )
+                }
+                return@AnimatedVisibility
+            }
             val presenter: @Composable (Modifier, Dp) -> Unit = { base, surfaceElevation ->
                 Layer(
                     backgroundSizing = BackgroundSizing.InnerBorderEdge,
-                    border = BorderStroke(1.dp, strokeColor),
+                    border = border,
                     shape = shape,
                     elevation = surfaceElevation,
-                    color = if (useAcrylic) {
-                        Color.Transparent
-                    } else {
-                        color
-                    },
+                    color = fill,
                     modifier = base.then(surfaceModifier)
                 ) {
                     FlyoutContentLayout(
-                        menuAnimation = animation?.takeIf {
-                            it.motion == FlyoutMotion.Menu || it.motion == FlyoutMotion.Submenu
-                        },
                         contentPadding = contentPadding,
                         material = MaterialDefaults.acrylicDefault(),
                         useAcrylic = useAcrylic,
@@ -385,49 +397,83 @@ internal fun AcrylicPopupContent(
 @Composable
 internal fun MaterialContainerScope.FlyoutContentLayout(
     material: Material,
-    menuAnimation: FlyoutAnimation? = null,
     shape: Shape,
     contentPadding: PaddingValues,
     useAcrylic: Boolean = LocalAcrylicPopupEnabled.current,
     content: @Composable () -> Unit
 ) {
-    Layout(
-        content = {
-            val acrylicClip = if (shape is CornerBasedShape) {
-                Modifier.clip(InnerBorderShape(shape, 1.dp))
-            } else {
-                Modifier.padding(1.dp).clip(shape)
-            }
-            Box(
-                modifier = Modifier
-                    .layoutId("placeholder")
-                    .then(acrylicClip)
-                    .materialOverlay(material = material, enabled = { useAcrylic })
-            )
-            Box(modifier = Modifier.padding(contentPadding).layoutId("content")) { content() }
+    val overlay = Modifier.acrylicClip(shape).materialOverlay(material) { useAcrylic }
+    Box(propagateMinConstraints = true) {
+        Spacer(Modifier.matchParentSize().then(overlay))
+        Box(Modifier.padding(contentPadding)) { content() }
+    }
+}
+
+private fun Modifier.acrylicClip(shape: Shape) = if (shape is CornerBasedShape) {
+    clip(InnerBorderShape(shape, 1.dp))
+} else {
+    padding(1.dp).clip(shape)
+}
+
+@OptIn(ExperimentalFluentApi::class)
+@Composable
+private fun MaterialContainerScope.MenuPresenter(
+    modifier: Modifier,
+    animation: FlyoutAnimation,
+    menuShape: Shape,
+    padding: PaddingValues,
+    background: Modifier,
+    useAcrylic: Boolean,
+    content: @Composable () -> Unit
+) {
+    val inner = if (menuShape is CornerBasedShape) InnerBorderShape(menuShape, 1.dp) else menuShape
+    Layout(modifier = modifier, content = {
+        Spacer(background)
+        if (useAcrylic) {
+            Spacer(Modifier.materialOverlay(MaterialDefaults.acrylicDefault()))
         }
-    ) { mesurables, constraints ->
-        val contentPlaceable = mesurables.first { it.layoutId == "content" }.measure(constraints)
-        val fullWidth = contentPlaceable.width
-        val fullHeight = contentPlaceable.height
-        val horizontal = menuAnimation?.horizontal == true
-        val dx = if (horizontal) menuAnimation.hiddenExtent(fullWidth, constraints.minWidth) else 0
-        val dy = if (horizontal) 0 else menuAnimation?.hiddenExtent(fullHeight, constraints.minHeight) ?: 0
-        val width = fullWidth - dx
-        val height = fullHeight - dy
-        val placeholder = mesurables.first { it.layoutId == "placeholder" }.measure(
-            Constraints.fixed(width, height)
-        )
-        val lines: Map<AlignmentLine, Int> = if (menuAnimation == null) emptyMap()
-            else mapOf(MenuFullWidth to fullWidth, MenuFullHeight to fullHeight)
-        layout(width, height, alignmentLines = lines) {
-            placeholder.place(0, 0)
-            contentPlaceable.place(
-                if (menuAnimation?.opensLeft == true) 0 else -dx,
-                if (menuAnimation?.opensUp == true) 0 else -dy
-            )
+        Box(Modifier.padding(padding)) { content() }
+    }) { children, constraints ->
+        val body = children.last().measure(constraints)
+        // Keep the blur source at its final size and position throughout the reveal.
+        val blur = if (useAcrylic) children[1].measure(Constraints.fixed(body.width, body.height)) else null
+        layout(body.width, body.height) {
+            // Only the background needs the animated bounds. Defer its measurement
+            // to placement so the popup and its items keep their final constraints.
+            val horizontal = animation.horizontal
+            val dx = if (horizontal) animation.hiddenExtent(body.width, constraints.minWidth) else 0
+            val dy = if (horizontal) 0 else animation.hiddenExtent(body.height, constraints.minHeight)
+            val width = body.width - dx
+            val height = body.height - dy
+            val x = if (animation.opensLeft) dx else 0
+            val y = if (animation.opensUp) dy else 0
+            children[0].measure(Constraints.fixed(width, height)).place(x, y)
+            val bounds = Size(width.toFloat(), height.toFloat())
+            blur?.placeWithLayer(0, 0) {
+                clip = true
+                this.shape = if (dx == 0 && dy == 0) inner else MenuClip(
+                    inner, bounds, Offset(x.toFloat(), y.toFloat())
+                )
+            }
+            val clipX = dx - x
+            val clipY = dy - y
+            body.placeWithLayer(x - clipX, y - clipY) {
+                clip = true
+                this.shape = if (dx == 0 && dy == 0) menuShape else MenuClip(
+                    menuShape, bounds, Offset(clipX.toFloat(), clipY.toFloat())
+                )
+            }
         }
     }
+}
+
+private class MenuClip(val outer: Shape, val bounds: Size, val offset: Offset) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
+        when (val outline = outer.createOutline(bounds, layoutDirection, density)) {
+            is Outline.Rectangle -> Outline.Rectangle(outline.rect.translate(offset))
+            is Outline.Rounded -> Outline.Rounded(outline.roundRect.translate(offset))
+            is Outline.Generic -> Outline.Generic(Path().apply { addPath(outline.path, offset) })
+        }
 }
 
 @OptIn(ExperimentalFluentApi::class)

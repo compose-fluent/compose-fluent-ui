@@ -142,30 +142,29 @@ fun Layer(
     elevation: Dp = 0.dp,
     content: @Composable () -> Unit
 ) {
-    ProvideTextStyle(FluentTheme.typography.body.copy(color = contentColor)) {
-        CompositionLocalProvider(
-            LocalContentColor provides contentColor,
-            LocalContentAlpha provides contentColor.alpha
+    LayerContent(contentColor) {
+        Box(
+            modifier = modifier.layer(elevation, shape, border, backgroundSizing, color, clipContent),
+            propagateMinConstraints = true
         ) {
-            Box(
-                modifier = modifier.layer(
-                    elevation,
-                    shape,
-                    border,
-                    backgroundSizing,
-                    color,
-                    clipContent
-                ),
-                propagateMinConstraints = true
-            ) {
-                content()
-            }
+            content()
         }
     }
 }
 
 @Composable
-private fun Modifier.layer(
+internal fun LayerContent(contentColor: Color, content: @Composable () -> Unit) {
+    ProvideTextStyle(FluentTheme.typography.body.copy(color = contentColor)) {
+        CompositionLocalProvider(
+            LocalContentColor provides contentColor,
+            LocalContentAlpha provides contentColor.alpha,
+            content = content
+        )
+    }
+}
+
+@Composable
+internal fun Modifier.layer(
     elevation: Dp,
     shape: Shape,
     border: BorderStroke?,
