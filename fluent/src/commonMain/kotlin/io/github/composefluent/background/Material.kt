@@ -201,7 +201,7 @@ data class Material(
  */
 object MaterialDefaults {
 
-    private const val acrylicNoiseFactor = 0.02f
+    internal const val acrylicNoiseFactor = 0.02f
 
     private val acrylicBlurRadius = 60.dp
 
@@ -484,14 +484,16 @@ object MaterialDefaults {
         darkTintOpacity: Float,
         darkLuminosityOpacity: Float,
     ): Material {
+        val noise = if (noiseFactor > 0f) acrylicNoise() else null
         val tintColor = containerColor.copy(if (isDark) darkTintOpacity else lightTintOpacity)
         return Material(
             style = HazeBlurStyle {
                 blurRadius(blurRadius)
-                noiseFactor(noiseFactor)
+                noiseFactor(if (noise == null) noiseFactor else 0f)
                 backgroundColor(backgroundColor)
                 colorEffects(
-                    listOf(
+                    listOfNotNull(
+                        noise,
                         HazeColorEffect.tint(
                             color = tintColor,
                             blendMode = BlendMode.Hardlight,
@@ -512,5 +514,7 @@ object MaterialDefaults {
         return Color(color).copy(alpha = alpha)
     }
 }
+
+internal expect fun acrylicNoise(): HazeColorEffect?
 
 internal expect fun supportMaterial(): Boolean

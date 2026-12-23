@@ -430,7 +430,8 @@ private fun MaterialContainerScope.MenuPresenter(
     Layout(modifier = modifier, content = {
         Spacer(background)
         if (useAcrylic) {
-            Spacer(Modifier.materialOverlay(MaterialDefaults.acrylicDefault()))
+            // Keep the material recording separate from the animated outer clip.
+            Spacer(Modifier.graphicsLayer().materialOverlay(MaterialDefaults.acrylicDefault()))
         }
         Box(Modifier.padding(padding)) { content() }
     }) { children, constraints ->
@@ -450,6 +451,10 @@ private fun MaterialContainerScope.MenuPresenter(
             children[0].measure(Constraints.fixed(width, height)).place(x, y)
             val bounds = Size(width.toFloat(), height.toFloat())
             blur?.placeWithLayer(0, 0) {
+                if (width == 0 || height == 0) {
+                    alpha = 0f
+                    return@placeWithLayer
+                }
                 clip = true
                 this.shape = if (dx == 0 && dy == 0) inner else MenuClip(
                     inner, bounds, Offset(x.toFloat(), y.toFloat())
@@ -467,7 +472,7 @@ private fun MaterialContainerScope.MenuPresenter(
     }
 }
 
-private class MenuClip(val outer: Shape, val bounds: Size, val offset: Offset) : Shape {
+private data class MenuClip(val outer: Shape, val bounds: Size, val offset: Offset) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
         when (val outline = outer.createOutline(bounds, layoutDirection, density)) {
             is Outline.Rectangle -> Outline.Rectangle(outline.rect.translate(offset))
