@@ -118,6 +118,8 @@ internal fun Modifier.platformElevation(
             ambientPaint.isAntiAlias = false
             ambientPaint.applyShadowMaskFilter(ambientBlurRadius)
             val borderWidthPx = borderWidth.toPx()
+            val spotOffset = elevation.toPx() * 0.25f
+            val ambientOffset = 2.dp.toPx()
             val path = Path().apply {
                 addOutline(
                     shape.createOutline(
@@ -128,22 +130,17 @@ internal fun Modifier.platformElevation(
                 )
             }
             onDrawWithContent {
-                val offsetY = elevation.toPx() * 0.25f
                 withTransform({
                     translate(left = borderWidthPx, top = borderWidthPx)
                     clipPath(path = path, clipOp = ClipOp.Difference)
-                    translate(left = 0f, top = offsetY)
                 }) {
-                    drawContext.canvas.drawPath(path, spotPaint)
-                }
-
-                if (elevation.value > 32f) {
-                    // ambient shadow
-                    withTransform({
-                        translate(left = 0.5f * borderWidthPx, top = 0.5f * borderWidthPx)
-                        clipPath(path = path, clipOp = ClipOp.Difference)
-                    }) {
-                        drawContext.canvas.drawPath(path, ambientPaint)
+                    withTransform({ translate(top = spotOffset) }) {
+                        drawContext.canvas.drawPath(path, spotPaint)
+                    }
+                    if (elevation.value > 32f) {
+                        withTransform({ translate(top = ambientOffset) }) {
+                            drawContext.canvas.drawPath(path, ambientPaint)
+                        }
                     }
                 }
                 drawContent()

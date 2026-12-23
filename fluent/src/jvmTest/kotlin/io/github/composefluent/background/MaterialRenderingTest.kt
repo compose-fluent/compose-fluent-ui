@@ -1,0 +1,110 @@
+package io.github.composefluent.background
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.HazePerformanceMode
+import dev.chrisbanes.haze.LocalHazePerformanceMode
+import io.github.composefluent.ExperimentalFluentApi
+import io.github.composefluent.component.withScene
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+@OptIn(InternalComposeUiApi::class, ExperimentalFluentApi::class)
+class MaterialRenderingTest {
+    @Test
+    fun micaKeepsTiledGrainAboveFullLuminosity() = withScene { scene, recomposer ->
+        scene.setContent {
+            // At full resolution the 256px source tile should repeat every 256 output pixels.
+            CompositionLocalProvider(LocalHazePerformanceMode provides HazePerformanceMode.Quality) {
+                Mica(background = { Box(Modifier.fillMaxSize().background(Color.Gray)) }) {}
+            }
+        }
+        val image = ImageBitmap(300, 300)
+        repeat(3) {
+            recomposer.performFrame(1_000_000_000L + it * 16_000_000L)
+            scene.draw(Canvas(image))
+        }
+        val pixels = image.toPixelMap()
+        val samples = (0..43).map { x ->
+            val pixel = pixels[x, 150]
+            assertEquals(243f / 255, pixel.red, 0.025f)
+            assertEquals(pixel, pixels[x + 256, 150])
+            pixel.red
+        }
+        assertTrue(samples.distinct().size > 1)
+    }
+
+    @Test
+    fun grayTintPreservesBackdropLuminosityAndShowsGrain() = withScene { scene, recomposer ->
+        val material = MaterialDefaults.customAcrylic(
+            tint = Color.Gray,
+            isDark = false,
+            lightTintOpacity = 1f,
+            lightLuminosityOpacity = 0f
+        )
+        scene.setContent {
+            MaterialContainer {
+                Box(Modifier.fillMaxSize().behindMaterial().background(Color.Red))
+                Box(Modifier.fillMaxSize().materialOverlay(material))
+            }
+        }
+        val image = ImageBitmap(300, 300)
+        repeat(3) {
+            recomposer.performFrame(1_000_000_000L + it * 16_000_000L)
+            scene.draw(Canvas(image))
+        }
+        val pixels = image.toPixelMap()
+        // Color blending a neutral tint over red preserves red's luminosity (0.30).
+        val samples = (100..200).map { x ->
+            val pixel = pixels[x, 150]
+            assertEquals(0.30f, pixel.red, 0.03f)
+            assertEquals(pixel.red, pixel.green, 0.01f)
+            assertEquals(pixel.red, pixel.blue, 0.01f)
+            pixel.red
+        }
+        assertTrue(samples.distinct().size > 1)
+    }
+
+    @Test
+    fun highElevationUsesSameOutlineWithIndependentOffsets() = withScene { scene, recomposer ->
+        scene.setContent {
+            Box(Modifier.offset(100.dp, 100.dp).size(100.dp)
+                .platformElevation(40.dp, RectangleShape, isDarkTheme = false))
+        }
+        val image = ImageBitmap(300, 300)
+        recomposer.performFrame(1_000_000_000L)
+        scene.draw(Canvas(image))
+        val actual = image.toPixelMap()
+        val expected = ImageBitmap(300, 300)
+        val canvas = Canvas(expected)
+        fun shadow(offset: Float, radius: Float, opacity: Float) {
+            canvas.drawRect(Rect(101f, 101f + offset, 199f, 199f + offset), Paint().apply {
+                color = Color.Black.copy(alpha = opacity)
+                isAntiAlias = false
+                applyShadowMaskFilter(radius)
+            })
+        }
+        shadow(10f, 20f, 0.19f)
+        shadow(2f, 6.68f, 0.15f)
+        val reference = expected.toPixelMap()
+        for (y in listOf(97, 99, 200, 202, 205)) {
+            assertEquals(reference[150, y].alpha, actual[150, y].alpha, 0.01f, "y=$y")
+        }
+        assertEquals(0f, actual[150, 150].alpha)
+    }
+}

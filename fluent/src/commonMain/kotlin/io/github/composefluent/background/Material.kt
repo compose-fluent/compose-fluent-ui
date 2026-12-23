@@ -8,8 +8,15 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
@@ -22,6 +29,7 @@ import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
+import kotlin.io.encoding.Base64
 
 /**
  * Applies a [Material] effect to the content.
@@ -200,8 +208,6 @@ data class Material(
  * are designed to match the Fluent Design System's material styles.
  */
 object MaterialDefaults {
-
-    internal const val acrylicNoiseFactor = 0.02f
 
     private val acrylicBlurRadius = 60.dp
 
@@ -447,7 +453,6 @@ object MaterialDefaults {
         darkTintOpacity = darkTintOpacity,
         darkLuminosityOpacity = darkLuminosityOpacity,
         blurRadius = acrylicBlurRadius,
-        noiseFactor = acrylicNoiseFactor,
     )
 
     @ReadOnlyComposable
@@ -469,7 +474,6 @@ object MaterialDefaults {
         darkTintOpacity = darkTintOpacity,
         darkLuminosityOpacity = darkLuminosityOpacity,
         blurRadius = micaBlurRadius,
-        noiseFactor = 0f,
     )
 
     private fun material(
@@ -478,30 +482,29 @@ object MaterialDefaults {
         fallbackColor: Color = containerColor,
         backgroundColor: Color = fallbackColor,
         blurRadius: Dp,
-        noiseFactor: Float,
         lightTintOpacity: Float,
         lightLuminosityOpacity: Float,
         darkTintOpacity: Float,
         darkLuminosityOpacity: Float,
     ): Material {
-        val noise = if (noiseFactor > 0f) acrylicNoise() else null
         val tintColor = containerColor.copy(if (isDark) darkTintOpacity else lightTintOpacity)
         return Material(
             style = HazeBlurStyle {
                 blurRadius(blurRadius)
-                noiseFactor(if (noise == null) noiseFactor else 0f)
+                noiseFactor(0f)
                 backgroundColor(backgroundColor)
+                // Haze composites in list order, from the blurred backdrop towards the viewer.
                 colorEffects(
-                    listOfNotNull(
-                        noise,
-                        HazeColorEffect.tint(
-                            color = tintColor,
-                            blendMode = BlendMode.Hardlight,
-                        ),
+                    listOf(
                         HazeColorEffect.tint(
                             color = containerColor.copy(if (isDark) darkLuminosityOpacity else lightLuminosityOpacity),
                             blendMode = BlendMode.Luminosity,
-                        )
+                        ),
+                        HazeColorEffect.tint(
+                            color = tintColor,
+                            blendMode = BlendMode.Color,
+                        ),
+                        materialNoise
                     )
                 )
                 fallbackColorEffect(HazeColorEffect.tint(fallbackColor))
@@ -515,6 +518,17 @@ object MaterialDefaults {
     }
 }
 
-internal expect fun acrylicNoise(): HazeColorEffect?
+internal expect fun decodeNoiseImage(bytes: ByteArray): ImageBitmap
+
+// Bake opacity into a single tile so the brush can be shared across sizes and themes.
+private val materialNoise by lazy {
+    val image = decodeNoiseImage(Base64.decode(noisePngBase64))
+    val tile = ImageBitmap(image.width, image.height)
+    Canvas(tile).drawImage(image, Offset.Zero, Paint().apply { alpha = 0.02f })
+    HazeColorEffect.tint(
+        ShaderBrush(ImageShader(tile, TileMode.Repeated, TileMode.Repeated)),
+        BlendMode.SrcOver
+    )
+}
 
 internal expect fun supportMaterial(): Boolean
