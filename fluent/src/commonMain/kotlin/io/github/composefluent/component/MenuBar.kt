@@ -22,7 +22,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.layout.overflow.OverflowRow
@@ -191,14 +190,11 @@ fun OverflowMenuBarItemScope.MenuBarItem(
                         }
                     }
                 )
-                val paddingTop = with(LocalDensity.current) { flyoutPopPaddingFixShadowRender.roundToPx() }
                 MenuFlyout(
                     visible = containerScope.isFlyoutVisible,
                     onDismissRequest = { containerScope.isFlyoutVisible = false },
                     positionProvider = rememberSubMenuFlyoutPositionProvider(),
-                    enterPlacementAnimation = {
-                        defaultMenuFlyoutEnterPlacementAnimation(it, paddingTop)
-                    },
+                    isSubmenu = true,
                     content = { items(containerScope) }
                 )
 

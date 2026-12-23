@@ -1,8 +1,7 @@
 package io.github.composefluent.component
 
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.Orientation
@@ -46,7 +45,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -54,7 +52,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.Layout
@@ -77,17 +75,12 @@ import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.LocalCompactMode
 import io.github.composefluent.ProvideTextStyle
-import io.github.composefluent.animation.FluentDuration
-import io.github.composefluent.animation.FluentEasing
 import io.github.composefluent.background.BackgroundSizing
-import io.github.composefluent.background.ElevationDefaults
 import io.github.composefluent.scheme.PentaVisualScheme
 import io.github.composefluent.scheme.VisualState
 import io.github.composefluent.scheme.VisualStateScheme
 import io.github.composefluent.scheme.collectVisualState
 import io.github.composefluent.scheme.map
-import kotlin.math.abs
-import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -294,6 +287,7 @@ fun <T> ComboBox(
         interaction = interaction,
         field = { colors, interaction ->
             ComboBoxField(
+                expanded = open,
                 placeholder = placeholder,
                 colors = colors,
                 selected = selected,
@@ -313,6 +307,7 @@ fun <T> ComboBox(
 
 @Composable
 private fun <T> ComboBoxField(
+    expanded: Boolean,
     placeholder: (@Composable () -> Unit)?,
     colors: ComboBoxColors,
     colorScheme: VisualStateScheme<ComboBoxColors>,
@@ -344,7 +339,10 @@ private fun <T> ComboBoxField(
         disabled = disabled,
         contentArrangement = Arrangement.SpaceBetween
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.comboBoxContentOpacity(expanded),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             if (selected != null) {
                 content(selected, items[selected])
             } else {
@@ -357,6 +355,18 @@ private fun <T> ComboBoxField(
             }
         }
     }
+}
+
+// The closed ContentPresenter cross-fades with the popup. The glyph and the
+// editable TextBox are separate template parts and keep their own opacity.
+@Composable
+internal fun Modifier.comboBoxContentOpacity(expanded: Boolean): Modifier {
+    if (!expanded) return this
+    val opacity = remember { Animatable(1f) }
+    LaunchedEffect(Unit) {
+        opacity.animateTo(0.5f, tween(FlyoutFadeDuration, easing = LinearEasing))
+    }
+    return graphicsLayer { alpha = opacity.value }
 }
 
 @Composable
@@ -552,100 +562,30 @@ internal fun comboBoxPopupVerticalRange(
     return windowPadding..(availablePosition - windowPadding)
 }
 
-private enum class ComboBoxPopupReveal {
-    Centered,
-    Directional
+@Stable
+internal abstract class ComboBoxPositionProvider(density: Density) : FlyoutPositionProvider(density) {
+    var revealOriginY by mutableIntStateOf(0)
+        protected set
 }
 
 @Composable
 private fun ComboBoxPopupSurface(
-    expanded: Boolean,
-    positionProvider: FlyoutPositionProvider,
+    positionProvider: ComboBoxPositionProvider,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     shape: Shape = FluentTheme.shapes.overlay,
-    contentPadding: PaddingValues = PaddingValues(vertical = ComboBoxPopupContentPadding),
-    initialElevation: Dp = 1.dp,
-    reveal: ComboBoxPopupReveal = ComboBoxPopupReveal.Centered,
-    revealOriginY: () -> Int = { 0 },
-    opensUpward: () -> Boolean = { false },
     content: @Composable () -> Unit
 ) {
-    if (!expanded) return
-
-    val revealProgress = remember(positionProvider) { Animatable(0f) }
-    val shadowElevationProgress = remember(positionProvider) { Animatable(0f) }
-
-    LaunchedEffect(positionProvider.applyAnimation) {
-        if (positionProvider.applyAnimation) {
-            revealProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = FluentDuration.ShortDuration,
-                    easing = FluentEasing.FastInvokeEasing
-                )
-            )
-            shadowElevationProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = FluentDuration.LongDuration,
-                    easing = FluentEasing.PointToPointEasing
-                )
-            )
-        }
-    }
-
     BasicFlyout(
         visible = true,
+        motion = FlyoutMotion.ComboBox,
         onDismissRequest = onDismissRequest,
-        modifier = modifier.drawWithContent {
-            val progress = revealProgress.value
-            if (progress < 1f) {
-                when (reveal) {
-                    ComboBoxPopupReveal.Centered -> {
-                        val origin = revealOriginY().toFloat().coerceIn(0f, size.height)
-                        val offsetFromCenter = abs(origin - size.height / 2f)
-                        val initialHalfHeight = max(size.height / 4f, offsetFromCenter)
-                        val finalHalfHeight = max(origin, size.height - origin)
-                        val halfHeight = initialHalfHeight +
-                            (finalHalfHeight - initialHalfHeight) * progress
-                        clipRect(
-                            left = -size.width,
-                            top = (origin - halfHeight).coerceAtLeast(0f),
-                            right = size.width * 2f,
-                            bottom = (origin + halfHeight).coerceAtMost(size.height)
-                        ) {
-                            this@drawWithContent.drawContent()
-                        }
-                    }
-
-                    ComboBoxPopupReveal.Directional -> {
-                        val top = if (opensUpward()) size.height * (1f - progress) else 0f
-                        val bottom = if (opensUpward()) size.height else size.height * progress
-                        clipRect(
-                            left = -size.width,
-                            top = top,
-                            right = size.width * 2f,
-                            bottom = bottom
-                        ) {
-                            this@drawWithContent.drawContent()
-                        }
-                    }
-                }
-            } else {
-                drawContent()
-            }
-        },
-        enterPlacementAnimation = { EnterTransition.None },
-        exitTransition = ExitTransition.None,
+        modifier = modifier,
         shape = shape,
-        contentPadding = contentPadding,
+        contentPadding = PaddingValues(vertical = ComboBoxPopupContentPadding),
         positionProvider = positionProvider,
-        elevation = initialElevation +
-            (ElevationDefaults.flyout - initialElevation) * shadowElevationProgress.value
-    ) {
-        content()
-    }
+        content = content
+    )
 }
 
 @Composable
@@ -662,7 +602,7 @@ internal fun ComboBoxPopup(
 
     val density = LocalDensity.current
     val scrollState = rememberScrollState()
-    val positionProvider = remember(density, scrollState, hasSelectedItem) {
+    val positionProvider = remember(density, scrollState) {
         ComboBoxPopupPositionProvider(
             density = density,
             scrollState = scrollState,
@@ -688,11 +628,9 @@ internal fun ComboBoxPopup(
     }
 
     ComboBoxPopupSurface(
-        expanded = expanded,
         positionProvider = positionProvider,
         onDismissRequest = onDismissRequest,
-        modifier = modifier,
-        revealOriginY = { positionProvider.revealOriginY }
+        modifier = modifier
     ) {
         Column(
             modifier = Modifier
@@ -747,12 +685,9 @@ private class ComboBoxPopupPositionProvider(
     density: Density,
     private val scrollState: ScrollState,
     private val hasSelectedItem: Boolean
-) : FlyoutPositionProvider(density) {
+) : ComboBoxPositionProvider(density) {
     private val contentPadding = with(density) { ComboBoxPopupContentPadding.roundToPx() }
     private val windowPadding = with(density) { flyoutDefaultPadding.roundToPx() }
-
-    var revealOriginY by mutableIntStateOf(0)
-        private set
 
     var requestedScrollDelta by mutableIntStateOf(0)
         private set
@@ -934,6 +869,7 @@ fun <T> LazyComboBox(
         },
         field = { colors, interaction ->
             ComboBoxField(
+                expanded = expanded,
                 placeholder = placeholder,
                 colors = colors,
                 selected = selected,
@@ -972,11 +908,11 @@ internal fun <T> LazyComboBoxPopup(
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
     val minWidthPx = with(density) { minWidth.roundToPx() }
     var popupWidthPx by remember(minWidthPx) { mutableIntStateOf(minWidthPx) }
-    val positionProvider = remember(density, listState, selectedIndex) {
+    val positionProvider = remember(density, listState) {
         LazyComboBoxPopupPositionProvider(density, listState, selectedIndex)
     }
 
-    LaunchedEffect(selectedIndex, listState) {
+    LaunchedEffect(positionProvider) {
         val index = selectedIndex ?: run {
             positionProvider.initialListPositioned = true
             return@LaunchedEffect
@@ -1002,11 +938,9 @@ internal fun <T> LazyComboBoxPopup(
     }
 
     ComboBoxPopupSurface(
-        expanded = expanded,
         positionProvider = positionProvider,
         onDismissRequest = onDismissRequest,
-        modifier = modifier,
-        revealOriginY = { positionProvider.revealOriginY }
+        modifier = modifier
     ) {
         LazyComboBoxItems(
             items = items,
@@ -1095,12 +1029,9 @@ private class LazyComboBoxPopupPositionProvider(
     density: Density,
     private val listState: LazyListState,
     private val selectedIndex: Int?
-) : FlyoutPositionProvider(density) {
+) : ComboBoxPositionProvider(density) {
     private val contentPadding = with(density) { ComboBoxPopupContentPadding.roundToPx() }
     private val windowPadding = with(density) { flyoutDefaultPadding.roundToPx() }
-
-    var revealOriginY by mutableIntStateOf(0)
-        private set
 
     var requestedScrollDelta by mutableIntStateOf(0)
         private set
@@ -1640,26 +1571,20 @@ internal fun EditableComboBoxPopup(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
+    if (!expanded) return
     ComboBoxPopupSurface(
-        expanded = expanded,
         positionProvider = positionProvider,
         onDismissRequest = onDismissRequest,
         modifier = modifier,
-        shape = AutoSuggestBoxDefaults.suggestFlyoutShape(positionProvider.targetPlacement),
-        initialElevation = 0.dp,
-        reveal = ComboBoxPopupReveal.Directional,
-        opensUpward = { positionProvider.opensUpward }
+        shape = AutoSuggestBoxDefaults.suggestFlyoutShape(positionProvider.targetPlacement)
     ) { content() }
 }
 
 @Stable
 internal class EditableComboBoxPopupPositionProvider(
     density: Density
-) : FlyoutPositionProvider(density) {
+) : ComboBoxPositionProvider(density) {
     private val windowPadding = with(density) { flyoutDefaultPadding.roundToPx() }
-
-    val opensUpward: Boolean
-        get() = targetPlacement == FlyoutPlacement.TopAlignedStart
 
     override fun calculatePosition(
         anchorBounds: IntRect,
@@ -1679,6 +1604,7 @@ internal class EditableComboBoxPopupPositionProvider(
         val idealY = if (placeBelow) anchorBounds.bottom else anchorBounds.top - popupContentSize.height
         val popupY = idealY.coerceIn(minY, maxY)
 
+        revealOriginY = anchorBounds.center.y - popupY
         targetPlacement = if (placeBelow) {
             FlyoutPlacement.BottomAlignedStart
         } else {

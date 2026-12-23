@@ -50,6 +50,8 @@ open class FlyoutPositionProvider(
     private val adaptivePlacement: Boolean = false,
 ) : PopupPositionProvider {
 
+    internal val isAutoPlacement get() = initialPlacement == FlyoutPlacement.Auto
+
     var applyAnimation by mutableStateOf(false)
         protected set
 
@@ -235,7 +237,7 @@ open class FlyoutPositionProvider(
         with(density) {
             val hasVertical = when (verticalPlacement) {
                 VerticalPlacement.Top -> popupContentSize.height + paddingToAnchor.calculateTopPadding()
-                    .toPx() >= anchorBounds.top
+                    .toPx() <= anchorBounds.top
 
                 VerticalPlacement.AlignedTop -> windowSize.height >= anchorBounds.top + paddingToAnchor.calculateTopPadding()
                     .toPx() + popupContentSize.height
@@ -385,34 +387,13 @@ open class FlyoutPositionProvider(
         popupContentSize: Size
     ): HorizontalPlacement {
         with(density) {
-            val isLRT = layoutDirection == LayoutDirection.Ltr
-            val halfContentWidth = popupContentSize.width / 2f
-            val center = anchorBounds.center
-            val hasLeftSpace =
-                center.x >= halfContentWidth + paddingToAnchor.calculateLeftPadding(layoutDirection)
-                    .toPx()
-            val hasRightSpace =
-                windowSize.width - center.x >= halfContentWidth + paddingToAnchor.calculateRightPadding(
-                    layoutDirection
-                ).toPx()
-
+            val left = anchorBounds.left - paddingToAnchor.calculateLeftPadding(layoutDirection).toPx()
+            val right = windowSize.width - anchorBounds.right - paddingToAnchor.calculateRightPadding(layoutDirection).toPx()
+            val (start, end) = if (layoutDirection == LayoutDirection.Ltr) left to right else right to left
             return when {
-                hasRightSpace -> {
-                    if (isLRT) {
-                        HorizontalPlacement.End
-                    } else {
-                        HorizontalPlacement.Start
-                    }
-                }
-
-                hasLeftSpace -> {
-                    if (isLRT) {
-                        HorizontalPlacement.Start
-                    } else {
-                        HorizontalPlacement.End
-                    }
-                }
-
+                end >= popupContentSize.width -> HorizontalPlacement.End
+                start >= popupContentSize.width -> HorizontalPlacement.Start
+                start > end -> HorizontalPlacement.Start
                 else -> HorizontalPlacement.End
             }
         }
