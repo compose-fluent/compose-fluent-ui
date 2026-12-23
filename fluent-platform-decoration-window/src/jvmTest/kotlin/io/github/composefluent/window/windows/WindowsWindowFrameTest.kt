@@ -69,7 +69,7 @@ class WindowsWindowFrameTest {
                 WindowsMenuDefaults(darkMode = true) {
                     Column(Modifier.width(IntrinsicSize.Max).padding(vertical = 3.dp)) {
                         WindowsMenuItem("Edit", enabled = false) { error("Disabled item was invoked") }
-                        Separator()
+                        WindowsMenuSeparator()
                         WindowsMenuItem("Pin", checked = true, shortcut = "Ctrl+P", isDefault = true) { clicks++ }
                     }
                 }

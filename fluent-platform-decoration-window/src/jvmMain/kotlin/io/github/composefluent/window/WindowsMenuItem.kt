@@ -52,7 +52,7 @@ internal fun WindowsMenuDefaults(darkMode: Boolean, content: @Composable () -> U
 }
 
 /**
- * A menu row matching the Windows caption menu. Place rows and [Separator] in a
+ * A menu row matching the Windows caption menu. Place rows and [WindowsMenuSeparator] in a
  * `Column(Modifier.width(IntrinsicSize.Max).padding(vertical = 3.dp))` inside [WindowsContextMenu].
  *
  * [shortcut] is a display hint. [isDefault] emphasizes the label and shortcut.
@@ -125,7 +125,7 @@ fun WindowsMenuItem(
 /** A full-width divider between groups of [WindowsMenuItem] rows in a [WindowsContextMenu]. */
 @ExperimentalWindowApi
 @Composable
-fun Separator(modifier: Modifier = Modifier) {
+fun WindowsMenuSeparator(modifier: Modifier = Modifier) {
     Spacer(modifier.fillMaxWidth().height(WindowsMenuStyle.line)
         .background(WindowsMenuStyle.separator(LocalWindowsMenuDarkMode.current)))
 }

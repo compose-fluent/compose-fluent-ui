@@ -148,14 +148,14 @@ fun FileActions(onOpen: () -> Unit) {
                 expanded = false
                 onOpen()
             }
-            Separator()
+            WindowsMenuSeparator()
             WindowsMenuItem("Cancel") { expanded = false }
         }
     }
 }
 ```
 
-Use `WindowsMenuItem` and `Separator` to match the Windows caption menu.
+Use `WindowsMenuItem` and `WindowsMenuSeparator` to match the Windows caption menu.
 They can share a column with custom content. The app handles the shortcut
 binding and updates the checked state. A fixed column width also works.
 
