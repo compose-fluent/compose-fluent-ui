@@ -8,6 +8,11 @@ import androidx.compose.ui.unit.IntRect
 import io.github.composefluent.window.CaptionHitTest
 import io.github.composefluent.window.NativeWindow
 import java.awt.EventQueue
+import java.util.concurrent.ConcurrentHashMap
+
+internal fun interface WindowPopupInput {
+    fun pointer(x: Int, y: Int, action: Int)
+}
 
 internal class WindowCallbacks(
     private val owner: LayoutHitTestOwner,
@@ -43,6 +48,9 @@ internal class WindowCallbacks(
     }
 
     var menu by mutableStateOf<WindowMenuRequest?>(null)
+    // The HWND thread queues input for the exact menu that received it. A disposed
+    // or reopened menu must never consume a press from a previous instance.
+    val menuTargets = ConcurrentHashMap<Long, WindowPopupInput>()
 
     fun windowMenu(screen: IntArray, keyboard: Boolean, labels: Array<String>, enabled: Int): Boolean {
         if (labels.size != WindowCommand.entries.size || caption.isEmpty) return false
@@ -51,9 +59,9 @@ internal class WindowCallbacks(
         return true
     }
 
-    fun menuPointer(x: Int, y: Int, action: Int) {
-        val request = menu ?: return
-        EventQueue.invokeLater { if (menu === request) request.state?.pointer(x, y, action) }
+    fun menuPointer(id: Long, x: Int, y: Int, action: Int) {
+        val target = menuTargets[id] ?: return
+        EventQueue.invokeLater { if (menuTargets[id] === target) target.pointer(x, y, action) }
     }
 
     @JvmField @Volatile var rtl = false
@@ -101,7 +109,7 @@ internal class WindowCallbacks(
 
     fun hitTest(x: Int, y: Int): Int {
         val point = Offset(x.toFloat(), y.toFloat())
-        if (menu != null) return HTCLIENT
+        if (menu != null || menuTargets.isNotEmpty()) return HTCLIENT
         val height = fullScreenHeight
         if (height > 0) {
             overlay.move(point.y, height)

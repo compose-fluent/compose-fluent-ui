@@ -50,12 +50,18 @@ class WindowFrameTest {
                 val handle = frame.windowHandle
                 assertTrue(NativeWindow.install(handle, callbacks))
                 assertFalse(NativeWindow.install(handle, callbacks))
+                val origin = assertNotNull(NativeWindow.popupScreenInfo(handle, 0, 0))
+                val anchor = assertNotNull(NativeWindow.popupScreenInfo(handle, 123, 45))
+                assertEquals(123, anchor[0] - origin[0])
+                assertEquals(45, anchor[1] - origin[1])
+                assertTrue(anchor[3] < anchor[5] && anchor[4] < anchor[6])
                 val supported = NativeWindow.setBackdrop(handle, WindowsBackdrop.Mica.nativeType, false)
                 for (material in listOf(WindowsBackdrop.MicaAlt, WindowsBackdrop.Acrylic)) {
                     assertEquals(supported, NativeWindow.setBackdrop(handle, material.nativeType, true))
                 }
                 assertFalse(NativeWindow.setBackdrop(handle, WindowsBackdrop.None.nativeType, false))
                 NativeWindow.uninstall(handle)
+                assertEquals(null, NativeWindow.popupScreenInfo(handle, 0, 0))
                 assertFalse(NativeWindow.setBackdrop(handle, WindowsBackdrop.Mica.nativeType, false))
                 assertTrue(NativeWindow.install(handle, callbacks))
             } finally {

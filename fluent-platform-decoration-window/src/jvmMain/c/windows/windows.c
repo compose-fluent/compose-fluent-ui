@@ -8,8 +8,7 @@
 static const WCHAR property[] = L"ComposeFluent.Window";
 static const WCHAR fullScreenProperty[] = L"ComposeFluent.FullScreen";
 static UINT detachMessage;
-static UINT tooltipMessage;
-static UINT menuInputMessage;
+static UINT popupMessage;
 static JavaVM *vm;
 
 enum HitRect { Caption, Controls, Minimize, Maximize, CloseButton, RectCount };
@@ -22,6 +21,7 @@ typedef struct {
     BOOL forwarded;
 } CaptionHits;
 
+typedef struct WindowPopup WindowPopup;
 typedef struct {
     HWND frame;
     WNDPROC previous;
@@ -30,14 +30,13 @@ typedef struct {
     jfieldID rtl, hitRevision;
     jmethodID hitGeometry;
     CaptionHits hits;
-    BOOL menuOpen;
+    unsigned menuCount;
     int button, state, pressed;
     BOOL tracking, snapFlyout;
     LONG originalCaptionStyle;
     BOOL backdropActive;
     HWND skiaCanvas;
-    HWND tooltip;
-    HWND menuPopup;
+    WindowPopup *popups;
     BOOL popupDeviceOwner;
     HWND menuFocus;
     HIMC menuInput;
@@ -48,9 +47,8 @@ typedef struct {
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *java, void *reserved) {
     vm = java;
     detachMessage = RegisterWindowMessageW(L"ComposeFluent.DetachWindow");
-    tooltipMessage = RegisterWindowMessageW(L"ComposeFluent.CaptionTooltip");
-    menuInputMessage = RegisterWindowMessageW(L"ComposeFluent.MenuInput");
-    return detachMessage && tooltipMessage && menuInputMessage ? JNI_VERSION_1_8 : JNI_ERR;
+    popupMessage = RegisterWindowMessageW(L"ComposeFluent.WindowPopup");
+    return detachMessage && popupMessage ? JNI_VERSION_1_8 : JNI_ERR;
 }
 
 // AWT owns the window thread and already attaches it to the JVM.
@@ -101,7 +99,7 @@ static int hitTest(Decoration *d, LPARAM position) {
     if (!env || !d->callbacks) return HTCLIENT;
     // Resize grips are frame-relative, Compose hit regions are canvas-relative.
     Decoration *frame = GetPropW(d->frame, property);
-    if (!frame || !frame->callbacks || frame->menuOpen) return HTCLIENT;
+    if (!frame || !frame->callbacks || frame->menuCount) return HTCLIENT;
     if (frame->skiaCanvas) MapWindowPoints(d->frame, frame->skiaCanvas, &p, 1);
     // Fullscreen also observes the one-pixel edge and pointer departure.
     // Keep those transitions, custom policies and Auto hit testing in Kotlin.
@@ -137,8 +135,8 @@ static void updateButton(Decoration *d, int button, int state) {
 
 static const UINT windowCommands[] = {SC_RESTORE, SC_MOVE, SC_SIZE, SC_MINIMIZE, SC_MAXIMIZE, SC_CLOSE};
 
-// A Compose popup shares the owner's HWND. Keep menu mnemonics out of IME
-// composition only while the menu is open, on the AWT window thread.
+// The menus do not take focus. Suspend IME on the owner from the first
+// menu opening until the last one closes, on the AWT window thread.
 static void menuInput(Decoration *d, BOOL open) {
     if (open && !d->menuInput) {
         HWND focus = GetFocus();
@@ -153,11 +151,6 @@ static void menuInput(Decoration *d, BOOL open) {
         d->menuFocus = NULL;
         if (GetAncestor(focus, GA_ROOT) == d->frame) ImmAssociateContext(focus, input);
     }
-}
-
-JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_menuInput(
-    JNIEnv *env, jobject self, jlong handle, jboolean open) {
-    SendMessageW((HWND)(intptr_t)handle, menuInputMessage, open, 0);
 }
 
 // Leave extended system menus and high contrast rendering to Windows.
@@ -284,9 +277,7 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (!d) return DefWindowProcW(hwnd, msg, wp, lp);
     WNDPROC previous = d->previous;
     if (msg == WM_NCDESTROY || msg == detachMessage) {
-        if (hwnd == d->frame) menuInput(d, FALSE);
-        if (d->menuPopup && msg == detachMessage) DestroyWindow(d->menuPopup);
-        if (d->tooltip && msg == detachMessage) DestroyWindow(d->tooltip);
+        while (d->popups) closePopup(d, d->popups->id);
         if (d->popupDeviceOwner) {
             d->popupDeviceOwner = FALSE;
             if (!--gpu.owners) releasePopupDevice();
@@ -312,35 +303,25 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (msg == detachMessage) return 0;
     } else if (d->callbacks) {
-        if (hwnd == d->frame && msg == menuInputMessage) {
-            d->menuOpen = wp != 0;
-            menuInput(d, wp != 0);
-            if (!wp) closeCaptionPopup(&d->menuPopup);
-            return 0;
+        if (hwnd == d->frame && msg == popupMessage) return dispatchPopup(d, (jlong)wp, lp);
+        if (hwnd == d->frame && msg == WM_WINDOWPOSCHANGED && d->popups &&
+            !(((WINDOWPOS *)lp)->flags & SWP_NOMOVE)) {
+            moveTooltips(d);
         }
-        if (hwnd == d->frame && msg == tooltipMessage) {
-            if (!wp) {
-                closeCaptionPopup(&d->tooltip);
-                return 0;
+        // Non-activating popups can leave wheel input on the focused AWT child.
+        if (msg == WM_MOUSEWHEEL) {
+            Decoration *frame = hwnd == d->frame ? d : GetPropW(d->frame, property);
+            if (frame && frame->menuCount) {
+                POINT pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+                HWND target = WindowFromPoint(pt);
+                WindowPopup *popup = popupForWindow(frame, target);
+                if (popup && popup->menu) return SendMessageW(target, msg, wp, lp);
             }
-            // Only preparePopup creates a window. Late animation frames must not reopen it.
-            HWND *slot = wp == 2 ? &d->menuPopup : &d->tooltip;
-            if (lp == PopupFallback && (!*slot || IsIconic(hwnd))) return 0;
-            if (lp && !IsIconic(hwnd)) {
-                PopupVisual *v = *slot ? popupVisual(*slot) : NULL;
-                if (v && (!(lp & PopupCompose) || v->dark != !!(lp & PopupDark))) closeCaptionPopup(slot);
-                if (!*slot) *slot = createCaptionPopup(hwnd, wp == 2, lp);
-                if (gpu.queue && !d->popupDeviceOwner) {
-                    d->popupDeviceOwner = TRUE;
-                    ++gpu.owners;
-                }
-            }
-            return (LRESULT)*slot;
         }
         // A minimized owner can restore a visible owned popup without a mouse-leave event.
-        if (hwnd == d->frame && d->tooltip && (msg == WM_SIZE || msg == WM_MOVE ||
+        if (hwnd == d->frame && d->popups && (msg == WM_SIZE || msg == WM_MOVE ||
             (msg == WM_SHOWWINDOW && !wp) || (msg == WM_ACTIVATE && LOWORD(wp) == WA_INACTIVE))) {
-            closeCaptionPopup(&d->tooltip);
+            closePopup(d, CaptionTooltipId);
         }
         if (hwnd == d->frame && msg == WM_SIZE) {
             BOOL restoring = d->minimized && wp == SIZE_RESTORED;
@@ -621,7 +602,7 @@ JNIEXPORT jboolean JNICALL Java_io_github_composefluent_window_NativeWindow_inst
         .buttonState = (*env)->GetMethodID(env, type, "buttonState", "(II)V"),
         .captionClick = (*env)->GetMethodID(env, type, "captionClick", "(I)V"),
         .windowMenu = (*env)->GetMethodID(env, type, "windowMenu", "([IZ[Ljava/lang/String;I)Z"),
-        .menuPointer = (*env)->GetMethodID(env, type, "menuPointer", "(III)V"),
+        .menuPointer = (*env)->GetMethodID(env, type, "menuPointer", "(JIII)V"),
         .colorsChanged = (*env)->GetMethodID(env, type, "colorsChanged", "()V") };
     if (!d.rtl || !d.hitTest || !d.hitRevision || !d.hitGeometry ||
         !d.buttonState || !d.captionClick || !d.windowMenu || !d.menuPointer ||

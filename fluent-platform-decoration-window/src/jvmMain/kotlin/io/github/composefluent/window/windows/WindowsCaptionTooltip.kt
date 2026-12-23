@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import io.github.composefluent.window.NativeWindow
+import io.github.composefluent.window.PopupFadeOut
+import io.github.composefluent.window.TooltipFadeIn
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -92,21 +94,21 @@ internal fun WindowsCaptionTooltip(
     val placement = remember(handle) { TooltipPlacement() }
     val action = hints.hoveredAction
     DisposableEffect(handle) {
-        onDispose { NativeWindow.hideTooltip(handle) }
+        onDispose { NativeWindow.closePopup(handle, CaptionTooltipId) }
     }
     LaunchedEffect(action, handle, dark, density, direction, measurer, legacyFrame) {
         fun opacity(value: Float) {
             placement.opacity = value
-            NativeWindow.popupOpacity(handle, (value * 255).roundToInt())
+            NativeWindow.popupOpacity(handle, CaptionTooltipId, (value * 255).roundToInt())
         }
         suspend fun hide() {
             if (placement.width == 0) return
             if (placement.animate && placement.opacity > 0f) {
-                animate(placement.opacity, 0f, animationSpec = tween(83, easing = LinearEasing)) { alpha, _ ->
+                animate(placement.opacity, 0f, animationSpec = PopupFadeOut) { alpha, _ ->
                     opacity(alpha)
                 }
             }
-            NativeWindow.hideTooltip(handle)
+            NativeWindow.closePopup(handle, CaptionTooltipId)
             placement.width = 0
             placement.opacity = 0f
             placement.closedAt = System.nanoTime()
@@ -134,7 +136,7 @@ internal fun WindowsCaptionTooltip(
             hide()
             return@LaunchedEffect
         }
-        val popup = WindowsPopupSurface(handle, dark, legacyFrame, menu = false)
+        val popup = WindowsPopupSurface(handle, CaptionTooltipId, dark, legacyFrame, menu = false)
         val ink = if (dark) Color.White else Color(0xe4000000)
         val text = measurer.measure(hints.labels.getValue(action),
             style = TextStyle(color = ink, fontSize = 12.sp, lineHeight = 16.sp), maxLines = 1)
@@ -168,7 +170,7 @@ internal fun WindowsCaptionTooltip(
             } else if (initialWidth == 0) {
                 opacity(0f)
                 draw(1f)
-                animate(0f, 1f, animationSpec = tween(150, easing = LinearEasing)) { alpha, _ -> opacity(alpha) }
+                animate(0f, 1f, animationSpec = TooltipFadeIn) { alpha, _ -> opacity(alpha) }
             } else {
                 // Cancellation leaves the last rendered position and width for the next button.
                 val fromAlpha = placement.opacity

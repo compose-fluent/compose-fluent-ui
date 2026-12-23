@@ -42,12 +42,12 @@ internal class PopupRaster(
 
     fun snapshot() = surface.makeImageSnapshot()
 
-    fun present(handle: Long, x: Int, y: Int, w: Int, h: Int, menu: Boolean, top: Int, bottom: Int): Int {
+    fun present(handle: Long, id: Long, x: Int, y: Int, w: Int, h: Int, menu: Boolean, top: Int, bottom: Int): Int {
         require(w in 1..width && h in 1..height && top in 0 until bottom && bottom <= h)
         // A snapshot may have triggered copy-on-write. Borrow only for this synchronous blit.
         check(surface.peekPixels(pixels))
         try {
-            return NativeWindow.drawPopup(handle, x, y, w, h, pixels.addr, pixels.rowBytes, menu, top, bottom)
+            return NativeWindow.drawPopup(handle, id, x, y, w, h, pixels.addr, pixels.rowBytes, menu, top, bottom)
         } finally {
             Reference.reachabilityFence(surface)
         }

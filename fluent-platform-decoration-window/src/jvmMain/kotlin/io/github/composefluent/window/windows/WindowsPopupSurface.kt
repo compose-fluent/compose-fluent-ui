@@ -16,9 +16,10 @@ import io.github.composefluent.window.NativeWindow
 import kotlin.math.ceil
 
 internal class WindowsPopupSurface(
-    private val handle: Long, private val dark: Boolean, legacyFrame: Boolean, private val menu: Boolean
+    private val handle: Long, private val id: Long, private val dark: Boolean,
+    legacyFrame: Boolean, private val menu: Boolean
 ) {
-    private var mode = NativeWindow.preparePopup(handle, dark, menu)
+    private var mode = NativeWindow.preparePopup(handle, id, dark, menu)
     private val fallbackRadius = if (legacyFrame) 0.dp else if (menu) 8.dp else 4.dp
 
     fun present(
@@ -32,7 +33,7 @@ internal class WindowsPopupSurface(
                     content()
                 }
             }
-            return raster.present(handle, x, y, width, height, menu, first, end)
+            return raster.present(handle, id, x, y, width, height, menu, first, end)
         }
         val fallback = paint(top, bottom)
         if (fallback >= 0) {

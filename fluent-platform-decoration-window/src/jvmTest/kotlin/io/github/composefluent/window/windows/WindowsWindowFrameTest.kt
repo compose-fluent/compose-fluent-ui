@@ -1,9 +1,18 @@
 package io.github.composefluent.window.windows
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.Alignment
@@ -13,11 +22,21 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.FrameRecomposer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.platform.registerSkikoComposeImplementation
+import androidx.compose.ui.scene.CanvasLayersComposeScene
+import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.text.platform.FontLoadResult
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -33,12 +52,173 @@ import java.awt.Frame
 import java.awt.GraphicsEnvironment
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class WindowsWindowFrameTest {
+    @Test
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    fun windowsMenuComponentsMatchCaptionRowsAndSkipDisabledActions() {
+        withMenuScene { scene, recomposer ->
+            var clicks = 0
+            scene.setContent {
+                WindowsMenuDefaults(darkMode = true) {
+                    Column(Modifier.width(IntrinsicSize.Max).padding(vertical = 3.dp)) {
+                        WindowsMenuItem("Edit", enabled = false) { error("Disabled item was invoked") }
+                        Separator()
+                        WindowsMenuItem("Pin", checked = true, shortcut = "Ctrl+P", isDefault = true) { clicks++ }
+                    }
+                }
+            }
+            recomposer.performFrame(System.nanoTime())
+            val size = scene.measureContent(Constraints(maxWidth = 480, maxHeight = 300))
+            scene.measureAndLayout()
+            assertEquals(IntSize(202, 3 + 32 + 1 + 32 + 3), size)
+            val input = PopupSceneInput().apply { this.scene = scene }
+            for (y in listOf(18, 35, 50)) {
+                input.pointer(70, y, 1)
+                input.pointer(70, y, 2)
+            }
+            assertEquals(1, clicks)
+        }
+    }
+
+    @Test
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    fun windowsMenuHighlightFollowsPointerAfterClickAndClearsOnExit() {
+        withMenuScene { scene, recomposer ->
+            val clicks = mutableListOf<String>()
+            val input = PopupSceneInput().apply { this.scene = scene }
+            scene.setContent {
+                CompositionLocalProvider(LocalMenuKeyboardMode provides input.keyboardMode) {
+                    WindowsMenuDefaults(darkMode = false) {
+                        Column(Modifier.width(202.dp)) {
+                            WindowsMenuItem("Pin", checked = false) { clicks += "Pin" }
+                            WindowsMenuItem("Edit") { clicks += "Edit" }
+                        }
+                    }
+                }
+            }
+            fun assertHighlight(expectedRow: Int?) {
+                recomposer.performFrame(System.nanoTime())
+                scene.measureAndLayout()
+                val bitmap = ImageBitmap(202, 64)
+                scene.draw(Canvas(bitmap))
+                val pixels = IntArray(bitmap.width * bitmap.height)
+                bitmap.readPixels(pixels)
+                // Sample the background between the rounded edge and the check column.
+                for (row in 0..1) {
+                    val alpha = pixels[(row * 32 + 16) * bitmap.width + 10] ushr 24
+                    assertEquals(row == expectedRow, alpha > 0, "row=$row, expected highlight=$expectedRow")
+                }
+            }
+            assertHighlight(null)
+            input.pointer(70, 16, 0)
+            input.pointer(70, 16, 1)
+            input.pointer(70, 16, 2)
+            assertEquals(listOf("Pin"), clicks)
+            assertHighlight(0)
+            input.pointer(70, 48, 0)
+            assertHighlight(1)
+            input.pointer(-1, -1, 3)
+            assertHighlight(null)
+            input.pointer(70, 16, 0)
+            assertHighlight(0)
+            input.key(KeyEvent(Key.Tab, KeyEventType.KeyDown))
+            input.key(KeyEvent(Key.Tab, KeyEventType.KeyUp))
+            // A redraw can generate another move without moving the pointer.
+            input.pointer(70, 16, 0)
+            assertHighlight(1)
+            input.key(KeyEvent(Key.Enter, KeyEventType.KeyDown))
+            input.key(KeyEvent(Key.Enter, KeyEventType.KeyUp))
+            assertEquals(listOf("Pin", "Edit"), clicks)
+            input.pointer(71, 16, 0)
+            assertHighlight(0)
+        }
+    }
+
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    private fun withMenuScene(block: (ComposeScene, FrameRecomposer) -> Unit) {
+        EventQueue.invokeAndWait {
+            registerSkikoComposeImplementation()
+            val recomposer = FrameRecomposer(object : CoroutineDispatcher() {
+                override fun isDispatchNeeded(context: CoroutineContext) = !EventQueue.isDispatchThread()
+                override fun dispatch(context: CoroutineContext, block: Runnable) = EventQueue.invokeLater(block)
+            })
+            val scene = CanvasLayersComposeScene(recomposer, size = IntSize(480, 300))
+            try {
+                block(scene, recomposer)
+            } finally {
+                scene.close()
+                recomposer.close()
+            }
+        }
+    }
+
+    @Test
+    fun applicationPopupSlotsMountAndDisposeIndependently() {
+        if (!System.getProperty("os.name").startsWith("Windows") || GraphicsEnvironment.isHeadless()) return
+        val first = mutableStateOf(true)
+        val mounted = CountDownLatch(4)
+        val closed = CountDownLatch(2)
+        val active = mutableSetOf<String>()
+        // A zero-size slot exercises composition without displaying a popup on the test desktop.
+        @Composable
+        fun Track(name: String) {
+            DisposableEffect(name) {
+                active.add(name)
+                mounted.countDown()
+                onDispose {
+                    active.remove(name)
+                    closed.countDown()
+                }
+            }
+        }
+        lateinit var frame: ComposeWindow
+        try {
+            EventQueue.invokeAndWait {
+                frame = ComposeWindow()
+                frame.setBounds(-30000, -30000, 640, 480)
+                frame.isAutoRequestFocus = false
+                frame.setContent {
+                    WindowsTooltip(true, IntOffset.Zero) { Track("unhostedTip") }
+                    WindowsContextMenu(true, IntOffset.Zero, {}) { Track("unhostedMenu") }
+                    WindowFrame({}, rememberWindowState()) { _, _ ->
+                        // Keep the real Windows host but avoid taking focus from the desktop.
+                        val info = LocalWindowInfo.current
+                        val focused = remember(info) {
+                            object : WindowInfo by info {
+                                override val isWindowFocused = true
+                            }
+                        }
+                        CompositionLocalProvider(LocalWindowInfo provides focused) {
+                            repeat(2) { index ->
+                                val visible = index == 1 || first.value
+                                val anchor = IntOffset(40 + 100 * index, 60)
+                                WindowsTooltip(visible, anchor) { Track("tip$index") }
+                                WindowsContextMenu(visible, anchor, {}) { Track("menu$index") }
+                            }
+                        }
+                    }
+                }
+                frame.isVisible = true
+            }
+            assertTrue(mounted.await(10, TimeUnit.SECONDS))
+            EventQueue.invokeAndWait {
+                assertEquals(setOf("tip0", "menu0", "tip1", "menu1"), active)
+                first.value = false
+            }
+            assertTrue(closed.await(10, TimeUnit.SECONDS))
+            EventQueue.invokeAndWait { assertEquals(setOf("tip1", "menu1"), active) }
+        } finally {
+            EventQueue.invokeAndWait { frame.dispose() }
+        }
+    }
+
     @Test
     fun popupRasterPreservesCachedContentAndClearsOnlyDirtyRows() {
         PopupRaster(64, 40, Density(1f), LayoutDirection.Ltr).use { raster ->
@@ -321,6 +501,44 @@ class WindowsWindowFrameTest {
     private val callbacks = WindowCallbacks(object : LayoutHitTestOwner {
         override fun hitTest(x: Float, y: Float) = x < 40
     }) {}
+
+    @Test
+    fun queuedMenuInputIsIgnoredAfterReopening() {
+        val events = mutableListOf<Int>()
+        EventQueue.invokeAndWait {
+            callbacks.menuTargets[CaptionMenuId] = WindowPopupInput { _, _, action -> events += action }
+            callbacks.menuPointer(CaptionMenuId, 1, 1, 1)
+            callbacks.menuTargets[CaptionMenuId] = WindowPopupInput { _, _, action -> events += action }
+        }
+        EventQueue.invokeAndWait { assertTrue(events.isEmpty()) }
+    }
+
+    @Test
+    fun simultaneousMenusRouteInputAndDisposeIndependently() {
+        val first = mutableListOf<Int>()
+        val second = mutableListOf<Int>()
+        callbacks.caption = Rect(0f, 0f, 800f, 48f)
+        callbacks.maximize = Rect(660f, 0f, 710f, 32f)
+        EventQueue.invokeAndWait {
+            callbacks.menuTargets[3L] = WindowPopupInput { _, _, action -> first += action }
+            callbacks.menuTargets[4L] = WindowPopupInput { _, _, action -> second += action }
+            callbacks.menuPointer(3L, 3, 4, 1)
+            callbacks.menuPointer(4L, 3, 4, 0)
+        }
+        EventQueue.invokeAndWait {
+            callbacks.menuTargets.remove(3L)
+            assertEquals(1, callbacks.hitTest(680, 15))
+            callbacks.menuPointer(3L, 3, 4, 2)
+            callbacks.menuPointer(4L, 3, 4, 1)
+            callbacks.menuPointer(4L, 3, 4, 2)
+        }
+        EventQueue.invokeAndWait {
+            assertEquals(listOf(1), first)
+            assertEquals(listOf(0, 1, 2), second)
+            callbacks.menuTargets.remove(4L)
+            assertEquals(9, callbacks.hitTest(680, 15))
+        }
+    }
 
     @Test
     fun fullScreenInsetsTrackTheSlideAtFractionalScale() {

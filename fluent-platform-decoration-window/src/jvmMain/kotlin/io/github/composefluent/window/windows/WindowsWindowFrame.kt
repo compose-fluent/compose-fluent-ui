@@ -75,8 +75,8 @@ internal fun FrameWindowScope.WindowsWindowFrame(
         foreground, rememberCaptionFont(), LocalWindowInfo.current.isWindowFocused,
         if (accent == 0) Color.Unspecified else Color(accent)
     )
-    var installed by remember(callbacks) { mutableStateOf(false) }
     val handle = window.windowHandle
+    var installed by remember(callbacks, handle) { mutableStateOf(false) }
     DisposableEffect(callbacks, handle) {
         val attached = handle != 0L && NativeWindow.install(handle, callbacks)
         installed = attached
@@ -133,6 +133,9 @@ internal fun FrameWindowScope.WindowsWindowFrame(
     val overlay = callbacks.overlay
     LaunchedEffect(isFullScreen, style.active) { if (!isFullScreen || !style.active) overlay.hide() }
     CompositionLocalProvider(
+        LocalWindowsPopupHost provides remember(window, handle, callbacks, legacyFrame, installed, darkMode) {
+            if (installed) WindowsPopupHost(window, handle, callbacks, legacyFrame, darkMode) else null
+        },
         LocalCaptionRegions provides callbacks.regions,
         LocalWindowsBackdrop provides backdrop
     ) {
@@ -187,16 +190,8 @@ internal fun FrameWindowScope.WindowsWindowFrame(
                 if (model.items.isEmpty()) {
                     SideEffect { callbacks.menu = null }
                 } else key(menu) {
-                    DisposableEffect(handle, model) {
-                        menu.state = model
-                        NativeWindow.menuInput(handle, true)
-                        onDispose {
-                            menu.state = null
-                            NativeWindow.menuInput(handle, false)
-                        }
-                    }
-                    WindowsWindowMenu(menu, model, handle, style.font, darkMode, legacyFrame,
-                        motion = callbacks.tooltipSettings()[3] != 0,
+                    WindowsWindowMenu(menu.position, menu.workArea, model, handle, CaptionMenuId, callbacks,
+                        style.font, darkMode, legacyFrame,
                         onDismiss = { callbacks.menu = null }) { item ->
                         callbacks.menu = null
                         when (val command = item.command) {

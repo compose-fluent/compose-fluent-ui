@@ -106,6 +106,67 @@ from the underlying content.
 Use the optional `leading` slot for navigation, branding or other app controls.
 The app owns the back action, enabled state, animation and icon.
 
+## Windows context menus and tooltips (JVM)
+
+`WindowsContextMenu` and `WindowsTooltip` in `io.github.composefluent.window`
+are **Windows-only**. They display inside a `WindowFrame` with native Windows
+decoration enabled and can extend outside the owner. Without this host, neither
+component creates a popup or composes its content.
+
+Each call hosts custom Compose content and manages its own popup surface and
+animation. The app controls visibility, the anchor, and everything inside the
+surface, including padding, styling, and actions.
+
+Pass an `IntOffset` in **window-relative physical pixels**. For a pointer event,
+use `coordinates.localToWindow(change.position).round()`. For a control, use
+its `boundsInWindow()` as in this example.
+
+```kotlin
+@Composable
+fun FileActions(onOpen: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    val source = remember { MutableInteractionSource() }
+    val hovered by source.collectIsHoveredAsState()
+
+    BasicText(
+        "File actions",
+        Modifier.onGloballyPositioned { bounds = it.boundsInWindow() }
+            .clickable(interactionSource = source, indication = null) { expanded = true }
+            .padding(8.dp)
+    )
+    WindowsTooltip(visible = hovered && !expanded, anchor = bounds.bottomCenter.round()) {
+        BasicText("Show file actions", Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
+    }
+    WindowsContextMenu(
+        expanded = expanded,
+        anchor = bounds.bottomLeft.round(),
+        onDismissRequest = { expanded = false }
+    ) {
+        Column(Modifier.width(IntrinsicSize.Max).padding(vertical = 3.dp)) {
+            WindowsMenuItem("Open", shortcut = "Ctrl+O", isDefault = true) {
+                expanded = false
+                onOpen()
+            }
+            Separator()
+            WindowsMenuItem("Cancel") { expanded = false }
+        }
+    }
+}
+```
+
+Use `WindowsMenuItem` and `Separator` to match the Windows caption menu.
+They can share a column with custom content. The app handles the shortcut
+binding and updates the checked state. A fixed column width also works.
+
+The menu starts at the anchor, mirrors in RTL and flips near edges. Outside
+clicks and Escape request dismissal. Set `expanded` to false in
+`onDismissRequest` and in any action that should close the menu. The tooltip
+centers horizontally on its anchor and leaves keyboard focus with the app.
+Dragging the window moves the tooltip with it. Changing the anchor within
+the window animates the tooltip to its new position.
+Both surfaces inherit the frame's `darkMode` unless overridden.
+
 ## Windows fullscreen
 
 `isFullScreen` defaults to `state.placement == WindowPlacement.Fullscreen`.

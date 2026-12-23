@@ -15,6 +15,7 @@ typedef struct {
     Obj target, root, caster, mask, background, shape, content, inner, stroke, drawing, resize;
     int width, height, margin;
     unsigned generation;
+    UINT dpi;
     BYTE opacity;
     BOOL dark;
     float edge;
@@ -222,7 +223,8 @@ static PopupVisual *createPopupVisual(HWND hwnd, HWND owner, BOOL menu, BOOL dar
     if (!v) return NULL;
     v->dark = dark;
     v->opacity = 255;
-    float scale = GetDpiForWindow(owner) / 96.f;
+    v->dpi = GetDpiForWindow(owner);
+    float scale = v->dpi / 96.f;
     float blur = (menu ? 16.f : 8.f) * scale;
     float radius = legacy ? 0 : (menu ? 8.f : 4.f) * scale;
     v->edge = ceilf(scale);

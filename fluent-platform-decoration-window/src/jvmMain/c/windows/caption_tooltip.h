@@ -1,11 +1,47 @@
 // Included by windows.c. Create and destroy owned popups on the AWT HWND thread.
 #include "popup_composition.h"
 
-enum { PopupPrepare = 1, PopupCompose = 2, PopupDark = 4, PopupFallback = 8 };
+enum { CaptionTooltipId = 1, CaptionMenuId = 2 };
+enum {
+    PopupLookup = 0, PopupPrepare = 1, PopupCompose = 2, PopupDark = 4,
+    PopupMenu = 8, PopupFallback = 16, PopupClose = 32, PopupCanvas = 64
+};
 enum { PopupDraw, PopupOpacity };
 // JNI result shared with PopupRaster. A draw returns a new mode only when
 // the caller has to repaint the complete frame using the original renderer.
 enum { PopupUnchanged = -1, PopupOpaque = 0, PopupAcrylic = 1, PopupComposition = 2 };
+
+// Owned by the frame's window thread. Each Compose instance keeps its ID
+// across HWND replacement, including a transition to the layered renderer.
+struct WindowPopup {
+    jlong id;
+    HWND hwnd;
+    BOOL menu;
+    // Only application tooltips follow their owner's canvas. The caption
+    // tooltip and menus keep their screen-based placement.
+    POINT anchor;
+    SIZE size;
+    WindowPopup *next;
+};
+
+static WindowPopup *popupForWindow(Decoration *d, HWND hwnd) {
+    if (!hwnd) return NULL;
+    for (WindowPopup *p = d ? d->popups : NULL; p; p = p->next) {
+        if (p->hwnd == hwnd) return p;
+    }
+    return NULL;
+}
+
+static void closePopup(Decoration *d, jlong id) {
+    WindowPopup **link = &d->popups;
+    while (*link && (*link)->id != id) link = &(*link)->next;
+    WindowPopup *popup = *link;
+    if (!popup) return;
+    *link = popup->next;
+    if (popup->menu && --d->menuCount == 0) menuInput(d, FALSE);
+    if (popup->hwnd) DestroyWindow(popup->hwnd);
+    free(popup);
+}
 
 static BOOL setPopupAccent(HWND hwnd, int state, DWORD tint) {
     typedef struct { int state, flags; DWORD tint, animation; } AccentPolicy;
@@ -22,12 +58,36 @@ static PopupVisual *popupVisual(HWND hwnd) {
     return (PopupVisual *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
 }
 
-static BOOL positionPopup(HWND hwnd, PopupVisual *v, const PopupFrame *f) {
-    int pad = v->margin;
-    UINT flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
+static BOOL popupWorkArea(POINT point, RECT *work) {
+    MONITORINFO monitor = { .cbSize = sizeof(monitor) };
+    if (!GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST), &monitor)) return FALSE;
+    *work = monitor.rcWork;
+    return TRUE;
+}
+
+// Resolve the window-relative top center on the HWND thread. Even a frame
+// submitted before a drag must use the canvas origin at presentation time.
+static BOOL resolveTooltip(Decoration *d, WindowPopup *p, PopupFrame *f) {
+    POINT a = p->anchor;
+    RECT work;
+    if (!ClientToScreen(d->skiaCanvas ? d->skiaCanvas : d->frame, &a) || !popupWorkArea(a, &work)) return FALSE;
+    f->width = p->size.cx;
+    f->height = p->size.cy;
+    f->x = max(work.left, min(a.x - f->width / 2, work.right - f->width));
+    LONG bottom = max(work.top, work.bottom - f->height);
+    LONG above = a.y - f->height;
+    if (a.y <= bottom) f->y = max(work.top, a.y);
+    else if (above >= work.top) f->y = min(bottom, above);
+    else f->y = a.y - bottom <= work.top - above ? bottom : work.top;
+    return TRUE;
+}
+
+static BOOL positionPopup(HWND hwnd, PopupVisual *v, const PopupFrame *f, BOOL moving) {
+    int pad = v ? v->margin : 0;
+    UINT flags = SWP_NOACTIVATE | (moving ? SWP_NOSIZE | SWP_NOOWNERZORDER : SWP_SHOWWINDOW);
     if (IsWindowVisible(hwnd)) flags |= SWP_NOZORDER;
     int x = f->x - pad, y = f->y - pad, w = f->width + 2 * pad, h = f->height + 2 * pad;
-    if (!v->blurWindow) return SetWindowPos(hwnd, HWND_TOP, x, y, w, h, flags);
+    if (!v || !v->blurWindow) return SetWindowPos(hwnd, HWND_TOP, x, y, w, h, flags);
 
     // Keep the Windows 10 blur immediately behind the content. A one-line
     // reveal has no interior yet, so the blur must stay hidden.
@@ -36,28 +96,56 @@ static BOOL positionPopup(HWND hwnd, PopupVisual *v, const PopupFrame *f) {
     HDWP batch = BeginDeferWindowPos(2);
     if (batch) batch = DeferWindowPos(batch, hwnd, HWND_TOP, x, y, w, h, flags);
     if (batch) batch = DeferWindowPos(batch, v->blurWindow, hwnd, f->x + edge, f->y + edge,
-        max(0, iw), max(0, ih), SWP_NOACTIVATE | (iw > 0 && ih > 0 ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+        max(0, iw), max(0, ih), moving ? flags :
+            SWP_NOACTIVATE | (iw > 0 && ih > 0 ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
     return batch && EndDeferWindowPos(batch);
+}
+
+static void moveTooltips(Decoration *d) {
+    if (IsIconic(d->frame)) return;
+    for (WindowPopup *p = d->popups; p; p = p->next) {
+        if (!p->size.cx || !p->hwnd || !IsWindowVisible(p->hwnd)) continue;
+        PopupFrame f = {0};
+        if (resolveTooltip(d, p, &f)) positionPopup(p->hwnd, popupVisual(p->hwnd), &f, TRUE);
+    }
 }
 
 static LRESULT CALLBACK captionPopupProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     PopupVisual *v = popupVisual(hwnd);
-    if (v && msg == WM_DESTROY) {
+    if (msg == WM_DESTROY) {
+        // The system can destroy owned windows before the frame is detached.
+        WindowPopup *popup = popupForWindow(GetPropW(GetWindow(hwnd, GW_OWNER), property), hwnd);
+        if (popup) popup->hwnd = NULL;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         destroyPopupVisual(v);
         v = NULL;
     }
-    if (v && msg == tooltipMessage) {
-        if (wp == PopupOpacity) {
-            v->opacity = (BYTE)lp;
-            compSetOpacity(v->root, v->opacity / 255.f);
-            if (v->blurWindow) SetLayeredWindowAttributes(v->blurWindow, 0, v->opacity, LWA_ALPHA);
+    if (v && msg == popupMessage && wp == PopupOpacity) {
+        v->opacity = (BYTE)lp;
+        compSetOpacity(v->root, v->opacity / 255.f);
+        if (v->blurWindow) SetLayeredWindowAttributes(v->blurWindow, 0, v->opacity, LWA_ALPHA);
+        return 0;
+    }
+    if (msg == popupMessage && wp == PopupDraw) {
+        PopupFrame *f = (PopupFrame *)SetWindowLongPtrW(hwnd, 0, 0);
+        HWND owner = GetWindow(hwnd, GW_OWNER);
+        if (!f || IsIconic(owner)) return 0;
+        BOOL full = f->top == 0 && f->bottom == f->height;
+        if (full) {
+            Decoration *d = GetPropW(owner, property);
+            WindowPopup *p = popupForWindow(d, hwnd);
+            if (!p) return 0;
+            if (!p->menu && p->id != CaptionTooltipId) {
+                p->anchor = (POINT){f->x, f->y};
+                p->size = (SIZE){f->width, f->height};
+                if (!resolveTooltip(d, p, f)) return 0;
+            }
+        }
+        if (!v) {
+            if (full) positionPopup(hwnd, NULL, f, FALSE);
             return 0;
         }
-        PopupFrame *f = (PopupFrame *)SetWindowLongPtrW(hwnd, 0, 0);
-        if (!f || IsIconic(GetWindow(hwnd, GW_OWNER))) return 0;
-        if (FAILED(drawPopupVisual(v, f)) ||
-            (f->top == 0 && f->bottom == f->height && !positionPopup(hwnd, v, f))) {
+        if (FAILED(drawPopupVisual(v, f)) || (full && !positionPopup(hwnd, v, f, FALSE))) {
             f->dark = v->dark;
             f->opacity = v->opacity;
             return -1;
@@ -79,36 +167,47 @@ static LRESULT CALLBACK captionPopupProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
     if (msg == WM_NCHITTEST)
         return (GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT) ? HTTRANSPARENT : HTCLIENT;
     if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
-    if (msg == WM_MOUSEMOVE || msg == WM_MOUSELEAVE || msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP ||
-        msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP || msg == WM_MOUSEWHEEL) {
+    if (msg == WM_MOUSEMOVE || msg == WM_MOUSELEAVE || msg == WM_MOUSEWHEEL ||
+        msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP ||
+        msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP) {
         Decoration *d = GetPropW(GetWindow(hwnd, GW_OWNER), property);
+        WindowPopup *popup = popupForWindow(d, hwnd);
+        if (!popup || !popup->menu || !d->callbacks) return 0;
         JNIEnv *env = environment();
-        if (!d || !d->callbacks || !env || d->menuPopup != hwnd) return 0;
-        int action = 0; // move, press, release, leave
+        if (!env) return 0;
+        jlong id = popup->id;
+        int pad = v ? v->margin : 0;
+        POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+        int action = 0;
         if (msg == WM_MOUSEMOVE) {
             TRACKMOUSEEVENT track = {sizeof(track), TME_LEAVE, hwnd, 0};
             TrackMouseEvent(&track);
-        } else if (msg == WM_MOUSEWHEEL) action = GET_WHEEL_DELTA_WPARAM(wp) > 0 ? 4 : 5;
-        else if (msg == WM_MOUSELEAVE) action = 3;
-        else if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN) {
-            SetCapture(hwnd);
-            action = 1;
+        } else if (msg == WM_MOUSEWHEEL) {
+            // Wheel coordinates are screen-relative, unlike button and move events.
+            if (!ScreenToClient(hwnd, &pt)) return 0;
+            action = GET_WHEEL_DELTA_WPARAM(wp) > 0 ? 4 : 5;
+        } else if (msg == WM_MOUSELEAVE) {
+            if (!GetCursorPos(&pt) || !ScreenToClient(hwnd, &pt)) pt = (POINT){-1, -1};
+            action = 3;
         } else {
-            if (GetCapture() == hwnd) ReleaseCapture();
-            action = 2;
+            BOOL down = msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN;
+            BOOL middle = msg == WM_MBUTTONDOWN || msg == WM_MBUTTONUP;
+            BOOL right = msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP;
+            // Only the caption menu accepts both left and right clicks as commands.
+            if (id == CaptionMenuId && middle) return 0;
+            action = middle ? 8 : (right && id != CaptionMenuId ? 6 : 1);
+            if (down) SetCapture(hwnd);
+            else {
+                action++;
+                UINT buttons = MK_LBUTTON | MK_RBUTTON | (id == CaptionMenuId ? 0 : MK_MBUTTON);
+                if (!(wp & buttons) && GetCapture() == hwnd) ReleaseCapture();
+            }
         }
-        int pad = v ? v->margin : 0;
-        (*env)->CallVoidMethod(env, d->callbacks, d->menuPointer, GET_X_LPARAM(lp) - pad, GET_Y_LPARAM(lp) - pad, action);
+        (*env)->CallVoidMethod(env, d->callbacks, d->menuPointer, id, pt.x - pad, pt.y - pad, action);
         if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
         return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
-}
-
-static void closeCaptionPopup(HWND *slot) {
-    HWND popup = *slot;
-    *slot = NULL;
-    if (popup) DestroyWindow(popup);
 }
 
 static BOOL usesLegacyFrame(HWND owner) {
@@ -117,7 +216,7 @@ static BOOL usesLegacyFrame(HWND owner) {
     return FAILED(DwmGetWindowAttribute(owner, 37, &thickness, sizeof(thickness)));
 }
 
-static HWND createCaptionPopup(HWND owner, BOOL menu, LPARAM options) {
+static HWND createPopup(HWND owner, BOOL menu, LPARAM options) {
     BOOL legacy = usesLegacyFrame(owner);
     WNDCLASSW wc = {
         .lpfnWndProc = captionPopupProc,
@@ -165,6 +264,48 @@ static HWND createCaptionPopup(HWND owner, BOOL menu, LPARAM options) {
     return popup;
 }
 
+static LRESULT dispatchPopup(Decoration *d, jlong id, LPARAM flags) {
+    if (flags == PopupCanvas) return (LRESULT)(d->skiaCanvas ? d->skiaCanvas : d->frame);
+    if (id <= 0) return 0;
+    if (flags == PopupClose) {
+        closePopup(d, id);
+        return 0;
+    }
+    WindowPopup *p = d->popups;
+    while (p && p->id != id) p = p->next;
+    // Delayed opacity and draw updates must never recreate a disposed popup.
+    if (flags == PopupLookup) return p ? (LRESULT)p->hwnd : 0;
+    if (flags == PopupFallback) {
+        if (!p || !p->hwnd || !popupVisual(p->hwnd)) return 0;
+    } else {
+        if (!(flags & PopupPrepare) || (flags & ~(PopupPrepare | PopupCompose | PopupDark | PopupMenu))) return 0;
+        BOOL menu = !!(flags & PopupMenu);
+        if ((id == CaptionTooltipId && menu) || (id == CaptionMenuId && !menu)) return 0;
+        if (!p) {
+            p = calloc(1, sizeof(*p));
+            if (!p) return 0;
+            p->id = id;
+            p->menu = menu;
+            p->next = d->popups;
+            d->popups = p;
+            if (menu && d->menuCount++ == 0) menuInput(d, TRUE);
+        }
+        if (p->menu != menu) return 0;
+    }
+    if (IsIconic(d->frame)) return 0;
+    PopupVisual *v = p->hwnd ? popupVisual(p->hwnd) : NULL;
+    if (v && (!(flags & PopupCompose) || v->dark != !!(flags & PopupDark) || v->dpi != GetDpiForWindow(d->frame))) {
+        DestroyWindow(p->hwnd);
+        p->hwnd = NULL;
+    }
+    if (!p->hwnd) p->hwnd = createPopup(d->frame, p->menu, flags);
+    if (gpu.queue && !d->popupDeviceOwner) {
+        d->popupDeviceOwner = TRUE;
+        ++gpu.owners;
+    }
+    return (LRESULT)p->hwnd;
+}
+
 static jstring loadCaptionString(JNIEnv *env, HMODULE module, jint id) {
     if (!module) return NULL;
     const WCHAR *value = NULL;
@@ -205,30 +346,43 @@ JNIEXPORT jintArray JNICALL Java_io_github_composefluent_window_NativeWindow_too
     return result;
 }
 
-JNIEXPORT jintArray JNICALL Java_io_github_composefluent_window_NativeWindow_tooltipScreenInfo(
-    JNIEnv *env, jobject self, jlong handle) {
-    HWND owner = (HWND)(intptr_t)handle;
-    POINT p, origin = {0};
-    MONITORINFO monitor = { .cbSize = sizeof(monitor) };
-    if (!GetCursorPos(&p) || GetAncestor(WindowFromPoint(p), GA_ROOT) != owner ||
-        !ClientToScreen(owner, &origin) ||
-        !GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &monitor)) return NULL;
-    RECT r = monitor.rcWork;
-    jint coords[] = {p.x, p.y, origin.y, r.left, r.top, r.right, r.bottom};
+static jintArray popupScreenInfo(JNIEnv *env, POINT p, LONG originY) {
+    RECT r;
+    if (!popupWorkArea(p, &r)) return NULL;
+    jint coords[] = {p.x, p.y, originY, r.left, r.top, r.right, r.bottom};
     jintArray result = (*env)->NewIntArray(env, ARRAYSIZE(coords));
     if (result) (*env)->SetIntArrayRegion(env, result, 0, ARRAYSIZE(coords), coords);
     return result;
 }
 
-JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_hideTooltip(
+JNIEXPORT jintArray JNICALL Java_io_github_composefluent_window_NativeWindow_tooltipScreenInfo(
     JNIEnv *env, jobject self, jlong handle) {
-    SendMessageW((HWND)(intptr_t)handle, tooltipMessage, 0, 0);
+    HWND owner = (HWND)(intptr_t)handle;
+    POINT p, origin = {0};
+    if (!GetCursorPos(&p) || GetAncestor(WindowFromPoint(p), GA_ROOT) != owner ||
+        !ClientToScreen(owner, &origin)) return NULL;
+    return popupScreenInfo(env, p, origin.y);
+}
+
+JNIEXPORT jintArray JNICALL Java_io_github_composefluent_window_NativeWindow_popupScreenInfo(
+    JNIEnv *env, jobject self, jlong handle, jint x, jint y) {
+    HWND owner = (HWND)(intptr_t)handle;
+    HWND canvas = (HWND)SendMessageW(owner, popupMessage, 0, PopupCanvas);
+    POINT p = {x, y};
+    // Account for the canvas inset used for the Windows 10 top frame.
+    if (!canvas || !ClientToScreen(canvas, &p)) return NULL;
+    return popupScreenInfo(env, p, p.y - y);
+}
+
+JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_closePopup(
+    JNIEnv *env, jobject self, jlong handle, jlong id) {
+    SendMessageW((HWND)(intptr_t)handle, popupMessage, (WPARAM)id, PopupClose);
 }
 
 JNIEXPORT void JNICALL Java_io_github_composefluent_window_NativeWindow_popupOpacity(
-    JNIEnv *env, jobject self, jlong handle, jint alpha, jboolean menu) {
-    HWND tip = (HWND)SendMessageW((HWND)(intptr_t)handle, tooltipMessage, menu ? 2 : 1, 0);
-    if (tip && popupVisual(tip)) SendMessageW(tip, tooltipMessage, PopupOpacity, alpha);
+    JNIEnv *env, jobject self, jlong handle, jlong id, jint alpha) {
+    HWND tip = (HWND)SendMessageW((HWND)(intptr_t)handle, popupMessage, (WPARAM)id, PopupLookup);
+    if (tip && popupVisual(tip)) SendMessageW(tip, popupMessage, PopupOpacity, alpha);
     else if (tip) SetLayeredWindowAttributes(tip, 0, (BYTE)alpha, LWA_ALPHA);
 }
 
@@ -247,42 +401,42 @@ static jint configureFallback(HWND tip, BOOL dark, BOOL enabled, BOOL menu) {
 }
 
 JNIEXPORT jint JNICALL Java_io_github_composefluent_window_NativeWindow_preparePopup(
-    JNIEnv *env, jobject self, jlong handle, jboolean darkMode, jboolean menu) {
+    JNIEnv *env, jobject self, jlong handle, jlong id, jboolean darkMode, jboolean menu) {
     HIGHCONTRASTW contrast = { .cbSize = sizeof(contrast) };
     DWORD transparency = 1, size = sizeof(transparency);
     RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
         L"EnableTransparency", RRF_RT_REG_DWORD, NULL, &transparency, &size);
     BOOL enabled = transparency && !(SystemParametersInfoW(SPI_GETHIGHCONTRAST,
         sizeof(contrast), &contrast, 0) && (contrast.dwFlags & HCF_HIGHCONTRASTON));
-    LPARAM flags = PopupPrepare | (darkMode ? PopupDark : 0) | (enabled ? PopupCompose : 0);
-    HWND tip = (HWND)SendMessageW((HWND)(intptr_t)handle, tooltipMessage, menu ? 2 : 1, flags);
+    LPARAM flags = PopupPrepare | (menu ? PopupMenu : 0) | (darkMode ? PopupDark : 0) | (enabled ? PopupCompose : 0);
+    HWND tip = (HWND)SendMessageW((HWND)(intptr_t)handle, popupMessage, (WPARAM)id, flags);
     if (!tip) return PopupOpaque;
     return popupVisual(tip) ? PopupComposition : configureFallback(tip, darkMode, enabled, menu);
 }
 
 JNIEXPORT jint JNICALL Java_io_github_composefluent_window_NativeWindow_drawPopup(
-    JNIEnv *env, jobject self, jlong handle, jint x, jint y, jint width, jint height,
+    JNIEnv *env, jobject self, jlong handle, jlong id, jint x, jint y, jint width, jint height,
     jlong pixels, jint stride, jboolean menu, jint top, jint bottom) {
     HWND owner = (HWND)(intptr_t)handle;
     if (!pixels || width <= 0 || stride % 4 || width > stride / 4 ||
         top < 0 || bottom > height || bottom <= top) return PopupUnchanged;
-    HWND tip = (HWND)SendMessageW(owner, tooltipMessage, menu ? 2 : 1, 0);
+    HWND tip = (HWND)SendMessageW(owner, popupMessage, (WPARAM)id, PopupLookup);
     if (!tip || IsIconic(owner) || !IsWindowVisible(owner)) return PopupUnchanged;
-    if (popupVisual(tip)) {
+    BOOL composition = popupVisual(tip) != NULL;
+    if (composition || (!top && bottom == height)) {
         // Borrow the Skia buffer only during this synchronous AWT dispatch.
         PopupFrame frame = {x, y, width, height, stride, top, bottom, (const BYTE *)(intptr_t)pixels};
         SetWindowLongPtrW(tip, 0, (LONG_PTR)&frame);
-        LRESULT result = SendMessageW(tip, tooltipMessage, PopupDraw, 0);
-        if (result >= 0) return PopupUnchanged;
-        tip = (HWND)SendMessageW(owner, tooltipMessage, menu ? 2 : 1, PopupFallback);
-        if (!tip) return PopupUnchanged;
-        jint mode = configureFallback(tip, frame.dark, TRUE, menu);
-        SetLayeredWindowAttributes(tip, 0, frame.opacity, LWA_ALPHA);
-        return mode;
+        LRESULT result = SendMessageW(tip, popupMessage, PopupDraw, 0);
+        if (composition) {
+            if (result >= 0) return PopupUnchanged;
+            tip = (HWND)SendMessageW(owner, popupMessage, (WPARAM)id, PopupFallback);
+            if (!tip) return PopupUnchanged;
+            jint mode = configureFallback(tip, frame.dark, TRUE, menu);
+            SetLayeredWindowAttributes(tip, 0, frame.opacity, LWA_ALPHA);
+            return mode;
+        }
     }
-    UINT flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
-    if (IsWindowVisible(tip)) flags |= SWP_NOZORDER;
-    if (!top && bottom == height) SetWindowPos(tip, HWND_TOP, x, y, width, height, flags);
     HDC dc = GetDC(tip);
     if (!dc) return PopupUnchanged;
     int rows = bottom - top;
