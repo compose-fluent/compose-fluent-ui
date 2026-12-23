@@ -71,12 +71,7 @@ fun MenuFlyoutContainer(
                 onDismissRequest = { isFlyoutVisible = false },
                 placement = placement,
                 adaptivePlacement = adaptivePlacement,
-                content = {
-                    val containerScope = remember(this@BasicFlyoutContainer, this) {
-                        MenuFlyoutContainerScopeImpl(this@BasicFlyoutContainer, this)
-                    }
-                    containerScope.flyout()
-                },
+                content = { flyout(rememberMenuContainerScope(this@BasicFlyoutContainer)) },
                 onKeyEvent = onKeyEvent,
                 onPreviewKeyEvent = onPreviewKeyEvent
             )
@@ -335,7 +330,10 @@ fun MenuFlyoutScope.MenuFlyoutItem(
             icon = icon,
             text = text,
             trailing = {
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                // A plain ListItem measures its trailing slot before its weighted label.
+                if ((this@MenuFlyoutItem as? MenuColumnOwner)?.columns == null) {
+                    ListItemDefaults.CascadingIcon()
+                } else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                     ListItemDefaults.CascadingIcon()
                 }
             },
@@ -382,7 +380,7 @@ private fun MenuFlyoutScope.MenuRow(
         return
     }
     ListItemSurface(modifier, onClick, indicator, interaction, enabled, colors) { rowModifier, color ->
-        MenuItemRow(columns, rowModifier, selection, icon, text) { ListItemTrailing(color, trailing) }
+        MenuItemRow(columns, rowModifier, selection, icon, text, trailing, color)
     }
 }
 
@@ -478,7 +476,11 @@ interface MenuFlyoutScope {
  */
 interface MenuFlyoutContainerScope : MenuFlyoutScope, FlyoutContainerScope
 
-internal class MenuFlyoutContainerScopeImpl(
+@Composable
+internal fun MenuFlyoutScope.rememberMenuContainerScope(container: FlyoutContainerScope): MenuFlyoutContainerScope =
+    remember(container, this) { MenuFlyoutContainerScopeImpl(container, this) }
+
+private class MenuFlyoutContainerScopeImpl(
     flyoutScope: FlyoutContainerScope,
     menuFlyoutScope: MenuFlyoutScope
 ) : MenuFlyoutContainerScope, FlyoutContainerScope by flyoutScope,
