@@ -85,7 +85,10 @@ private fun BasicCommandBarFlyoutSample() {
         onDismissRequest = { setVisible(false) },
         expanded = expanded,
         onExpandedChanged = setExpanded,
-        positionProvider = rememberFlyoutPositionProvider(FlyoutPlacement.BottomAlignedStart),
+        positionProvider = rememberFlyoutPositionProvider(
+            initialPlacement = FlyoutPlacement.BottomAlignedStart,
+            adaptivePlacement = true
+        ),
         secondary = { hasOverFlowItem ->
             secondaryItems(hasOverFlowItem) { setExpanded(false) }
         }
@@ -124,7 +127,10 @@ private fun LargeCommandBarFlyoutSample() {
         onDismissRequest = { setVisible(false) },
         expanded = expanded,
         onExpandedChanged = setExpanded,
-        positionProvider = rememberFlyoutPositionProvider(FlyoutPlacement.BottomAlignedStart),
+        positionProvider = rememberFlyoutPositionProvider(
+            initialPlacement = FlyoutPlacement.BottomAlignedStart,
+            adaptivePlacement = true
+        ),
         secondary = { hasOverFlowItem ->
             secondaryItems(hasOverFlowItem) { setExpanded(false) }
         }

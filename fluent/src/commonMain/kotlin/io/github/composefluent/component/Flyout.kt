@@ -1,11 +1,14 @@
 package io.github.composefluent.component
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.runtime.Composable
@@ -19,16 +22,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.translate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.LayerOutsets
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
@@ -44,7 +55,10 @@ import io.github.composefluent.background.MaterialDefaults
 import io.github.composefluent.background.Material
 import io.github.composefluent.background.BackgroundSizing
 import io.github.composefluent.background.ElevationDefaults
+import io.github.composefluent.background.elevation
 import io.github.composefluent.background.Layer
+import io.github.composefluent.background.LayerContent
+import io.github.composefluent.background.layer
 import io.github.composefluent.background.InnerBorderShape
 
 /**
@@ -217,8 +231,9 @@ internal fun BasicFlyout(
     visible: Boolean,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
-    enterPlacementAnimation: (placement: FlyoutPlacement) -> EnterTransition = ::defaultFlyoutEnterPlacementAnimation,
-    exitTransition: ExitTransition = fadeOut(flyoutExitSpec()),
+    enterPlacementAnimation: ((placement: FlyoutPlacement) -> EnterTransition)? = null,
+    motion: FlyoutMotion = FlyoutMotion.Popup,
+    exitTransition: ExitTransition = if (enterPlacementAnimation == null) ExitTransition.None else fadeOut(flyoutExitSpec()),
     shape: Shape = FluentTheme.shapes.overlay,
     contentPadding: PaddingValues = PaddingValues(12.dp),
     positionProvider: FlyoutPositionProvider = rememberFlyoutPositionProvider(),
@@ -231,17 +246,16 @@ internal fun BasicFlyout(
     useAcrylic: Boolean = LocalAcrylicPopupEnabled.current,
     dismissOnClickOutside: Boolean = true,
     dismissOnBackPress: Boolean = true,
+    clippingEnabled: Boolean = false,
+    visibleState: MutableTransitionState<Boolean> = remember { MutableTransitionState(false) },
     content: @Composable () -> Unit
 ) {
-    val visibleState = remember {
-        MutableTransitionState(false)
-    }
     visibleState.targetState = visible
-    if (visibleState.currentState || visibleState.targetState) {
+    if (visibleState.currentState || visibleState.targetState || !visibleState.isIdle) {
         Popup(
             onDismissRequest = onDismissRequest,
             properties = PopupProperties(
-                clippingEnabled = false,
+                clippingEnabled = clippingEnabled,
                 focusable = focusable,
                 dismissOnClickOutside = dismissOnClickOutside,
                 dismissOnBackPress = dismissOnBackPress,
@@ -250,63 +264,33 @@ internal fun BasicFlyout(
             onKeyEvent = onKeyEvent,
             onPreviewKeyEvent = onPreviewKeyEvent
         ) {
-            if (positionProvider.applyAnimation) {
-                FlyoutContent(
+            // Custom transitions (e.g. ComboBox) can require a separate positioning pass.
+            if (enterPlacementAnimation != null && !positionProvider.applyAnimation) {
+                Box(Modifier.alpha(0f).padding(contentPadding).padding(flyoutPopPaddingFixShadowRender)) {
+                    content()
+                }
+            } else {
+                val animation = if (enterPlacementAnimation == null) {
+                    rememberFlyoutAnimation(motion, positionProvider, visible)
+                } else null
+                AcrylicPopupContent(
                     modifier = modifier,
                     visibleState = visibleState,
-                    placement = positionProvider.targetPlacement,
+                    enterTransition = enterPlacementAnimation?.invoke(positionProvider.targetPlacement)
+                        ?: EnterTransition.None,
+                    exitTransition = exitTransition,
+                    animation = animation,
                     shape = shape,
                     content = content,
                     contentPadding = contentPadding,
-                    enterPlacementAnimation = enterPlacementAnimation,
-                    exitTransition = exitTransition,
                     elevation = elevation,
                     color = color,
                     strokeColor = strokeColor,
                     useAcrylic = useAcrylic,
                 )
-            } else {
-                /* this is the workaround for placement animation */
-                Box(
-                    Modifier.alpha(0f)
-                        .padding(contentPadding)
-                        .padding(flyoutPopPaddingFixShadowRender)
-                ) {
-                    content()
-                }
             }
         }
     }
-}
-
-@Composable
-internal fun FlyoutContent(
-    visibleState: MutableTransitionState<Boolean>,
-    modifier: Modifier = Modifier,
-    placement: FlyoutPlacement = FlyoutPlacement.Auto,
-    enterPlacementAnimation: (placement: FlyoutPlacement) -> EnterTransition = ::defaultFlyoutEnterPlacementAnimation,
-    exitTransition: ExitTransition = fadeOut(flyoutExitSpec()),
-    shape: Shape = FluentTheme.shapes.overlay,
-    contentPadding: PaddingValues = PaddingValues(12.dp),
-    elevation: Dp = ElevationDefaults.flyout,
-    color: Color = FluentTheme.colors.background.acrylic.default,
-    strokeColor: Color = FluentTheme.colors.stroke.surface.flyout,
-    useAcrylic: Boolean = LocalAcrylicPopupEnabled.current,
-    content: @Composable () -> Unit
-) {
-    AcrylicPopupContent(
-        visibleState = visibleState,
-        enterTransition = enterPlacementAnimation(placement),
-        exitTransition = exitTransition,
-        content = content,
-        contentPadding = contentPadding,
-        elevation = elevation,
-        shape = shape,
-        color = color,
-        strokeColor = strokeColor,
-        useAcrylic = useAcrylic,
-        modifier = modifier
-    )
 }
 
 @OptIn(ExperimentalFluentApi::class)
@@ -315,6 +299,8 @@ internal fun AcrylicPopupContent(
     visibleState: MutableTransitionState<Boolean>,
     enterTransition: EnterTransition,
     exitTransition: ExitTransition,
+    animation: FlyoutAnimation? = null,
+    fadeDurationMillis: Int? = null,
     modifier: Modifier = Modifier,
     elevation: Dp,
     shape: Shape,
@@ -337,25 +323,71 @@ internal fun AcrylicPopupContent(
                 }
             )
         ) {
-            Layer(
-                backgroundSizing = BackgroundSizing.InnerBorderEdge,
-                border = BorderStroke(1.dp, strokeColor),
-                shape = shape,
-                elevation = elevation,
-                color = if (useAcrylic) {
-                    Color.Transparent
-                } else {
-                    color
-                },
-                modifier = modifier
-            ) {
-                FlyoutContentLayout(
-                    contentPadding = contentPadding,
-                    material = MaterialDefaults.acrylicDefault(),
-                    useAcrylic = useAcrylic,
+            // AnimatedVisibility's default fade layer clips pixels outside the presenter.
+            // Apply the opacity on the same layer that reserves room for its shadow.
+            val closing = animation?.let {
+                transition.animateFloat(
+                    transitionSpec = { tween(FlyoutFadeDuration, easing = LinearEasing) },
+                    label = "Flyout dismissal"
+                ) { state -> if (state == EnterExitState.PostExit) 1f else 0f }
+            }
+            val surfaceModifier = if (animation != null && closing != null) {
+                animation.modifier(elevation, closing)
+            } else if (fadeDurationMillis != null) {
+                val opacity = transition.animateFloat(
+                    transitionSpec = { tween(fadeDurationMillis, easing = LinearEasing) },
+                    label = "Tooltip opacity"
+                ) { if (it == EnterExitState.Visible) 1f else 0f }
+                Modifier.graphicsLayer {
+                    outsets = LayerOutsets(elevation * 2)
+                    alpha = opacity.value
+                }
+            } else Modifier
+            val border = BorderStroke(1.dp, strokeColor)
+            val fill = if (useAcrylic) Color.Transparent else color
+            if (animation?.motion == FlyoutMotion.Menu || animation?.motion == FlyoutMotion.Submenu) {
+                LayerContent(FluentTheme.colors.text.text.primary) {
+                    MenuPresenter(
+                        modifier.then(surfaceModifier), animation, shape, contentPadding,
+                        Modifier.layer(elevation, shape, border, BackgroundSizing.InnerBorderEdge, fill, false),
+                        useAcrylic, content
+                    )
+                }
+                return@AnimatedVisibility
+            }
+            val presenter: @Composable (Modifier, Dp) -> Unit = { base, surfaceElevation ->
+                Layer(
+                    backgroundSizing = BackgroundSizing.InnerBorderEdge,
+                    border = border,
                     shape = shape,
-                    content = content
-                )
+                    elevation = surfaceElevation,
+                    color = fill,
+                    modifier = base.then(surfaceModifier)
+                ) {
+                    FlyoutContentLayout(
+                        contentPadding = contentPadding,
+                        material = MaterialDefaults.acrylicDefault(),
+                        useAcrylic = useAcrylic,
+                        shape = shape,
+                        content = content
+                    )
+                }
+            }
+            if (animation?.motion == FlyoutMotion.ComboBox && closing != null) {
+                // WinUI casts from the full popup bounds, independently of the animated clip.
+                Box(modifier, propagateMinConstraints = true) {
+                    Spacer(
+                        Modifier.matchParentSize()
+                            .graphicsLayer {
+                                outsets = LayerOutsets(elevation * 2)
+                                alpha = animation.comboBoxShadowAlpha
+                            }
+                            .elevation(elevation, shape)
+                    )
+                    presenter(Modifier, 0.dp)
+                }
+            } else {
+                presenter(modifier, elevation)
             }
         }
     }
@@ -370,31 +402,83 @@ internal fun MaterialContainerScope.FlyoutContentLayout(
     useAcrylic: Boolean = LocalAcrylicPopupEnabled.current,
     content: @Composable () -> Unit
 ) {
-    Layout(
-        content = {
-            val acrylicClip = if (shape is CornerBasedShape) {
-                Modifier.clip(InnerBorderShape(shape, 1.dp))
-            } else {
-                Modifier.padding(1.dp).clip(shape)
-            }
-            Box(
-                modifier = Modifier
-                    .layoutId("placeholder")
-                    .then(acrylicClip)
-                    .materialOverlay(material = material, enabled = { useAcrylic })
-            )
-            Box(modifier = Modifier.padding(contentPadding).layoutId("content")) { content() }
+    val overlay = Modifier.acrylicClip(shape).materialOverlay(material) { useAcrylic }
+    Box(propagateMinConstraints = true) {
+        Spacer(Modifier.matchParentSize().then(overlay))
+        Box(Modifier.padding(contentPadding)) { content() }
+    }
+}
+
+private fun Modifier.acrylicClip(shape: Shape) = if (shape is CornerBasedShape) {
+    clip(InnerBorderShape(shape, 1.dp))
+} else {
+    padding(1.dp).clip(shape)
+}
+
+@OptIn(ExperimentalFluentApi::class)
+@Composable
+private fun MaterialContainerScope.MenuPresenter(
+    modifier: Modifier,
+    animation: FlyoutAnimation,
+    menuShape: Shape,
+    padding: PaddingValues,
+    background: Modifier,
+    useAcrylic: Boolean,
+    content: @Composable () -> Unit
+) {
+    val inner = if (menuShape is CornerBasedShape) InnerBorderShape(menuShape, 1.dp) else menuShape
+    Layout(modifier = modifier, content = {
+        Spacer(background)
+        if (useAcrylic) {
+            // Keep the material recording separate from the animated outer clip.
+            Spacer(Modifier.graphicsLayer().materialOverlay(MaterialDefaults.acrylicDefault()))
         }
-    ) { mesurables, constraints ->
-        val contentPlaceable = mesurables.first { it.layoutId == "content" }.measure(constraints)
-        val placeholder = mesurables.first { it.layoutId == "placeholder" }.measure(
-            Constraints.fixed(contentPlaceable.width, contentPlaceable.height)
-        )
-        layout(contentPlaceable.width, contentPlaceable.height) {
-            placeholder.place(0, 0)
-            contentPlaceable.place(0, 0)
+        Box(Modifier.padding(padding)) { content() }
+    }) { children, constraints ->
+        val body = children.last().measure(constraints)
+        // Keep the blur source at its final size and position throughout the reveal.
+        val blur = if (useAcrylic) children[1].measure(Constraints.fixed(body.width, body.height)) else null
+        layout(body.width, body.height) {
+            // Only the background needs the animated bounds. Defer its measurement
+            // to placement so the popup and its items keep their final constraints.
+            val horizontal = animation.horizontal
+            val dx = if (horizontal) animation.hiddenExtent(body.width, constraints.minWidth) else 0
+            val dy = if (horizontal) 0 else animation.hiddenExtent(body.height, constraints.minHeight)
+            val width = body.width - dx
+            val height = body.height - dy
+            val x = if (animation.opensLeft) dx else 0
+            val y = if (animation.opensUp) dy else 0
+            children[0].measure(Constraints.fixed(width, height)).place(x, y)
+            val bounds = Size(width.toFloat(), height.toFloat())
+            blur?.placeWithLayer(0, 0) {
+                if (width == 0 || height == 0) {
+                    alpha = 0f
+                    return@placeWithLayer
+                }
+                clip = true
+                this.shape = if (dx == 0 && dy == 0) inner else MenuClip(
+                    inner, bounds, Offset(x.toFloat(), y.toFloat())
+                )
+            }
+            val clipX = dx - x
+            val clipY = dy - y
+            body.placeWithLayer(x - clipX, y - clipY) {
+                clip = true
+                this.shape = if (dx == 0 && dy == 0) menuShape else MenuClip(
+                    menuShape, bounds, Offset(clipX.toFloat(), clipY.toFloat())
+                )
+            }
         }
     }
+}
+
+private data class MenuClip(val outer: Shape, val bounds: Size, val offset: Offset) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
+        when (val outline = outer.createOutline(bounds, layoutDirection, density)) {
+            is Outline.Rectangle -> Outline.Rectangle(outline.rect.translate(offset))
+            is Outline.Rounded -> Outline.Rounded(outline.roundRect.translate(offset))
+            is Outline.Generic -> Outline.Generic(Path().apply { addPath(outline.path, offset) })
+        }
 }
 
 @OptIn(ExperimentalFluentApi::class)
@@ -527,24 +611,3 @@ internal fun <T> flyoutEnterSpec() =
 
 internal fun <T> flyoutExitSpec() =
     tween<T>(FluentDuration.ShortDuration, easing = FluentEasing.FastDismissEasing)
-
-internal fun defaultFlyoutEnterPlacementAnimation(placement: FlyoutPlacement): EnterTransition {
-    return fadeIn(flyoutEnterSpec()) + when (placement) {
-        FlyoutPlacement.Auto, FlyoutPlacement.Full -> scaleIn(flyoutEnterSpec())
-        FlyoutPlacement.Top, FlyoutPlacement.TopAlignedEnd, FlyoutPlacement.TopAlignedStart -> slideInVertically(
-            flyoutEnterSpec()
-        ) { (it / 2f).toInt() }
-
-        FlyoutPlacement.Bottom, FlyoutPlacement.BottomAlignedEnd, FlyoutPlacement.BottomAlignedStart -> slideInVertically(
-            flyoutEnterSpec()
-        )
-
-        FlyoutPlacement.Start, FlyoutPlacement.StartAlignedTop, FlyoutPlacement.StartAlignedBottom -> slideInHorizontally(
-            flyoutEnterSpec()
-        ) { (it / 2f).toInt() }
-
-        FlyoutPlacement.End, FlyoutPlacement.EndAlignedTop, FlyoutPlacement.EndAlignedBottom -> slideInHorizontally(
-            flyoutEnterSpec()
-        )
-    }
-}

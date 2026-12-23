@@ -15,6 +15,7 @@ import io.github.composefluent.gallery.resources.Res
 import io.github.composefluent.gallery.resources.icon
 import io.github.composefluent.gallery.window.WindowFrame
 import io.github.composefluent.gallery.window.rememberGalleryFullScreen
+import io.github.composefluent.window.ExperimentalWindowApi
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.skiko.hostOs
 
@@ -27,6 +28,7 @@ fun main(args: Array<String>) {
     runGallery(args)
 }
 
+@OptIn(ExperimentalWindowApi::class)
 private fun runGallery(args: Array<String>) = application {
     if ("--shades-preview" in args) {
         val visible = remember { mutableStateOf(true) }

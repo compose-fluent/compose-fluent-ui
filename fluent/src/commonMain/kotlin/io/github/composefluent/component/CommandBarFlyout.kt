@@ -1,12 +1,10 @@
 package io.github.composefluent.component
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandIn
-import androidx.compose.animation.shrinkOut
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -16,6 +14,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.animation.FluentDuration
@@ -26,6 +27,7 @@ import io.github.composefluent.layout.overflow.OverflowActionScope
 import io.github.composefluent.layout.overflow.OverflowRow
 import io.github.composefluent.layout.overflow.OverflowRowScope
 import io.github.composefluent.layout.overflow.rememberOverflowRowState
+import kotlin.math.roundToInt
 
 /**
  * A flyout that displays a command bar.
@@ -50,7 +52,10 @@ fun CommandBarFlyout(
     modifier: Modifier = Modifier,
     secondary: (@Composable MenuFlyoutScope.(hasOverFlowItem: Boolean) -> Unit)? = null,
     spacing: Dp = 4.dp,
-    positionProvider: FlyoutPositionProvider = rememberFlyoutPositionProvider(initialPlacement = FlyoutPlacement.BottomAlignedEnd),
+    positionProvider: FlyoutPositionProvider = rememberFlyoutPositionProvider(
+        initialPlacement = FlyoutPlacement.BottomAlignedEnd,
+        adaptivePlacement = true
+    ),
     content: OverflowRowScope.() -> Unit
 ) {
     BasicCommandBarFlyout(
@@ -91,7 +96,8 @@ fun LargeCommandBarFlyout(
     secondary: (@Composable MenuFlyoutScope.(hasOverFlowItem: Boolean) -> Unit)? = null,
     spacing: Dp = 4.dp,
     positionProvider: FlyoutPositionProvider = rememberFlyoutPositionProvider(
-        initialPlacement = FlyoutPlacement.BottomAlignedEnd
+        initialPlacement = FlyoutPlacement.BottomAlignedEnd,
+        adaptivePlacement = true
     ),
     content: OverflowRowScope.() -> Unit
 ) {
@@ -133,59 +139,65 @@ private fun BasicCommandBarFlyout(
     ) {
         val menuFlyoutScope = remember { MenuFlyoutScopeImpl() }
         val arrangement = Arrangement.spacedBy(spacing, Alignment.Start)
-        FixedWidthLayout(
-            header = {
-                OverflowRow(
-                    state = state,
-                    horizontalArrangement = if (!state.overflowRange.isEmpty() || secondary != null) {
-                        Arrangement.alignLast(arrangement, Alignment.End)
-                    } else {
-                        arrangement
-                    },
-                    overflowAction = {
-                        CommandBarMoreButton(isLarge) {
-                            onExpandedChanged(!expanded)
-                        }
-                        SideEffect {
-                            scope.value = this@OverflowRow
-                        }
-                    },
-                    content = content,
-                    alwaysShowOverflowAction = secondary != null,
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                    modifier = Modifier
-                        .height(
-                            if (isLarge) {
-                                CommandBarDefaults.CommandBarLargeHeight
-                            } else {
-                                CommandBarDefaults.CommandBarStandardHeight
+        val headerHeight = if (isLarge) {
+            CommandBarDefaults.CommandBarLargeHeight
+        } else {
+            CommandBarDefaults.CommandBarStandardHeight
+        }
+        val transition = updateTransition(expanded, label = "Command bar expansion")
+        val fraction = transition.animateFloat(transitionSpec = { expandSpec() }) { if (it) 1f else 0f }
+        // Measure the complete bar at its target width. Only the outer viewport
+        // changes height, so opening More does not re-query every item's width.
+        Layout(modifier = Modifier.clipToBounds(), content = {
+            FixedWidthLayout(
+                header = {
+                    OverflowRow(
+                        state = state,
+                        horizontalArrangement = if (!state.overflowRange.isEmpty() || secondary != null) {
+                            Arrangement.alignLast(arrangement, Alignment.End)
+                        } else {
+                            arrangement
+                        },
+                        overflowAction = {
+                            CommandBarMoreButton(isLarge) {
+                                onExpandedChanged(!expanded)
                             }
-                        )
-                        .animateContentSize(expandSpec())
-                )
-            },
-            content = {
-                AnimatedVisibility(
-                    visible = expanded,
-                    enter = expandIn(expandSpec()),
-                    exit = shrinkOut(expandSpec()),
-                ) {
-                    Column {
-                        MenuFlyoutSeparator(modifier = Modifier.padding(horizontal = 1.dp))
-                        Column(
-                            modifier = Modifier.padding(top = 0.dp, bottom = 3.dp)
-                        ) {
+                            SideEffect {
+                                scope.value = this@OverflowRow
+                            }
+                        },
+                        content = content,
+                        alwaysShowOverflowAction = secondary != null,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier
+                            .height(headerHeight)
+                            .animateContentSize(expandSpec())
+                    )
+                },
+                content = {
+                    if (transition.currentState || transition.targetState || transition.isRunning) {
+                        val reveal = Modifier.clipToBounds().layout { measurable, constraints ->
+                            val panel = measurable.measure(constraints)
+                            layout(panel.width, panel.height) {
+                                panel.place(0, (panel.height * fraction.value).roundToInt() - panel.height)
+                            }
+                        }
+                        PopupItemColumn(reveal.padding(bottom = 3.dp)) {
+                            MenuFlyoutSeparator(modifier = Modifier.padding(horizontal = 1.dp))
                             scope.value?.apply {
-                                repeat(overflowItemCount) {
-                                    overflowItem(it)
-                                }
+                                repeat(overflowItemCount) { overflowItem(it) }
                             }
-                            secondary?.invoke(menuFlyoutScope, state.overflowRange.isEmpty().not())
+                            secondary?.invoke(menuFlyoutScope, !state.overflowRange.isEmpty())
                         }
                     }
                 }
-            }
-        )
+            )
+        }) { children, constraints ->
+            val bar = children.single().measure(constraints)
+            val header = minOf(headerHeight.roundToPx(), bar.height)
+            val visibleHeight = header + ((bar.height - header) * fraction.value).roundToInt()
+            layout(bar.width, visibleHeight) { bar.place(0, 0) }
+        }
     }
 }
 

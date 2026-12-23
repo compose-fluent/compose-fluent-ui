@@ -1,27 +1,18 @@
 package io.github.composefluent.component
 
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.HoverInteraction
 import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
@@ -29,17 +20,17 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
-import io.github.composefluent.animation.FluentDuration
-import io.github.composefluent.animation.FluentEasing
+import io.github.composefluent.scheme.VisualState
 import io.github.composefluent.scheme.VisualStateScheme
 import kotlinx.coroutines.delay
-import kotlin.uuid.ExperimentalUuidApi
-import kotlin.uuid.Uuid
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /**
  * A container for a menu flyout that displays a flyout next to the content, allowing for
@@ -80,12 +71,7 @@ fun MenuFlyoutContainer(
                 onDismissRequest = { isFlyoutVisible = false },
                 placement = placement,
                 adaptivePlacement = adaptivePlacement,
-                content = {
-                    val containerScope = remember(this@BasicFlyoutContainer, this) {
-                        MenuFlyoutContainerScopeImpl(this@BasicFlyoutContainer, this)
-                    }
-                    containerScope.flyout()
-                },
+                content = { flyout(rememberMenuContainerScope(this@BasicFlyoutContainer)) },
                 onKeyEvent = onKeyEvent,
                 onPreviewKeyEvent = onPreviewKeyEvent
             )
@@ -148,35 +134,50 @@ internal fun MenuFlyout(
     modifier: Modifier = Modifier,
     shape: Shape = FluentTheme.shapes.overlay,
     positionProvider: FlyoutPositionProvider = rememberFlyoutPositionProvider(),
-    enterPlacementAnimation: (FlyoutPlacement) -> EnterTransition = ::defaultFlyoutEnterPlacementAnimation,
+    isSubmenu: Boolean = false,
     onKeyEvent: ((keyEvent: KeyEvent) -> Boolean)? = null,
     onPreviewKeyEvent: ((keyEvent: KeyEvent) -> Boolean)? = null,
     content: @Composable MenuFlyoutScope.() -> Unit
+) {
+    MenuFlyoutSurface(
+        visible, onDismissRequest, modifier, shape, positionProvider, isSubmenu,
+        onKeyEvent, onPreviewKeyEvent
+    ) {
+        val state = rememberScrollState()
+        MenuFlyoutColumn(
+            modifier = Modifier
+                .scrollbar(state = state, orientation = Orientation.Vertical)
+                .verticalScroll(state),
+            content = content
+        )
+    }
+}
+
+@Composable
+internal fun MenuFlyoutSurface(
+    visible: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier,
+    shape: Shape,
+    positionProvider: FlyoutPositionProvider,
+    isSubmenu: Boolean,
+    onKeyEvent: ((KeyEvent) -> Boolean)?,
+    onPreviewKeyEvent: ((KeyEvent) -> Boolean)?,
+    content: @Composable () -> Unit
 ) {
     BasicFlyout(
         visible = visible,
         onDismissRequest = onDismissRequest,
         modifier = modifier,
-        enterPlacementAnimation = enterPlacementAnimation,
+        motion = if (isSubmenu) FlyoutMotion.Submenu else FlyoutMotion.Menu,
         shape = shape,
         positionProvider = positionProvider,
         contentPadding = PaddingValues(vertical = 3.dp),
         onKeyEvent = onKeyEvent,
         onPreviewKeyEvent = onPreviewKeyEvent,
-        focusable = false
-    ) {
-        val state = rememberScrollState()
-        Column(
-            modifier = Modifier
-                .scrollbar(state = state, orientation = Orientation.Vertical)
-                .width(IntrinsicSize.Max)
-                .verticalScroll(state)
-        ) {
-            val scope = remember { MenuFlyoutScopeImpl() }
-            scope.content()
-        }
-
-    }
+        focusable = false,
+        content = content
+    )
 }
 
 /**
@@ -231,16 +232,16 @@ fun MenuFlyoutScope.MenuFlyoutItem(
     }
 ) {
     val actualInteraction = interaction ?: remember { MutableInteractionSource() }
-    registerHoveredMenuItem(actualInteraction) {}
-    ListItem(
+    registerHoveredMenuItem(actualInteraction, noSubmenu)
+    MenuRow(
+        onClick = { onSelectedChanged(!selected) },
         selected = selected,
         selectionType = selectionType,
-        onSelectedChanged = onSelectedChanged,
         icon = icon,
         text = text,
         modifier = modifier,
         trailing = trailing,
-        interaction = interaction,
+        interaction = actualInteraction,
         enabled = enabled,
         colors = colors
     )
@@ -270,14 +271,14 @@ fun MenuFlyoutScope.MenuFlyoutItem(
     colors: VisualStateScheme<ListItemColor> = ListItemDefaults.defaultListItemColors()
 ) {
     val actualInteraction = interaction ?: remember { MutableInteractionSource() }
-    registerHoveredMenuItem(actualInteraction) {}
-    ListItem(
+    registerHoveredMenuItem(actualInteraction, noSubmenu)
+    MenuRow(
         onClick = onClick,
         icon = icon,
         text = text,
         modifier = modifier,
         trailing = trailing,
-        interaction = interaction,
+        interaction = actualInteraction,
         enabled = enabled,
         colors = colors
     )
@@ -304,34 +305,42 @@ fun MenuFlyoutScope.MenuFlyoutItem(
     enabled: Boolean = true,
     colors: VisualStateScheme<ListItemColor> = ListItemDefaults.defaultListItemColors(),
 ) {
-    val paddingTop = with(LocalDensity.current) { flyoutPopPaddingFixShadowRender.roundToPx() }
     BasicFlyoutContainer(
         flyout = {
             MenuFlyout(
                 visible = isFlyoutVisible,
                 onDismissRequest = { isFlyoutVisible = false },
                 positionProvider = rememberSubMenuFlyoutPositionProvider(),
-                enterPlacementAnimation = {
-                    defaultMenuFlyoutEnterPlacementAnimation(
-                        it,
-                        paddingTop
-                    )
-                },
+                isSubmenu = true,
                 content = items
             )
         },
         initialVisible = false
     ) {
         val interactionSource = interaction ?: remember { MutableInteractionSource() }
-        MenuFlyoutItem(
+        // WinUI's SubMenuOpened state keeps the hover fill while the pointer is in a child.
+        val itemColors = if (isFlyoutVisible) VisualStateScheme { state ->
+            colors.schemeFor(when (state) {
+                VisualState.Default, VisualState.Focused -> VisualState.Hovered
+                else -> state
+            })
+        } else colors
+        this@MenuFlyoutItem.MenuRow(
             onClick = { isFlyoutVisible = !isFlyoutVisible },
             icon = icon,
             text = text,
-            trailing = { ListItemDefaults.CascadingIcon() },
+            trailing = {
+                // A plain ListItem measures its trailing slot before its weighted label.
+                if ((this@MenuFlyoutItem as? MenuColumnOwner)?.columns == null) {
+                    ListItemDefaults.CascadingIcon()
+                } else Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                    ListItemDefaults.CascadingIcon()
+                }
+            },
             modifier = modifier,
             interaction = interactionSource,
             enabled = enabled,
-            colors = colors
+            colors = itemColors
         )
 
         registerHoveredMenuItem(interactionSource) {
@@ -340,31 +349,77 @@ fun MenuFlyoutScope.MenuFlyoutItem(
     }
 }
 
-internal class MenuFlyoutScopeImpl : MenuFlyoutScope {
-    var latestHoveredItem: String? by mutableStateOf(null)
+internal interface MenuColumnOwner {
+    val columns: MenuColumns?
+}
 
-    @OptIn(ExperimentalUuidApi::class)
+@Composable
+private fun MenuFlyoutScope.MenuRow(
+    onClick: () -> Unit,
+    text: @Composable () -> Unit,
+    modifier: Modifier,
+    icon: (@Composable () -> Unit)?,
+    trailing: (@Composable () -> Unit)?,
+    interaction: MutableInteractionSource,
+    enabled: Boolean,
+    colors: VisualStateScheme<ListItemColor>,
+    selected: Boolean = false,
+    selectionType: ListItemSelectionType? = null
+) {
+    val columns = (this as? MenuColumnOwner)?.columns
+    val indicator: (@Composable () -> Unit)? = if (selectionType == ListItemSelectionType.Standard) {
+        { ListItemDefaults.Indicator(selected, enabled) }
+    } else null
+    val selection: (@Composable () -> Unit)? = when (selectionType) {
+        ListItemSelectionType.Check -> { { if (selected) ListItemDefaults.CheckIcon() } }
+        ListItemSelectionType.Radio -> { { if (selected) ListItemDefaults.RadioIcon() } }
+        else -> null
+    }
+    if (columns == null) {
+        ListItem(onClick, text, modifier, selection, indicator, icon, trailing, interaction, enabled, colors)
+        return
+    }
+    ListItemSurface(modifier.menuRowInset(), onClick, indicator, interaction, enabled, colors) { rowModifier, color ->
+        MenuItemRow(columns, rowModifier, selection, icon, text, trailing, color)
+    }
+}
+
+private val noSubmenu: (Boolean) -> Unit = {}
+
+internal class MenuFlyoutScopeImpl(
+    override val columns: MenuColumns? = null
+) : MenuFlyoutScope, MenuColumnOwner {
+    // Only the previous parent needs to react when the pointer enters another row.
+    private var active: ((Boolean) -> Unit)? = null
+
     @Composable
     override fun registerHoveredMenuItem(
         interaction: MutableInteractionSource,
         onDelayedHoveredChanged: (hovered: Boolean) -> Unit
     ) {
-        val isHovered = interaction.collectIsHoveredAsState()
-        val uuid = remember { Uuid.random().toString() }
-        val delayHovered = remember { mutableStateOf(false) }
-        LaunchedEffect(isHovered.value) {
-            if (isHovered.value) {
-                latestHoveredItem = uuid
-                delay(250)
-                delayHovered.value = true
+        val callback = rememberUpdatedState(onDelayedHoveredChanged)
+        LaunchedEffect(this, interaction) {
+            val notify: (Boolean) -> Unit = { callback.value(it) }
+            var pending: Job? = null
+            try {
+                interaction.interactions.collect { event ->
+                    when (event) {
+                        is HoverInteraction.Enter -> {
+                            if (active !== notify) active?.invoke(false)
+                            active = notify
+                            pending?.cancel()
+                            if (callback.value === noSubmenu) return@collect
+                            pending = launch {
+                                delay(250)
+                                if (active === notify) notify(true)
+                            }
+                        }
+                        is HoverInteraction.Exit -> pending?.cancel()
+                    }
+                }
+            } finally {
+                if (active === notify) active = null
             }
-        }
-
-        LaunchedEffect(latestHoveredItem, delayHovered.value) {
-            if (latestHoveredItem != uuid) {
-                delayHovered.value = false
-            }
-            onDelayedHoveredChanged(latestHoveredItem == uuid && delayHovered.value)
         }
     }
 }
@@ -421,44 +476,16 @@ interface MenuFlyoutScope {
  */
 interface MenuFlyoutContainerScope : MenuFlyoutScope, FlyoutContainerScope
 
+@Composable
+internal fun MenuFlyoutScope.rememberMenuContainerScope(container: FlyoutContainerScope): MenuFlyoutContainerScope =
+    remember(container, this) { MenuFlyoutContainerScopeImpl(container, this) }
+
 private class MenuFlyoutContainerScopeImpl(
     flyoutScope: FlyoutContainerScope,
     menuFlyoutScope: MenuFlyoutScope
 ) : MenuFlyoutContainerScope, FlyoutContainerScope by flyoutScope,
-    MenuFlyoutScope by menuFlyoutScope
-
-internal fun defaultMenuFlyoutEnterPlacementAnimation(
-    placement: FlyoutPlacement,
-    paddingTop: Int
-): EnterTransition {
-    return fadeIn(menuFlyoutEnterSpec()) + when (placement) {
-        FlyoutPlacement.Auto, FlyoutPlacement.Full -> scaleIn(menuFlyoutEnterSpec())
-
-        // slide from top
-        FlyoutPlacement.Start,
-        FlyoutPlacement.End,
-        FlyoutPlacement.Bottom,
-        FlyoutPlacement.BottomAlignedStart,
-        FlyoutPlacement.BottomAlignedEnd,
-        FlyoutPlacement.StartAlignedTop,
-        FlyoutPlacement.EndAlignedTop -> slideInVertically(menuFlyoutEnterSpec()) { -paddingTop } +
-                expandVertically(
-                    animationSpec = menuFlyoutEnterSpec(),
-                    expandFrom = Alignment.Top,
-                    initialHeight = { it }
-                )
-
-        //slide from bottom
-        FlyoutPlacement.Top,
-        FlyoutPlacement.TopAlignedStart,
-        FlyoutPlacement.TopAlignedEnd,
-        FlyoutPlacement.StartAlignedBottom,
-        FlyoutPlacement.EndAlignedBottom -> slideInVertically(menuFlyoutEnterSpec()) { paddingTop } +
-                expandVertically(
-                    animationSpec = menuFlyoutEnterSpec(),
-                    initialHeight = { it }
-                )
-    }
+    MenuFlyoutScope by menuFlyoutScope, MenuColumnOwner {
+    override val columns = (menuFlyoutScope as? MenuColumnOwner)?.columns
 }
 
 @Composable
@@ -478,6 +505,22 @@ internal class SubMenuFlyoutPositionProvider(
     initialPlacement: FlyoutPlacement,
     paddingToAnchor: PaddingValues,
 ) : FlyoutPositionProvider(density, initialPlacement, paddingToAnchor) {
+    // Add both 1 dp menu borders to the 4 dp content overlap.
+    private val overlap = with(density) { 6.dp.roundToPx() }
+
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize
+    ): IntOffset {
+        // WinUI CascadingMenuHelper overlaps the parent item on either opening side.
+        // Inset before choosing a side so the fit check uses the same overlap.
+        val inset = minOf(overlap, anchorBounds.width / 2)
+        val anchor = anchorBounds.copy(left = anchorBounds.left + inset, right = anchorBounds.right - inset)
+        return super.calculatePosition(anchor, windowSize, layoutDirection, popupContentSize)
+    }
+
     override fun Density.calculateTargetPlacement(
         anchorBounds: IntRect,
         windowSize: IntSize,
@@ -492,6 +535,3 @@ internal class SubMenuFlyoutPositionProvider(
         )
     }
 }
-
-private fun <T> menuFlyoutEnterSpec() =
-    tween<T>(FluentDuration.ShortDuration, easing = FluentEasing.FastInvokeEasing)

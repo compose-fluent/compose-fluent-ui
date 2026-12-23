@@ -1,11 +1,5 @@
 package io.github.composefluent.component
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -22,7 +16,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -32,18 +25,6 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
-import io.github.composefluent.ExperimentalFluentApi
-import io.github.composefluent.FluentTheme
-import io.github.composefluent.LocalAcrylicPopupEnabled
-import io.github.composefluent.LocalWindowAcrylicContainer
-import io.github.composefluent.animation.FluentDuration
-import io.github.composefluent.animation.FluentEasing
-import io.github.composefluent.background.MaterialDefaults
-import io.github.composefluent.background.BackgroundSizing
-import io.github.composefluent.background.ElevationDefaults
-import io.github.composefluent.background.Layer
 
 /**
  * A dropdown menu.
@@ -69,34 +50,32 @@ fun DropdownMenu(
     modifier: Modifier = Modifier,
     onPreviewKeyEvent: ((KeyEvent) -> Boolean) = { false },
     onKeyEvent: ((KeyEvent) -> Boolean) = { false },
-    offset: DpOffset = DpOffset(0.dp, 0.dp), // TODO: Offset
+    offset: DpOffset = DpOffset(0.dp, 0.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val expandedStates = remember { MutableTransitionState(false) }
-    expandedStates.targetState = expanded
-
-    if (expandedStates.currentState || expandedStates.targetState) {
-        val density = LocalDensity.current
-
-        val popupPositionProvider = DropdownMenuPositionProvider(density, offset)
-
-        Popup(
-            properties = PopupProperties(focusable = true),
-            onDismissRequest = onDismissRequest,
-            onKeyEvent = onKeyEvent,
-            onPreviewKeyEvent = onPreviewKeyEvent,
-            popupPositionProvider = popupPositionProvider,
-        ) {
-            DropdownMenuContent(
-                expandedStates = expandedStates,
-                modifier = modifier,
-                content = content
-            )
-        }
+    val density = LocalDensity.current
+    BasicFlyout(
+        visible = expanded,
+        onDismissRequest = onDismissRequest,
+        onKeyEvent = onKeyEvent,
+        onPreviewKeyEvent = onPreviewKeyEvent,
+        clippingEnabled = true,
+        motion = FlyoutMotion.Menu,
+        positionProvider = remember(density, offset) { DropdownMenuPositionProvider(density, offset) },
+        contentPadding = PaddingValues(4.dp)
+    ) {
+        Column(
+            modifier = modifier.width(IntrinsicSize.Max).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            content = content
+        )
     }
 }
 
-internal class DropdownMenuPositionProvider(val density: Density, val offset: DpOffset) : PopupPositionProvider {
+internal class DropdownMenuPositionProvider(
+    private val density: Density,
+    private val offset: DpOffset
+) : FlyoutPositionProvider(density, FlyoutPlacement.Bottom) {
     override fun calculatePosition(
         anchorBounds: IntRect,
         windowSize: IntSize,
@@ -111,65 +90,17 @@ internal class DropdownMenuPositionProvider(val density: Density, val offset: Dp
         val bottomSpace = windowSize.height - anchorBounds.bottom
         val needSpace = popupContentSize.height + gap
 
-        val popupToTop = bottomSpace < needSpace && topSpace > needSpace
+        val popupToTop = bottomSpace < needSpace && topSpace >= needSpace
 
+        targetPlacement = if (popupToTop) FlyoutPlacement.Top else FlyoutPlacement.Bottom
+        applyAnimation = true
         val y = if (popupToTop) {
             anchorBounds.top - needSpace
         } else {
             anchorBounds.bottom + gap
         }
         with(density) {
-            offset.x.roundToPx()
-            offset.y.roundToPx()
             return IntOffset(x + offset.x.roundToPx(), y + offset.y.roundToPx())
-        }
-    }
-}
-
-@OptIn(ExperimentalFluentApi::class)
-@Composable
-internal fun DropdownMenuContent(
-    expandedStates: MutableTransitionState<Boolean>,
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    AnimatedVisibility(
-        visibleState = expandedStates,
-        enter = expandVertically(
-            tween(FluentDuration.ShortDuration, easing = FluentEasing.FastInvokeEasing)
-        ), // TODO: If popup direction is upward, the expanding animation should be bottom-to-top.
-        exit = fadeOut(tween(FluentDuration.ShortDuration, easing = FluentEasing.FastDismissEasing))
-    ) {
-        val shape = FluentTheme.shapes.overlay
-        val useAcrylic = LocalAcrylicPopupEnabled.current
-        Layer(
-            elevation = ElevationDefaults.flyout,
-            color = if (!useAcrylic) {
-                FluentTheme.colors.background.acrylic.default
-            } else {
-                Color.Transparent
-            },
-            shape = shape,
-            border = BorderStroke(1.dp, FluentTheme.colors.stroke.surface.flyout),
-            backgroundSizing = BackgroundSizing.InnerBorderEdge
-        ) {
-
-            with(LocalWindowAcrylicContainer.current) {
-                FlyoutContentLayout(
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                    material = MaterialDefaults.acrylicDefault(),
-                    shape = shape,
-                    content = {
-                        Column(
-                            modifier = modifier
-                                .width(IntrinsicSize.Max)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                            content = content
-                        )
-                    }
-                )
-            }
         }
     }
 }

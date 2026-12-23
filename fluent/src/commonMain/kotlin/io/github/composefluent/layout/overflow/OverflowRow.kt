@@ -283,12 +283,15 @@ internal fun rememberOverflowRowItemMeasurePolicy(
         val bottomPadding = contentPadding.calculateBottomPadding().toPx()
         val leftPadding = contentPadding.calculateLeftPadding(layoutDirection).toPx()
         val rightPadding = contentPadding.calculateRightPadding(layoutDirection).toPx()
-        val itemConstraints = constraints.copy(
-            minWidth = 0,
-            minHeight = 0,
-            maxWidth = (constraints.maxWidth - leftPadding - rightPadding).toInt(),
-            maxHeight = (constraints.maxHeight - topPadding - bottomPadding).toInt()
+        // During window resizing the available space can be smaller than the padding.
+        val itemConstraints = Constraints(
+            maxWidth = (constraints.maxWidth - leftPadding - rightPadding).toInt().coerceAtLeast(0),
+            maxHeight = (constraints.maxHeight - topPadding - bottomPadding).toInt().coerceAtLeast(0)
         )
+        if (itemConstraints.maxWidth == 0 || itemConstraints.maxHeight == 0) {
+            state.overflowRange = 0 until itemProvider.itemCount - 1
+            return@LazyLayoutMeasurePolicy layout(constraints.minWidth, constraints.minHeight) {}
+        }
         val overflowPlaceable =
             compose(itemProvider.itemCount - 1).map { it.measure(itemConstraints) }[0]
 

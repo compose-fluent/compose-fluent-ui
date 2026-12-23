@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.PopupPositionProvider
 import kotlin.jvm.JvmInline
+import kotlin.math.roundToInt
 
 /**
  * Creates and remembers a [FlyoutPositionProvider] that can be used to position a flyout relative to an anchor.
@@ -50,6 +51,8 @@ open class FlyoutPositionProvider(
     private val adaptivePlacement: Boolean = false,
 ) : PopupPositionProvider {
 
+    internal val isAutoPlacement get() = initialPlacement == FlyoutPlacement.Auto
+
     var applyAnimation by mutableStateOf(false)
         protected set
 
@@ -84,6 +87,22 @@ open class FlyoutPositionProvider(
                     )
                     when {
                         hasHorizontalSpace && hasVerticalSpace -> initialPlacement
+                        horizontalPlacement == HorizontalPlacement.AlignedStart ||
+                            horizontalPlacement == HorizontalPlacement.AlignedEnd -> {
+                            // Preserve vertical opening when only the aligned edge needs to flip.
+                            if (!hasHorizontalSpace) {
+                                horizontalPlacement = if (horizontalPlacement == HorizontalPlacement.AlignedStart) {
+                                    HorizontalPlacement.AlignedEnd
+                                } else {
+                                    HorizontalPlacement.AlignedStart
+                                }
+                            }
+                            if (!hasVerticalSpace) {
+                                verticalPlacement = calculateTopOrBottomPlacement(anchorBounds, windowSize, popupActualSize)
+                            }
+                            transformPlacement(horizontalPlacement, verticalPlacement)
+                        }
+
                         hasHorizontalSpace -> transformPlacement(
                             horizontalPlacement,
                             calculateTopOrBottomPlacement(
@@ -137,7 +156,7 @@ open class FlyoutPositionProvider(
             }
             val popupActualCenter = popupActualSize.center
             val anchorCenter = anchorBounds.center
-            return IntOffset(
+            val position = IntOffset(
                 x = (getOffsetX(
                     horizontalPlacement,
                     layoutDirection,
@@ -155,6 +174,13 @@ open class FlyoutPositionProvider(
                     popupActualCenter,
                     windowSize
                 ) - popupPadding).toInt()
+            )
+            // An expanded toolbar may fit in the window but on neither side of its anchor.
+            if (!adaptivePlacement || windowSize.width <= 0 || windowSize.height <= 0) return position
+            val inset = popupPadding.roundToInt()
+            return IntOffset(
+                position.x.coerceIn(-inset, maxOf(-inset, windowSize.width - popupContentSize.width + inset)),
+                position.y.coerceIn(-inset, maxOf(-inset, windowSize.height - popupContentSize.height + inset))
             )
         }
     }
@@ -235,7 +261,7 @@ open class FlyoutPositionProvider(
         with(density) {
             val hasVertical = when (verticalPlacement) {
                 VerticalPlacement.Top -> popupContentSize.height + paddingToAnchor.calculateTopPadding()
-                    .toPx() >= anchorBounds.top
+                    .toPx() <= anchorBounds.top
 
                 VerticalPlacement.AlignedTop -> windowSize.height >= anchorBounds.top + paddingToAnchor.calculateTopPadding()
                     .toPx() + popupContentSize.height
@@ -385,34 +411,13 @@ open class FlyoutPositionProvider(
         popupContentSize: Size
     ): HorizontalPlacement {
         with(density) {
-            val isLRT = layoutDirection == LayoutDirection.Ltr
-            val halfContentWidth = popupContentSize.width / 2f
-            val center = anchorBounds.center
-            val hasLeftSpace =
-                center.x >= halfContentWidth + paddingToAnchor.calculateLeftPadding(layoutDirection)
-                    .toPx()
-            val hasRightSpace =
-                windowSize.width - center.x >= halfContentWidth + paddingToAnchor.calculateRightPadding(
-                    layoutDirection
-                ).toPx()
-
+            val left = anchorBounds.left - paddingToAnchor.calculateLeftPadding(layoutDirection).toPx()
+            val right = windowSize.width - anchorBounds.right - paddingToAnchor.calculateRightPadding(layoutDirection).toPx()
+            val (start, end) = if (layoutDirection == LayoutDirection.Ltr) left to right else right to left
             return when {
-                hasRightSpace -> {
-                    if (isLRT) {
-                        HorizontalPlacement.End
-                    } else {
-                        HorizontalPlacement.Start
-                    }
-                }
-
-                hasLeftSpace -> {
-                    if (isLRT) {
-                        HorizontalPlacement.Start
-                    } else {
-                        HorizontalPlacement.End
-                    }
-                }
-
+                end >= popupContentSize.width -> HorizontalPlacement.End
+                start >= popupContentSize.width -> HorizontalPlacement.Start
+                start > end -> HorizontalPlacement.Start
                 else -> HorizontalPlacement.End
             }
         }

@@ -3,12 +3,15 @@
 package io.github.composefluent.gallery.screen.status
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.component.Button
 import io.github.composefluent.component.Text
 import io.github.composefluent.component.TooltipBox
+import io.github.composefluent.component.TooltipPlacement
 import io.github.composefluent.component.rememberTooltipPositionProvider
 import io.github.composefluent.component.rememberTooltipState
 import io.github.composefluent.gallery.annotation.Component
@@ -32,6 +35,12 @@ fun TooltipScreen() {
             title = "Basic TooltipBox",
             sourceCode = sourceCodeOfBasicTooltipBoxSample,
             content = { BasicTooltipBoxSample() }
+        )
+
+        Section(
+            title = "Tooltip placement",
+            sourceCode = sourceCodeOfTooltipPlacementSample,
+            content = { TooltipPlacementSample() }
         )
 
         Section(
@@ -68,5 +77,22 @@ private fun TooltipBoxWithAnchorPaddingSample() {
         )
     ) {
         Text("TextBlock with an offset ToolTip.")
+    }
+}
+
+@Sample
+@Composable
+private fun TooltipPlacementSample() {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TooltipPlacement.entries.forEach { side ->
+            val state = rememberTooltipState()
+            TooltipBox(
+                state = state,
+                tooltip = { Text("Simple Tooltip") },
+                positionProvider = rememberTooltipPositionProvider(state, side)
+            ) {
+                Button(onClick = {}) { Text(side.name) }
+            }
+        }
     }
 }

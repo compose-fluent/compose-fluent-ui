@@ -22,8 +22,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.layout.overflow.OverflowRow
 import io.github.composefluent.layout.overflow.OverflowRowScope
@@ -108,7 +108,7 @@ fun MenuBarScope.MenuBarItem(
                 adaptivePlacement = true,
                 paddingToAnchor = PaddingValues()
             ),
-            content = { items(containerScope) }
+            content = { items(rememberMenuContainerScope(containerScope)) }
         )
 
         MenuBarButton(
@@ -169,7 +169,7 @@ fun OverflowMenuBarItemScope.MenuBarItem(
                     adaptivePlacement = true,
                     paddingToAnchor = PaddingValues()
                 ),
-                content = { items(containerScope) }
+                content = { items(rememberMenuContainerScope(containerScope)) }
             )
 
             MenuBarButton(
@@ -191,15 +191,12 @@ fun OverflowMenuBarItemScope.MenuBarItem(
                         }
                     }
                 )
-                val paddingTop = with(LocalDensity.current) { flyoutPopPaddingFixShadowRender.roundToPx() }
                 MenuFlyout(
                     visible = containerScope.isFlyoutVisible,
                     onDismissRequest = { containerScope.isFlyoutVisible = false },
                     positionProvider = rememberSubMenuFlyoutPositionProvider(),
-                    enterPlacementAnimation = {
-                        defaultMenuFlyoutEnterPlacementAnimation(it, paddingTop)
-                    },
-                    content = { items(containerScope) }
+                    isSubmenu = true,
+                    content = { items(rememberMenuContainerScope(containerScope)) }
                 )
 
                 ListItem(
@@ -231,6 +228,7 @@ fun OverflowMenuBarItemScope.MenuBarItem(
  *                functions to add menu items to the bar, including items that
  *                may be placed in the overflow menu.
  */
+@OptIn(ExperimentalFluentApi::class)
 @Composable
 fun OverflowMenuBar(
     modifier: Modifier = Modifier,
@@ -244,13 +242,21 @@ fun OverflowMenuBar(
         horizontalArrangement = Arrangement.spacedBy(MenuBarItemSpacing),
         overflowAction = {
             var expanded by remember { mutableStateOf(false) }
-            Box {
+            val anchor = rememberFlyoutAnchorScope(0.dp)
+            Box(with(anchor) { Modifier.flyoutAnchor() }) {
                 MenuFlyout(
+                    modifier = with(anchor) { Modifier.flyoutSize() },
                     visible = expanded,
-                    onDismissRequest = { expanded = false },
+                    onDismissRequest = {
+                        expanded = false
+                        // Keep a main menu selected if hover already switched to it.
+                        if (menuBarScope.currentItem in overflowItems) {
+                            menuBarScope.currentItem = null
+                        }
+                    },
                     positionProvider = rememberFlyoutPositionProvider(
                         initialPlacement = FlyoutPlacement.BottomAlignedEnd,
-                        adaptivePlacement = false,
+                        adaptivePlacement = true,
                         paddingToAnchor = PaddingValues()
                     ),
                     content = {

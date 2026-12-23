@@ -1,8 +1,5 @@
 package io.github.composefluent.component
 
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.ContextMenuArea
 import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.foundation.ContextMenuRepresentation
@@ -38,8 +35,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.sp
-import io.github.composefluent.animation.FluentDuration
-import io.github.composefluent.animation.FluentEasing
 import io.github.composefluent.component.FluentContextMenuItem.KeyData
 import org.jetbrains.skiko.hostOs
 
@@ -84,8 +79,7 @@ internal object FluentContextMenuRepresentation : ContextMenuRepresentation {
             },
             positionProvider = remember(rect, density) {
                 ContextMenuFlyoutPositionProvider(rect, density)
-            },
-            enterPlacementAnimation = { enterAnimation() }
+            }
         ) {
             val menuItems = items()
             val shouldPaddingIcon =
@@ -168,13 +162,6 @@ internal object FluentContextMenuRepresentation : ContextMenuRepresentation {
         }
     }
 
-
-    private fun enterAnimation(): EnterTransition {
-        return fadeIn(defaultAnimationSpec())
-    }
-
-    private fun <T> defaultAnimationSpec() =
-        tween<T>(FluentDuration.ShortDuration, easing = FluentEasing.FastInvokeEasing)
 }
 
 @OptIn(ExperimentalFoundationApi::class)
