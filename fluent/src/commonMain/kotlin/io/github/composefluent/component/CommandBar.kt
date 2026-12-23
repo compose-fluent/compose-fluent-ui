@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.LocalContentColor
 import io.github.composefluent.animation.FluentDuration
@@ -135,6 +136,7 @@ fun LargeCommandBar(
     )
 }
 
+@OptIn(ExperimentalFluentApi::class)
 @Composable
 private fun BasicCommandBar(
     expanded: Boolean,
@@ -152,11 +154,17 @@ private fun BasicCommandBar(
         targetValue = color,
         animationSpec = tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
     )
+    val anchor = when (placement) {
+        FlyoutPlacement.Auto, FlyoutPlacement.Top, FlyoutPlacement.TopAlignedStart, FlyoutPlacement.TopAlignedEnd,
+        FlyoutPlacement.Bottom, FlyoutPlacement.BottomAlignedStart, FlyoutPlacement.BottomAlignedEnd ->
+            rememberFlyoutAnchorScope(0.dp)
+        else -> null
+    }
     val state = rememberOverflowRowState()
     val scope = remember(content) { mutableStateOf<OverflowActionScope?>(null) }
     Layer(
         backgroundSizing = BackgroundSizing.InnerBorderEdge,
-        modifier = modifier.height(
+        modifier = (anchor?.run { modifier.flyoutAnchor() } ?: modifier).height(
             if (isLarge) {
                 CommandBarDefaults.CommandBarLargeHeight
             } else {
@@ -188,12 +196,14 @@ private fun BasicCommandBar(
             contentPadding = PaddingValues(horizontal = 8.dp)
         )
         MenuFlyout(
+            modifier = anchor?.run { Modifier.flyoutSize() } ?: Modifier,
             visible = expanded,
             onDismissRequest = {
                 onExpandedChanged(false)
             },
             positionProvider = rememberFlyoutPositionProvider(
                 initialPlacement = placement,
+                adaptivePlacement = anchor != null,
                 paddingToAnchor = PaddingValues()
             ),
             content = {
