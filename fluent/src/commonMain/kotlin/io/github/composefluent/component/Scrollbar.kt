@@ -28,22 +28,31 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.PointerEvent
@@ -56,6 +65,7 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.node.requireDensity
+import androidx.compose.ui.node.requireGraphicsContext
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -73,12 +83,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.util.fastFirstOrNull
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.blur.hazeBlur
 import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.LocalContentAlpha
 import io.github.composefluent.LocalContentColor
 import io.github.composefluent.animation.FluentDuration
 import io.github.composefluent.animation.FluentEasing
+import io.github.composefluent.background.MaterialDefaults
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -86,8 +101,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /**
  * Draws a Fluent scrollbar as an overlay along the selected edge of this modifier's content.
@@ -198,7 +211,17 @@ private fun Modifier.scrollbarNode(
         else -> FontIconPrimitive.CaretRight
     }
     val modifier = if (resolver == null) this else styleResolver(resolver)
-    return modifier then ScrollbarElement(
+    val track = remember { ScrollbarTrack() }
+    // Prepare Haze during the hover delay and detach it as soon as the fade-out finishes.
+    val active by remember(state, track) {
+        derivedStateOf {
+            (track.highlightTarget || track.opacity.value > 0f) && state != null && state.hasScrollRange()
+        }
+    }
+    val acrylic = active && colors.backgroundColor == FluentTheme.colors.background.acrylic.default
+    val scrollbar = modifier then ScrollbarElement(
+        track = track,
+        acrylic = acrylic,
         state = state,
         onThumbDrag = onThumbDrag,
         onThumbDragDelta = onThumbDragDelta,
@@ -214,6 +237,11 @@ private fun Modifier.scrollbarNode(
         startIndicatorPainter = rememberVectorPainter(startIndicator.vector()),
         endIndicatorPainter = rememberVectorPainter(endIndicator.vector()),
     )
+    if (!acrylic) return scrollbar
+    val blur = MaterialDefaults.acrylicDefault().overlayStyle
+    // Content blur replaces its input. Keep access to that input for the unfiltered viewport.
+    return scrollbar.hazeBlur(input = HazeInput.Content, style = blur)
+        .drawWithContent { track.drawInput(this) }
 }
 
 @Composable
@@ -536,7 +564,18 @@ internal suspend fun scrollToIndicatorPosition(
     }
 }
 
+private fun ScrollIndicatorState.hasScrollRange() =
+    scrollOffset in 0 until Int.MAX_VALUE && viewportSize in 1 until contentSize && contentSize != Int.MAX_VALUE
+
+private class ScrollbarTrack {
+    var highlightTarget by mutableStateOf(false)
+    val opacity = Animatable(0f)
+    var drawInput: ContentDrawScope.() -> Unit = { drawContent() }
+}
+
 private data class ScrollbarElement(
+    val track: ScrollbarTrack,
+    val acrylic: Boolean,
     val state: ScrollIndicatorState?,
     val reverseLayout: Boolean,
     val onThumbDrag: ((positionFraction: Float) -> Unit)?,
@@ -553,6 +592,8 @@ private data class ScrollbarElement(
     val endIndicatorPainter: Painter,
 ) : ModifierNodeElement<ScrollbarNode>() {
     override fun create() = ScrollbarNode(
+        track = track,
+        acrylic = acrylic,
         state = state,
         reverseLayout = reverseLayout,
         onThumbDrag = onThumbDrag,
@@ -571,6 +612,8 @@ private data class ScrollbarElement(
 
     override fun update(node: ScrollbarNode) {
         node.update(
+            track = track,
+            acrylic = acrylic,
             state = state,
             reverseLayout = reverseLayout,
             onThumbDrag = onThumbDrag,
@@ -643,6 +686,8 @@ internal sealed class ScrollbarPlacement(val orientation: Orientation) {
 }
 
 private class ScrollbarNode(
+    private var track: ScrollbarTrack,
+    private var acrylic: Boolean,
     state: ScrollIndicatorState?,
     reverseLayout: Boolean,
     onThumbDrag: ((positionFraction: Float) -> Unit)?,
@@ -674,21 +719,50 @@ private class ScrollbarNode(
     private var startIndicatorPainter = startIndicatorPainter
     private var endIndicatorPainter = endIndicatorPainter
     private var pointerHovered = false
-    private var highlightTarget = false
     private var pressedPart = ScrollbarPart.None
     private var dragGrabOffset = 0f
     private var dragLastPosition = 0f
     private var dragGeometry: ScrollbarGeometry? = null
     private var dragThumbOffset = 0f
     private val thumbExpansion = Animatable(0f)
-    private val trackOpacity = Animatable(0f)
+    private val trackOpacity get() = track.opacity
+    private var contentLayer: GraphicsLayer? = null
+    private var effectLayer: GraphicsLayer? = null
+    private val trackClip by lazy(LazyThreadSafetyMode.NONE) { Path() }
+    private var clipBounds = Rect.Zero
+
+    override fun onAttach() {
+        if (acrylic) attachAcrylic()
+    }
+
+    private fun attachAcrylic() {
+        val context = requireGraphicsContext()
+        val content = context.createGraphicsLayer()
+        contentLayer = content
+        effectLayer = context.createGraphicsLayer()
+        track.drawInput = drawInput@{
+            content.record { this@drawInput.drawContent() }
+            drawLayer(content)
+        }
+    }
+
+    private fun releaseAcrylic() {
+        track.drawInput = { drawContent() }
+        val context = requireGraphicsContext()
+        contentLayer?.let(context::releaseGraphicsLayer)
+        effectLayer?.let(context::releaseGraphicsLayer)
+        contentLayer = null
+        effectLayer = null
+    }
+
     private val indicatorScale = Animatable(1f)
-    private var pendingHighlight: Job? = null
     private var highlightJob: Job? = null
     private var indicatorScaleJob: Job? = null
     private var repeatPressJob: Job? = null
 
     fun update(
+        track: ScrollbarTrack,
+        acrylic: Boolean,
         state: ScrollIndicatorState?,
         reverseLayout: Boolean,
         onThumbDrag: ((positionFraction: Float) -> Unit)?,
@@ -704,6 +778,12 @@ private class ScrollbarNode(
         startIndicatorPainter: Painter,
         endIndicatorPainter: Painter,
     ) {
+        if (this.acrylic != acrylic || this.track !== track) {
+            if (isAttached && this.acrylic) releaseAcrylic()
+            this.track = track
+            this.acrylic = acrylic
+            if (isAttached && acrylic) attachAcrylic()
+        }
         val stateChanged = this.state !== state
         val placementChanged = this.reverseLayout != reverseLayout ||
                 this.layout != layout ||
@@ -811,9 +891,6 @@ private class ScrollbarNode(
                 }
                 animateIndicatorScale(part.isIndicator)
                 if (part != ScrollbarPart.None) change.consume()
-                if (part != ScrollbarPart.None) {
-                    animateHighlight(true, delayMillis = 0)
-                }
                 invalidateDraw()
             }
             change.pressed && pressedPart == ScrollbarPart.Thumb -> {
@@ -851,11 +928,13 @@ private class ScrollbarNode(
 
     override fun onCancelPointerInput() {
         resetPressedInteraction()
-        setPointerHovered(false)
+        pointerHovered = false
+        animateHighlight(false)
+        invalidateDraw()
     }
 
     override fun onDetach() {
-        pendingHighlight?.cancel()
+        if (acrylic) releaseAcrylic()
         highlightJob?.cancel()
         indicatorScaleJob?.cancel()
         repeatPressJob?.cancel()
@@ -998,38 +1077,33 @@ private class ScrollbarNode(
         invalidateDraw()
     }
 
-    private fun animateHighlight(
-        value: Boolean,
-        delayMillis: Long = if (value) ExpandDelayMillis else ContractDelayMillis,
-    ) {
-        if (highlightTarget == value && !(delayMillis == 0L && pendingHighlight?.isActive == true)) return
-        highlightTarget = value
-        pendingHighlight?.cancel()
-        // Let an in-flight transition finish while waiting for the opposite hover delay.
-        pendingHighlight = coroutineScope.launch {
-            delay(delayMillis)
-            val target = if (value) 1f else 0f
-            if (thumbExpansion.targetValue == target && trackOpacity.targetValue == target) return@launch
-            highlightJob?.cancel()
-            highlightJob = coroutineScope.launch {
-                launch {
-                    trackOpacity.animateTo(target, tween(TrackFadeMillis, easing = FluentEasing.FadeInFadeOutEasing))
-                }
-                thumbExpansion.animateTo(target, tween(ThumbExpandMillis, easing = FluentEasing.FastInvokeEasing))
+    private fun animateHighlight(value: Boolean) {
+        if (track.highlightTarget == value) return
+        track.highlightTarget = value
+        // WinUI holds both current values during the reverse transition's delay.
+        highlightJob?.cancel()
+        val target = if (value) 1f else 0f
+        if (thumbExpansion.value == target && trackOpacity.value == target) return
+        highlightJob = coroutineScope.launch {
+            delay(if (value) ExpandDelayMillis else ContractDelayMillis)
+            launch {
+                trackOpacity.animateTo(target, tween(TrackFadeMillis, easing = FluentEasing.FadeInFadeOutEasing))
             }
+            thumbExpansion.animateTo(target, tween(ThumbExpandMillis, easing = FluentEasing.FastInvokeEasing))
         }
     }
 
     override fun ContentDrawScope.draw() {
-        drawContent()
-        val indicator = state ?: return
+        val indicator = state
         val placement = layout.resolve()
         val bar = placement.bounds(size, layoutDirection, this)
-        val geometry = calculateGeometry(
+        val geometry = if (indicator == null) null else calculateGeometry(
             state = indicator,
             axisLength = bar.size.axisLength(),
             minimumThumbLength = ScrollbarDefaults.minimumThumbLength.toPx(),
-        ) ?: return
+        )
+        if (acrylic) drawAcrylic(if (geometry == null) Rect.Zero else bar) else drawContent()
+        if (geometry == null) return
         val opacity = trackOpacity.value
         val drawGeometry = if (pressedPart == ScrollbarPart.Thumb) {
             dragGeometry?.copy(thumbOffset = dragThumbOffset) ?: geometry
@@ -1037,10 +1111,25 @@ private class ScrollbarNode(
             geometry
         }
         inset(bar.left, bar.top, size.width - bar.right, size.height - bar.bottom) {
-            drawTrack(opacity)
+            if (!acrylic) drawTrack(opacity)
             drawThumb(drawGeometry, thumbExpansion.value, placement)
             drawIndicators(opacity)
         }
+    }
+
+    private fun ContentDrawScope.drawAcrylic(bar: Rect) {
+        // Keep blur, tint and grain at full strength. Fade the finished material as one layer.
+        val effect = checkNotNull(effectLayer)
+        effect.record { this@drawAcrylic.drawContent() }
+        drawLayer(checkNotNull(contentLayer))
+        effect.alpha = trackOpacity.value
+        if (bar.isEmpty || effect.alpha <= 0f) return
+        if (bar != clipBounds) {
+            clipBounds = bar
+            trackClip.reset()
+            trackClip.addRoundRect(RoundRect(bar, CornerRadius(bar.minDimension / 2)))
+        }
+        clipPath(trackClip) { drawLayer(effect) }
     }
 
     private fun calculateGeometry(
@@ -1048,19 +1137,10 @@ private class ScrollbarNode(
         axisLength: Float,
         minimumThumbLength: Float,
     ): ScrollbarGeometry? {
+        if (!state.hasScrollRange()) return null
         val scrollOffset = state.scrollOffset
         val contentSize = state.contentSize
         val viewportSize = state.viewportSize
-        if (scrollOffset == Int.MAX_VALUE ||
-            contentSize == Int.MAX_VALUE ||
-            viewportSize == Int.MAX_VALUE ||
-            scrollOffset < 0 ||
-            contentSize <= 0 ||
-            viewportSize <= 0 ||
-            contentSize <= viewportSize
-        ) {
-            return null
-        }
 
         val indicatorLength = with(requireDensity()) { IndicatorLength.toPx() }
         val edgePadding = with(requireDensity()) { IndicatorEdgePadding.toPx() }
@@ -1417,7 +1497,7 @@ expect fun rememberScrollbarAdapter(
  * @property contentColorDisabled The color of the scrollbar content when it's disabled.
  * @property contentColorHovered The color of the scrollbar content when the mouse is hovering over it.
  * @property contentColorPressed The color of the scrollbar content when it's being pressed.
- * @property backgroundColor The background color of the scrollbar track.
+ * @property backgroundColor The theme default enables Acrylic for [Modifier.scrollbar]. Other colors are drawn directly.
  */
 @Immutable
 data class ScrollbarColors(
