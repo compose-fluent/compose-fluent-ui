@@ -48,6 +48,9 @@ import io.github.composefluent.scheme.PentaVisualScheme
 import io.github.composefluent.scheme.VisualState
 import io.github.composefluent.scheme.collectVisualState
 
+private val KnobTravel = 20.dp
+private val PressedInset = 3.dp
+
 /**
  * A composable function that renders a Switcher UI element.
  *
@@ -89,9 +92,10 @@ fun Switcher(
     val currentOnChange by rememberUpdatedState(onCheckStateChange)
     var dragFraction by remember(checked, enabled, rtl) { mutableStateOf<Float?>(null) }
     val visualState = interactionSource.collectVisualState(!enabled)
-    val style = styles.schemeFor(if (dragFraction != null) VisualState.Pressed else visualState)
+    val pressed = dragFraction != null || visualState == VisualState.Pressed
+    val style = styles.schemeFor(if (pressed) VisualState.Pressed else visualState)
     val restingFraction = if (checked) 1f else 0f
-    val fraction by animateFloatAsState(
+    val animatedFraction by animateFloatAsState(
         dragFraction ?: restingFraction,
         if (dragFraction != null) snap()
         else tween(FluentDuration.QuickDuration, easing = FluentEasing.PointToPointEasing)
@@ -118,7 +122,7 @@ fun Switcher(
             )
             .pointerInput(checked, enabled, rtl) {
                 if (!enabled) return@pointerInput
-                val travel = 20.dp.toPx() * if (rtl) -1 else 1
+                val travel = KnobTravel.toPx() * if (rtl) -1 else 1
                 var startX = 0f
                 try {
                     detectDragGestures(
@@ -149,15 +153,18 @@ fun Switcher(
             }
             val fillColor by animateColorAsState(
                 style.fillColor,
-                tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
+                tween(FluentDuration.QuickDuration, easing = FluentEasing.FadeInFadeOutEasing)
+            )
+            val knobColor by animateColorAsState(
+                style.controlColor,
+                tween(FluentDuration.QuickDuration, easing = FluentEasing.FadeInFadeOutEasing)
             )
 
             Box(
                 modifier = Modifier.size(40.dp, 20.dp)
                     .border(1.dp, style.borderBrush, CircleShape)
                     .clip(CircleShape)
-                    .background(fillColor)
-                    .padding(horizontal = 4.dp),
+                    .background(fillColor),
                 contentAlignment = Alignment.CenterStart
             ) {
                 val height by animateDpAsState(
@@ -170,20 +177,21 @@ fun Switcher(
                     tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
                 )
 
+                // WinUI translates a fixed 20 dp host. The pressed knob stretches
+                // towards the opposite end inside that host without reducing travel.
+                val freeSpace = KnobTravel - style.controlSize.width
+                val inset by animateDpAsState(
+                    when {
+                        !pressed -> freeSpace / 2
+                        checked -> freeSpace - PressedInset
+                        else -> PressedInset
+                    },
+                    tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
+                )
                 Box(
-                    Modifier.size(width, height)
-                        .offset(x = (32.dp - width) * fraction)
-                        .clip(CircleShape)
-                        .background(
-                            if (checked) when {
-                                !enabled -> FluentTheme.colors.text.onAccent.disabled
-                                else -> FluentTheme.colors.text.onAccent.primary
-                            }
-                            else when {
-                                !enabled -> FluentTheme.colors.text.text.disabled
-                                else -> FluentTheme.colors.text.text.secondary
-                            }
-                        )
+                    Modifier.offset(x = inset + KnobTravel * (dragFraction ?: animatedFraction))
+                        .size(width, height)
+                        .background(knobColor, CircleShape)
                 )
             }
             if (!textBefore && hasLabel) {

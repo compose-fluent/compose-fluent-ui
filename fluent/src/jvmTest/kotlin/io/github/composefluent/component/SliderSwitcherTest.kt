@@ -16,13 +16,17 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.test.Test
@@ -31,6 +35,58 @@ import kotlin.test.assertFalse
 
 @OptIn(InternalComposeUiApi::class)
 class SliderSwitcherTest {
+    @Test
+    fun pressedKnobStretchesInwardAndTracksPointerInBothDirections() = withScene { scene, recomposer ->
+        val checked = mutableStateOf(false)
+        val style = SwitcherStyle(
+            fillColor = Color.Black,
+            labelColor = Color.White,
+            controlColor = Color.Red,
+            controlSize = DpSize(12.dp, 12.dp),
+            borderBrush = SolidColor(Color.Transparent)
+        )
+        scene.setContent {
+            Switcher(
+                checked.value, { checked.value = it },
+                styles = SwitcherDefaults.defaultSwitcherStyle(default = style)
+            )
+        }
+        var time = 1_000_000_000L
+        fun frame(ms: Int = 16): IntRange {
+            time += ms * 1_000_000L
+            recomposer.performFrame(time)
+            scene.measureAndLayout()
+            val image = ImageBitmap(300, 300)
+            scene.draw(Canvas(image))
+            val pixels = image.toPixelMap()
+            val knob = (0..39).filter { pixels[it, 10].red > 0.5f }
+            return knob.first()..knob.last()
+        }
+        fun settle(): IntRange {
+            frame()
+            frame()
+            return frame(250)
+        }
+        assertEquals(4..15, settle())
+        val start = Offset(10f, 10f)
+        val middle = Offset(20f, 10f)
+        scene.sendPointerEvent(PointerEventType.Move, start)
+        assertEquals(3..16, settle())
+        scene.sendPointerEvent(PointerEventType.Press, start, button = PointerButton.Primary)
+        assertEquals(3..19, settle())
+        scene.sendPointerEvent(PointerEventType.Move, middle)
+        assertEquals(13..29, frame())
+        scene.sendPointerEvent(PointerEventType.Release, middle, button = PointerButton.Primary)
+        assertEquals(23..36, settle())
+        val end = Offset(30f, 10f)
+        scene.sendPointerEvent(PointerEventType.Press, end, button = PointerButton.Primary)
+        assertEquals(20..36, settle())
+        scene.sendPointerEvent(PointerEventType.Move, Offset(24f, 10f))
+        assertEquals(14..30, frame())
+        scene.sendPointerEvent(PointerEventType.Release, Offset(24f, 10f), button = PointerButton.Primary)
+        assertEquals(23..36, settle())
+    }
+
     @Test
     fun switchCommitsOnlyOnReleaseAndKeepsClicks() = withScene { scene, recomposer ->
         val checked = mutableStateOf(false)
