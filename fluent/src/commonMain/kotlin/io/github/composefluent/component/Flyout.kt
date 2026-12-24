@@ -15,7 +15,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,11 +34,19 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.GlobalPositionAwareModifierNode
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.ObserverModifierNode
+import androidx.compose.ui.node.invalidateMeasurement
+import androidx.compose.ui.node.observeReads
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
@@ -590,32 +597,104 @@ internal fun rememberFlyoutAnchorScope(padding: Dp = flyoutPopPaddingFixShadowRe
 }
 
 @ExperimentalFluentApi
-private class FlyoutAnchorScopeImpl(
+internal class FlyoutAnchorScopeImpl(
     private val calculateMaxHeight: (anchorCoordinates: LayoutCoordinates) -> Int
 ) : FlyoutAnchorScope {
-    private var anchorWidth by mutableIntStateOf(0)
-    private var flyoutMaxHeight by mutableIntStateOf(0)
+    // Only a mounted popup needs the window bounds. Retain the latest anchor
+    // while closed so the very first measure on reopening uses its new position.
+    private var coordinates: LayoutCoordinates? = null
+    private var popups: MutableList<SizeNode>? = null
 
-    override fun Modifier.flyoutAnchor(): Modifier = this.onGloballyPositioned {
-        anchorWidth = it.size.width
-        flyoutMaxHeight = calculateMaxHeight(it)
+    override fun Modifier.flyoutAnchor(): Modifier = then(AnchorElement(this@FlyoutAnchorScopeImpl))
+
+    override fun Modifier.flyoutSize(matchAnchorWidth: Boolean): Modifier =
+        then(SizeElement(this@FlyoutAnchorScopeImpl, matchAnchorWidth))
+
+    private data class AnchorElement(val scope: FlyoutAnchorScopeImpl) : ModifierNodeElement<AnchorNode>() {
+        override fun create() = AnchorNode(scope)
+        override fun update(node: AnchorNode) = node.update(scope)
     }
 
-    override fun Modifier.flyoutSize(matchAnchorWidth: Boolean): Modifier {
-        return this.layout { measurable, constraints ->
-            val flyoutWidth = constraints.constrainWidth(anchorWidth)
-            val flyoutConstraints = constraints.copy(
-                maxHeight = constraints.constrainHeight(flyoutMaxHeight),
-                minWidth = if (matchAnchorWidth) flyoutWidth else constraints.minWidth,
-                maxWidth = if (matchAnchorWidth) flyoutWidth else constraints.maxWidth,
-            )
-            val placeable = measurable.measure(flyoutConstraints)
-            layout(placeable.width, placeable.height) {
-                placeable.place(0, 0)
+    private class AnchorNode(private var scope: FlyoutAnchorScopeImpl) :
+        Modifier.Node(), GlobalPositionAwareModifierNode {
+        private var last: LayoutCoordinates? = null
+
+        override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
+            last = coordinates
+            scope.coordinates = coordinates
+            scope.popups?.let { nodes ->
+                for (index in nodes.indices) nodes[index].refresh()
             }
+        }
+
+        fun update(next: FlyoutAnchorScopeImpl) {
+            if (scope.coordinates === last) scope.coordinates = null
+            scope = next
+            last?.let { onGloballyPositioned(it) }
+        }
+
+        override fun onDetach() {
+            if (scope.coordinates === last) scope.coordinates = null
+            last = null
         }
     }
 
+    private data class SizeElement(val scope: FlyoutAnchorScopeImpl, val matchWidth: Boolean) :
+        ModifierNodeElement<SizeNode>() {
+        override fun create() = SizeNode(scope, matchWidth)
+        override fun update(node: SizeNode) = node.update(scope, matchWidth)
+    }
+
+    private class SizeNode(private var scope: FlyoutAnchorScopeImpl, private var matchWidth: Boolean) :
+        Modifier.Node(), LayoutModifierNode, ObserverModifierNode {
+        private var bounds = IntSize.Zero
+
+        override fun onAttach() {
+            val nodes = scope.popups ?: mutableListOf<SizeNode>().also { scope.popups = it }
+            nodes.add(this)
+            refresh()
+        }
+
+        override fun onDetach() {
+            scope.popups?.remove(this)
+        }
+
+        fun update(next: FlyoutAnchorScopeImpl, matchWidth: Boolean) {
+            this.matchWidth = matchWidth
+            if (scope !== next) {
+                if (isAttached) onDetach()
+                scope = next
+                if (isAttached) onAttach()
+            } else if (isAttached) refresh()
+        }
+
+        override fun onObservedReadsChanged() = refresh()
+
+        fun refresh() {
+            observeReads {
+                val anchor = scope.coordinates?.takeIf { it.isAttached }
+                val next = if (anchor == null) IntSize.Zero else {
+                    IntSize(if (matchWidth) anchor.size.width else 0, scope.calculateMaxHeight(anchor))
+                }
+                if (bounds != next) {
+                    bounds = next
+                    invalidateMeasurement()
+                }
+            }
+        }
+
+        override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+            val width = constraints.constrainWidth(bounds.width)
+            val child = measurable.measure(
+                constraints.copy(
+                    maxHeight = constraints.constrainHeight(bounds.height),
+                    minWidth = if (matchWidth) width else constraints.minWidth,
+                    maxWidth = if (matchWidth) width else constraints.maxWidth
+                )
+            )
+            return layout(child.width, child.height) { child.place(0, 0) }
+        }
+    }
 }
 
 @Composable

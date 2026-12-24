@@ -29,8 +29,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -265,13 +267,21 @@ fun TextField(
 ) {
     val visualState = interactionSource.collectVisualState(!enabled, focusFirst = true)
     val color = colors.schemeFor(visualState)
+    // Use the result of Foundation's own transformation, keeping its offset mapping
+    // and styles intact. Only empty/non-empty transitions affect the decorations.
+    val outputEmpty = if (outputTransformation != null && (placeholder != null || isClearable)) {
+        remember(state, outputTransformation) { mutableStateOf<Boolean?>(null) }
+    } else null
     BasicTextField(
         modifier = modifier,
         state = state,
         textStyle = LocalTextStyle.current.copy(color = color.contentColor),
         enabled = enabled,
         readOnly = readOnly,
-        onTextLayout = onTextLayout,
+        onTextLayout = if (outputEmpty == null) onTextLayout else { getResult ->
+            outputEmpty.value = getResult()?.layoutInput?.text?.isEmpty()
+            if (onTextLayout != null) onTextLayout(getResult)
+        },
         lineLimits = lineLimits,
         onKeyboardAction = onKeyboardAction,
         inputTransformation = inputTransformation,
@@ -282,7 +292,9 @@ fun TextField(
         interactionSource = interactionSource,
         decorator = TextFieldDecorator { innerTextField ->
             TextFieldDefaults.DecorationBox(
-                container = FieldContainer(shape, color, enabled, visualState == VisualState.Focused),
+                container = FieldContainer(
+                    shape, color, enabled, visualState == VisualState.Focused, outputEmpty = outputEmpty
+                ),
                 state = state,
                 color = color,
                 interactionSource = interactionSource,
@@ -499,27 +511,31 @@ object TextFieldDefaults {
         val canClear = isClearable && focused && remember(state) {
             derivedStateOf { state.text.isNotEmpty() }
         }.value
-        // BasicTextField formats the actual text. Decorations only need to know
-        // whether the result is empty, and only if one of them can be visible.
-        val visualTextEmpty = (placeholder != null || canClear) && remember(state, outputTransformation) {
-            derivedStateOf {
-                if (outputTransformation == null) state.text.isEmpty()
-                else {
-                    val buffer = state.toTextFieldBuffer()
-                    with(outputTransformation) { buffer.transformOutput() }
-                    buffer.length == 0
+        val measuredEmpty = (container as? FieldContainer)?.outputEmpty
+        val visualTextEmpty = when {
+            placeholder == null && !canClear -> false
+            measuredEmpty != null -> measuredEmpty.value
+            // A caller using DecorationBox on its own has no built-in layout callback.
+            else -> remember(state, outputTransformation) {
+                derivedStateOf {
+                    if (outputTransformation == null) state.text.isEmpty()
+                    else {
+                        val buffer = state.toTextFieldBuffer()
+                        with(outputTransformation) { buffer.transformOutput() }
+                        buffer.length == 0
+                    }
                 }
-            }
-        }.value
+            }.value
+        }
         DecorationContent(
             color = color,
             interactionSource = interactionSource,
             innerTextField = innerTextField,
             enabled = enabled,
             header = header,
-            placeholder = if (visualTextEmpty) placeholder else null,
+            placeholder = if (visualTextEmpty == true) placeholder else null,
             leadingIcon = leadingIcon,
-            onClearClick = if (canClear && !visualTextEmpty) {
+            onClearClick = if (canClear && visualTextEmpty == false) {
                 { state.clearText() }
             } else {
                 null
@@ -695,7 +711,8 @@ private data class FieldContainer(
     val color: TextFieldColor,
     val enabled: Boolean,
     val focused: Boolean,
-    val modifier: Modifier = Modifier
+    val modifier: Modifier = Modifier,
+    val outputEmpty: State<Boolean?>? = null
 ) : TextFieldDecorator {
     @Composable
     override fun Decoration(innerTextField: @Composable () -> Unit) {

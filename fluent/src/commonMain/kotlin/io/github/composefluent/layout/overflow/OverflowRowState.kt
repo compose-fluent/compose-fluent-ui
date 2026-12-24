@@ -17,6 +17,6 @@ internal class OverflowRowState() {
     @OptIn(ExperimentalFoundationApi::class)
     internal val pinnedItems = LazyLayoutPinnedItemList()
 
-    internal var overflowRange: IntRange by mutableStateOf(0..0)
+    internal var overflowRange: IntRange by mutableStateOf(IntRange.EMPTY)
 
 }

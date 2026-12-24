@@ -63,7 +63,7 @@ import io.github.composefluent.LocalTextStyle
 import io.github.composefluent.animation.FluentDuration
 import io.github.composefluent.animation.FluentEasing
 import io.github.composefluent.background.BackgroundSizing
-import io.github.composefluent.background.Layer
+import io.github.composefluent.background.AnimatedFillLayer
 import io.github.composefluent.scheme.collectVisualState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -372,6 +372,7 @@ fun SideNavItem(
     val interaction = interactionSource ?: remember { MutableInteractionSource() }
 
     val color = colors.schemeFor(interaction.collectVisualState(!enabled))
+    val group = LocalSideMenuGroup.current
 
     TooltipBox(
         tooltip = {
@@ -382,17 +383,22 @@ fun SideNavItem(
         Column(
             modifier = modifier.indicatorRect(indicatorState, selected)
         ) {
-            if (items != null) {
+            if (items != null && (group == null || !expand)) {
                 CompositionLocalProvider(
                     LocalNavigationLevel provides 0,
-                    LocalNavigationExpand provides true
+                    LocalNavigationExpand provides true,
+                    LocalSideMenuGroup provides null
                 ) {
-                    MenuFlyout(
-                        visible = flyoutVisible,
-                        onDismissRequest = { onFlyoutVisibleChanged(false) },
-                        placement = FlyoutPlacement.End
-                    ) {
-                        items(rememberNavigationItemsFlyoutScope(flyoutVisible, onFlyoutVisibleChanged))
+                    if (group != null) {
+                        group.CompactFlyout(flyoutVisible) { onFlyoutVisibleChanged(false) }
+                    } else {
+                        MenuFlyout(
+                            visible = flyoutVisible,
+                            onDismissRequest = { onFlyoutVisibleChanged(false) },
+                            placement = FlyoutPlacement.End
+                        ) {
+                            items(rememberNavigationItemsFlyoutScope(flyoutVisible, onFlyoutVisibleChanged))
+                        }
                     }
                 }
             }
@@ -403,7 +409,7 @@ fun SideNavItem(
                     .padding(4.dp, 2.dp)
             ) {
                 val navigationLevelPadding = 28.dp * LocalNavigationLevel.current
-                Layer(
+                AnimatedFillLayer(
                     modifier = Modifier.fillMaxWidth().height(36.dp),
                     shape = FluentTheme.shapes.control,
                     color = animateColorAsState(
@@ -412,7 +418,7 @@ fun SideNavItem(
                             durationMillis = FluentDuration.QuickDuration,
                             easing = FluentEasing.FastInvokeEasing
                         )
-                    ).value,
+                    ),
                     contentColor = color.contentColor,
                     border = null,
                     backgroundSizing = BackgroundSizing.OuterBorderEdge
@@ -522,7 +528,7 @@ fun SideNavItem(
                 )
             }
 
-            if (items != null) {
+            if (items != null && group == null) {
                 AnimatedVisibility(
                     visible = expandItems && expand,
                     enter = fadeIn(

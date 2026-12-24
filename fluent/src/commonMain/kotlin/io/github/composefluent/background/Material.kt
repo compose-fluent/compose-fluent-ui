@@ -415,8 +415,16 @@ object MaterialDefaults {
     @ReadOnlyComposable
     fun mica(
         isDark: Boolean = FluentTheme.colors.darkMode,
+    ): Material = windowMica(null, isDark)
+
+    @Composable
+    @ReadOnlyComposable
+    internal fun windowMica(
+        windowNoise: WindowMaterialNoise?,
+        isDark: Boolean = FluentTheme.colors.darkMode,
     ): Material = micaMaterial(
         preset = Preset.Mica,
+        windowNoise = windowNoise,
         containerColor = FluentTheme.colors.background.mica.base,
         fallbackColor = FluentTheme.colors.background.mica.baseFallback,
         isDark = isDark,
@@ -511,6 +519,7 @@ object MaterialDefaults {
     @Composable
     private fun micaMaterial(
         preset: Preset,
+        windowNoise: WindowMaterialNoise? = null,
         containerColor: Color = FluentTheme.colors.background.mica.base,
         fallbackColor: Color = FluentTheme.colors.background.solid.base,
         isDark: Boolean = FluentTheme.colors.darkMode,
@@ -528,12 +537,14 @@ object MaterialDefaults {
         darkTintOpacity = darkTintOpacity,
         darkLuminosityOpacity = darkLuminosityOpacity,
         blurRadius = micaBlurRadius,
+        windowNoise = windowNoise,
     )
 
     private fun material(
         preset: Preset?,
         containerColor: Color,
         isDark: Boolean,
+        windowNoise: WindowMaterialNoise? = null,
         fallbackColor: Color = containerColor,
         backgroundColor: Color = fallbackColor,
         blurRadius: Dp,
@@ -547,7 +558,7 @@ object MaterialDefaults {
         val tintColor = containerColor.copy(alpha = containerColor.alpha * tintOpacity)
         // WinUI uses the tint directly when fully opaque, irrespective of luminosity.
         val opaque = tintColor.alpha == 1f
-        val noise = materialNoise
+        val noise = if (windowNoise == null) materialNoise else windowNoise.current
         fun styleWith(grain: MaterialNoise?): HazeBlurStyle {
             val effects = buildList {
                 if (opaque) {
@@ -572,7 +583,7 @@ object MaterialDefaults {
             style = style,
             fallback = fallbackColor,
             tint = if (opaque) tintColor else Color.Unspecified,
-            pendingStyle = if (noise == null && !opaque) {
+            pendingStyle = if (windowNoise == null && noise == null && !opaque) {
                 derivedStateOf { materialNoise?.let(::styleWith) ?: style }
             } else null
         ).also { if (noise != null) preset?.store(containerColor, isDark, it) }

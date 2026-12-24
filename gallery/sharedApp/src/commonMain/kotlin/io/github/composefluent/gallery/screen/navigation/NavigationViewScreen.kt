@@ -26,6 +26,7 @@ import io.github.composefluent.component.Text
 import io.github.composefluent.component.TopNav
 import io.github.composefluent.component.TopNavHeader
 import io.github.composefluent.component.TopNavItem
+import io.github.composefluent.component.menuGroup
 import io.github.composefluent.component.rememberNavigationState
 import io.github.composefluent.gallery.annotation.Component
 import io.github.composefluent.gallery.annotation.Sample
@@ -194,66 +195,58 @@ private fun TopNavSample() {
 private fun NavigationViewSample(displayMode: NavigationDisplayMode) {
     val navigator = rememberComponentNavigator()
     val navigationState = rememberNavigationState()
+    var expanded by rememberSaveable { mutableStateOf(emptyList<String>()) }
     NavigationView(
         displayMode = displayMode,
         state = navigationState,
         menuItems = {
-            items(components.size) { index ->
-                val item = components[index]
-                var showItems by rememberSaveable { mutableStateOf(false) }
-                MenuItem(
-                    selected = item == navigator.latestBackEntry,
-                    onClick = {
-                        navigator.navigate(item)
-                        if (item.items.isNullOrEmpty()) {
-                            flyoutDismissRequest()
-                        } else {
-                            showItems = !showItems
-                        }
-                    },
-                    text = {
-                        Text(text = item.name)
-                    },
-                    icon = item.icon?.let {
-                        {
-                            Icon(imageVector = it, contentDescription = item.description)
-                        }
-                    },
-                    expandItems = showItems && item.items.isNullOrEmpty().not(),
-                    onExpandItemsChanged = { showItems = it },
-                    items = {
-                        item.items?.forEach { nestedItem ->
-                            var expandedItem by rememberSaveable { mutableStateOf(false) }
-                            var flyoutVisible by remember { mutableStateOf(false) }
-                            SideNavItem(
-                                selected = nestedItem == navigator.latestBackEntry,
-                                onSelectedChanged = {
-                                    navigator.navigate(nestedItem)
-                                    if (nestedItem.items.isNullOrEmpty()) {
-                                        isFlyoutVisible = false
-                                        flyoutDismissRequest()
-                                    }
+            components.forEach { entry ->
+                val children = entry.items
+                if (children.isNullOrEmpty()) {
+                    item(key = entry.name) {
+                        MenuItem(
+                            selected = entry == navigator.latestBackEntry,
+                            onClick = {
+                                navigator.navigate(entry)
+                                flyoutDismissRequest()
+                            },
+                            text = { Text(entry.name) },
+                            icon = entry.icon?.let { { Icon(it, entry.description) } }
+                        )
+                    }
+                } else {
+                    val open = entry.name in expanded
+                    menuGroup(
+                        key = entry.name,
+                        expanded = open,
+                        header = { slot ->
+                            MenuItem(
+                                selected = entry == navigator.latestBackEntry,
+                                onClick = {
+                                    navigator.navigate(entry)
+                                    expanded = if (open) expanded - entry.name else expanded + entry.name
                                 },
-                                text = {
-                                    Text(text = nestedItem.name)
+                                text = { Text(entry.name) },
+                                icon = entry.icon?.let { { Icon(it, entry.description) } },
+                                expandItems = open,
+                                items = slot
+                            )
+                        }
+                    ) {
+                        items(children.size, key = { "${entry.name}/${children[it].name}" }) { index ->
+                            val child = children[index]
+                            MenuItem(
+                                selected = child == navigator.latestBackEntry,
+                                onClick = {
+                                    navigator.navigate(child)
+                                    if (child.items.isNullOrEmpty()) flyoutDismissRequest()
                                 },
-                                onExpandItemsChanged = { expandedItem = it },
-                                flyoutVisible = flyoutVisible && nestedItem.items.isNullOrEmpty().not(),
-                                onFlyoutVisibleChanged = { flyoutVisible = it },
-                                indicatorState = navigationState.indicatorState,
-                                icon = nestedItem.icon?.let { icon ->
-                                    {
-                                        Icon(
-                                            imageVector = icon,
-                                            contentDescription = nestedItem.description
-                                        )
-                                    }
-                                }
-
+                                text = { Text(child.name) },
+                                icon = child.icon?.let { { Icon(it, child.description) } }
                             )
                         }
                     }
-                )
+                }
             }
         },
         modifier = Modifier.height(600.dp)

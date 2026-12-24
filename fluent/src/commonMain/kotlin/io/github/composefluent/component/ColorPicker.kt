@@ -37,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -169,16 +170,7 @@ fun ColorPicker(
                         .fillMaxWidth()
                         .requiredHeight(12.dp)
                         .background(
-                            brush = Brush.horizontalGradient(
-                                listOf(
-                                    Color.Black,
-                                    Color.hsv(
-                                        hue = state.hsvColor.hue,
-                                        saturation = state.hsvColor.saturation,
-                                        value = 1f
-                                    )
-                                )
-                            ),
+                            brush = rememberValueGradient(state.hsvColor.hue, state.hsvColor.saturation),
                             shape = CircleShape
                         )
                 )
@@ -213,12 +205,7 @@ fun ColorPicker(
                             .fillMaxWidth()
                             .requiredHeight(12.dp)
                             .alphaBackground(CircleShape)
-                            .background(
-                                Brush.horizontalGradient(
-                                    0f to state.color.copy(0f),
-                                    1f to state.color.copy(1f)
-                                )
-                            )
+                            .background(rememberAlphaGradient(state.color))
                     )
                 },
                 track = {},
@@ -518,12 +505,7 @@ fun ColorPicker(
                         .fillMaxWidth()
                         .requiredHeight(12.dp)
                         .background(
-                            brush = Brush.horizontalGradient(
-                                listOf(
-                                    Color.Black,
-                                    Color.hsv(hug, saturation, 1f)
-                                )
-                            ),
+                            brush = rememberValueGradient(hug, saturation),
                             shape = CircleShape
                         )
                 )
@@ -549,12 +531,7 @@ fun ColorPicker(
                             .fillMaxWidth()
                             .requiredHeight(12.dp)
                             .alphaBackground(CircleShape)
-                            .background(
-                                Brush.horizontalGradient(
-                                    0f to color.copy(0f),
-                                    1f to color.copy(1f)
-                                )
-                            )
+                            .background(rememberAlphaGradient(color))
                     )
                 },
                 track = {},
@@ -966,7 +943,7 @@ private fun <T> ValueTextField(
 }
 
 @Composable
-private fun <T> rememberColorTextFieldState(
+internal fun <T> rememberColorTextFieldState(
     value: T,
     formatted: String,
     syncFromValue: Boolean,
@@ -977,29 +954,52 @@ private fun <T> rememberColorTextFieldState(
     val currentValue by rememberUpdatedState(value)
     val currentParse by rememberUpdatedState(parse)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
-    var lastText by remember { mutableStateOf(formatted) }
+    val sync = remember { ColorFieldSync(formatted) }
 
     LaunchedEffect(state) {
         snapshotFlow { state.text.toString() }.collect { text ->
-            if (text != lastText) {
-                lastText = text
+            if (text != sync.lastText) {
+                sync.lastText = text
                 val parsed = currentParse(text)
                 if (parsed != null && parsed != currentValue) currentOnValueChange(parsed)
             }
         }
     }
-    LaunchedEffect(formatted, syncFromValue) {
-        if (syncFromValue && !state.text.contentEquals(formatted)) {
+    // Dragging a slider can change all four fields in a frame. Apply their values
+    // after composition without starting a coroutine for each formatted string.
+    SideEffect {
+        val target = if (syncFromValue) formatted else null
+        if (sync.lastTarget == target) return@SideEffect
+        sync.lastTarget = target
+        if (target != null && !state.text.contentEquals(target)) {
             // Formatting a rounded display value must not report it as a user edit.
-            lastText = formatted
+            sync.lastText = target
             state.edit {
                 val oldSelection = selection
-                replace(0, length, formatted)
+                replace(0, length, target)
                 selection = oldSelection.coerceIn(0, length)
             }
         }
     }
     return state
+}
+
+private class ColorFieldSync(initial: String) {
+    var lastText = initial
+    var lastTarget: String? = initial
+}
+
+@Composable
+internal fun rememberValueGradient(hue: Float, saturation: Float): Brush = remember(hue, saturation) {
+    Brush.horizontalGradient(listOf(Color.Black, Color.hsv(hue, saturation, 1f)))
+}
+
+@Composable
+internal fun rememberAlphaGradient(color: Color): Brush {
+    val opaque = color.copy(alpha = 1f)
+    return remember(opaque) {
+        Brush.horizontalGradient(0f to opaque.copy(alpha = 0f), 1f to opaque)
+    }
 }
 
 private fun Modifier.alphaBackground(shape: Shape = RectangleShape, enabled: Boolean = true) =

@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -368,15 +369,7 @@ internal fun Modifier.repeatClickable(
 ): Modifier {
     val scope = rememberCoroutineScope()
     val click by rememberUpdatedState(onClick)
-    val repeater = remember(interaction, enabled, delay, interval) { ButtonRepeater(delay, interval) }
-    LaunchedEffect(repeater) {
-        if (!enabled) return@LaunchedEffect
-        try {
-            interaction.interactions.collect { if (it is PressInteraction) repeater.onPress(it) }
-        } finally {
-            repeater.cancel()
-        }
-    }
+    val repeater = rememberButtonRepeater(interaction, enabled, delay, interval)
     return combinedClickable(
         interactionSource = interaction,
         indication = null,
@@ -390,10 +383,40 @@ internal fun Modifier.repeatClickable(
     )
 }
 
+@Composable
+internal fun rememberButtonRepeater(
+    interaction: MutableInteractionSource,
+    enabled: Boolean,
+    delay: Long,
+    interval: Long
+): ButtonRepeater {
+    // A timing change must not lose the current press. InteractionSource does not replay it.
+    val repeater = remember(interaction, enabled) { ButtonRepeater(delay, interval) }
+    SideEffect { repeater.updateTiming(delay, interval) }
+    LaunchedEffect(repeater) {
+        if (!enabled) return@LaunchedEffect
+        try {
+            interaction.interactions.collect { if (it is PressInteraction) repeater.onPress(it) }
+        } finally {
+            repeater.cancel()
+        }
+    }
+    return repeater
+}
+
 // A new press must never inherit a pending repeat from the previous gesture.
-internal class ButtonRepeater(private val initialDelay: Long, private val interval: Long) {
+internal class ButtonRepeater(initialDelay: Long, interval: Long) {
+    private var initialDelay = initialDelay
+    private var interval = interval
+
     init {
+        updateTiming(initialDelay, interval)
+    }
+
+    fun updateTiming(initialDelay: Long, interval: Long) {
         require(interval > 0) { "interval must be positive" }
+        this.initialDelay = initialDelay
+        this.interval = interval
     }
 
     private var press: PressInteraction.Press? = null

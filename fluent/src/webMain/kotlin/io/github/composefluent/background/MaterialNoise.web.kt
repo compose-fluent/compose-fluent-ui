@@ -12,3 +12,4 @@ private val noiseState by lazy {
 }
 
 internal actual val materialNoise: MaterialNoise? get() = noiseState.value
+internal actual val loadedMaterialNoise: MaterialNoise? get() = noiseState.value
