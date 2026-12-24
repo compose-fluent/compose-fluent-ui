@@ -685,7 +685,10 @@ object SliderDefaults {
         tickSteps: Int = state.steps
     ) {
         val vertical = LocalVerticalSlider.current
-        Box(modifier, propagateMinConstraints = true) {
+        val drawTicks = showTick && tickSteps > 0
+        // Keep tick marks in the same display list as the rail while the track and thumb move.
+        // A plain rail is only one shape, so avoid allocating a layer for it.
+        Box(if (drawTicks) modifier.graphicsLayer() else modifier, propagateMinConstraints = true) {
             val color = if (enabled) color else disabledColor
 
             Layer(
@@ -697,7 +700,7 @@ object SliderDefaults {
                 content = {}
             )
 
-            if (showTick && tickSteps > 0) Tick(
+            if (drawTicks) Tick(
                 modifier = Modifier.matchParentSize(),
                 color = color,
                 state = state,

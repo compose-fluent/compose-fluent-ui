@@ -38,6 +38,56 @@ import kotlin.test.assertSame
 @OptIn(InternalComposeUiApi::class)
 class SliderPerformanceTest {
     @Test
+    fun tickedRailUpdatesWithItsSizeStyleAndTickSettings() = withScene { scene, recomposer ->
+        val state = SliderState(steps = 3, valueRange = 0f..1f)
+        val width = mutableStateOf(120.dp)
+        val enabled = mutableStateOf(true)
+        val showTicks = mutableStateOf(true)
+        val tickSteps = mutableStateOf(3)
+        scene.setContent {
+            BasicSlider(
+                state, Modifier.width(width.value),
+                rail = {
+                    SliderDefaults.Rail(
+                        it, enabled = enabled.value, showTick = showTicks.value, tickSteps = tickSteps.value,
+                        color = Color.Red, disabledColor = Color.Blue
+                    )
+                },
+                track = {},
+                thumb = {}
+            )
+        }
+        var frame = 0L
+        fun checkRail(color: Color, vararg ticks: Int) {
+            recomposer.performFrame(++frame * 16_000_000L)
+            scene.measureAndLayout()
+            val image = ImageBitmap(300, 300)
+            scene.draw(Canvas(image))
+            val pixels = image.toPixelMap()
+            assertEquals(color, pixels[16, 16])
+            for (x in 1 until 200) {
+                // A one-pixel stroke may cover the pixels on either side of its center.
+                val pixel = pixels[x, 8]
+                if (ticks.none { x == it || x == it - 1 }) assertEquals(Color.Transparent, pixel)
+                else if (pixel.alpha > 0) assertEquals(color, pixel.copy(alpha = 1f))
+            }
+            for (x in ticks) assertNotEquals(0f, pixels[x - 1, 8].alpha + pixels[x, 8].alpha)
+        }
+        checkRail(Color.Red, 10, 35, 60, 85, 110)
+        width.value = 180.dp
+        enabled.value = false
+        tickSteps.value = 1
+        checkRail(Color.Blue, 10, 90, 170)
+        showTicks.value = false
+        checkRail(Color.Blue)
+        showTicks.value = true
+        tickSteps.value = 0
+        checkRail(Color.Blue)
+        tickSteps.value = 3
+        checkRail(Color.Blue, 10, 50, 90, 130, 170)
+    }
+
+    @Test
     fun keyboardTooltipChecksCurrentClipAfterIdleMovement() = withScene { scene, recomposer ->
         val requester = FocusRequester()
         val offset = mutableStateOf(0.dp)
