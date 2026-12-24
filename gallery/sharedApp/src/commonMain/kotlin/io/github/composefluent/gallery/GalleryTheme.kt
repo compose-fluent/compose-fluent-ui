@@ -1,6 +1,5 @@
 package io.github.composefluent.gallery
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -14,8 +13,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.painter.BrushPainter
-import androidx.compose.ui.layout.ContentScale
 import io.github.composefluent.Colors
 import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.FluentTheme
@@ -84,30 +81,15 @@ fun GalleryTheme(
     }
 }
 
+@OptIn(ExperimentalFluentApi::class)
 @Composable
 internal fun GalleryMicaBackground(content: @Composable () -> Unit = {}) {
-    val gradient = if (LocalStore.current.darkMode) {
-        listOf(
-            Color(0xff282C51),
-            Color(0xff2A344A),
-        )
-    } else {
-        listOf(
-            Color(0xffB1D0ED),
-            Color(0xffDAE3EC),
-        )
+    val dark = LocalStore.current.darkMode
+    val brush = remember(dark) {
+        val colors = if (dark) listOf(Color(0xff282C51), Color(0xff2A344A))
+        else listOf(Color(0xffB1D0ED), Color(0xffDAE3EC))
+        Brush.linearGradient(colors)
     }
 
-    Mica(
-        background = {
-            Image(
-                painter = BrushPainter(Brush.linearGradient(gradient)),
-                contentDescription = null,
-                contentScale = ContentScale.FillBounds
-            )
-        },
-        modifier = Modifier.fillMaxSize()
-    ) {
-        content()
-    }
+    Mica(background = brush, modifier = Modifier.fillMaxSize(), content = content)
 }

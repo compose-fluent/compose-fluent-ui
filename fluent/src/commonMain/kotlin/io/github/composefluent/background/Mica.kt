@@ -7,12 +7,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import io.github.composefluent.FluentTheme
-import io.github.composefluent.LocalContentColor
+import androidx.compose.ui.graphics.Brush
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
+import io.github.composefluent.ExperimentalFluentApi
+import io.github.composefluent.FluentTheme
+import io.github.composefluent.LocalContentColor
 
 /**
  * A composable that applies the Mica background effect.
@@ -60,7 +62,7 @@ fun Mica(
         }
         Box(
             modifier = Modifier.fillMaxSize().hazeBlur(
-                input = HazeInput.Sources(hazeState),
+                input = remember(hazeState) { HazeInput.Sources(hazeState) },
                 style = MaterialDefaults.mica().style
             )
         ) {
@@ -70,5 +72,17 @@ fun Mica(
                 content()
             }
         }
+    }
+}
+
+/** Draws the brush through the same live Mica effect as a composable background. */
+@ExperimentalFluentApi
+@Composable
+fun Mica(background: Brush, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Mica(
+        background = { Box(Modifier.fillMaxSize().background(background)) },
+        modifier = modifier.fillMaxSize()
+    ) {
+        Box(Modifier.fillMaxSize()) { content() }
     }
 }

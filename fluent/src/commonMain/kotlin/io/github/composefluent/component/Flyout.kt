@@ -28,7 +28,7 @@ import androidx.compose.ui.geometry.translate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.LayerOutsets
+import io.github.composefluent.background.shadowOutsets
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.key.KeyEvent
@@ -331,15 +331,16 @@ internal fun AcrylicPopupContent(
                     label = "Flyout dismissal"
                 ) { state -> if (state == EnterExitState.PostExit) 1f else 0f }
             }
+            val shadowBounds = remember(elevation) { shadowOutsets(elevation) }
             val surfaceModifier = if (animation != null && closing != null) {
-                animation.modifier(elevation, closing)
+                animation.modifier(shadowBounds, closing)
             } else if (fadeDurationMillis != null) {
                 val opacity = transition.animateFloat(
                     transitionSpec = { tween(fadeDurationMillis, easing = LinearEasing) },
                     label = "Tooltip opacity"
                 ) { if (it == EnterExitState.Visible) 1f else 0f }
                 Modifier.graphicsLayer {
-                    outsets = LayerOutsets(elevation * 2)
+                    outsets = shadowBounds
                     alpha = opacity.value
                 }
             } else Modifier
@@ -379,7 +380,7 @@ internal fun AcrylicPopupContent(
                     Spacer(
                         Modifier.matchParentSize()
                             .graphicsLayer {
-                                outsets = LayerOutsets(elevation * 2)
+                                outsets = shadowBounds
                                 alpha = animation.comboBoxShadowAlpha
                             }
                             .elevation(elevation, shape)

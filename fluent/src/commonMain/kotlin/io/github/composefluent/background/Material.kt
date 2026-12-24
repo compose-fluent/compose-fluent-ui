@@ -1,27 +1,31 @@
 package io.github.composefluent.background
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import io.github.composefluent.ExperimentalFluentApi
-import io.github.composefluent.FluentTheme
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
+import io.github.composefluent.ExperimentalFluentApi
+import io.github.composefluent.FluentTheme
+import kotlin.concurrent.Volatile
 
 /**
  * Applies a [Material] effect to the content.
@@ -48,9 +52,10 @@ fun MaterialContainerScope.Material(
     border: BorderStroke? = null,
     content: @Composable () -> Unit
 ) {
+    val active = enabled()
     Layer(
-        modifier = modifier.materialOverlay(material = material, enabled = enabled),
-        color = if (enabled()) Color.Transparent else material.fallbackColor,
+        modifier = if (active) modifier.materialOverlay(material) else modifier,
+        color = if (active) Color.Transparent else material.fallbackColor,
         border = border,
         backgroundSizing = BackgroundSizing.InnerBorderEdge
     ) {
@@ -85,6 +90,7 @@ fun MaterialContainer(
 private class MaterialContainerScopeImpl(boxScope: BoxScope) : MaterialContainerScope,
     BoxScope by boxScope {
     private val hazeState = HazeState()
+    private val input = HazeInput.Sources(hazeState)
 
     override fun Modifier.behindMaterial(): Modifier {
         return then(Modifier.hazeSource(state = hazeState))
@@ -93,9 +99,13 @@ private class MaterialContainerScopeImpl(boxScope: BoxScope) : MaterialContainer
     override fun Modifier.materialOverlay(material: Material, enabled: () -> Boolean): Modifier {
         return when {
             !enabled() -> this
+            material.opaqueTint != Color.Unspecified -> drawBehind {
+                drawRect(material.opaqueTint)
+                materialNoise?.let { drawRect(it.brush) }
+            }
             else -> hazeBlur(
-                input = HazeInput.Sources(hazeState),
-                style = material.style
+                input = input,
+                style = material.overlayStyle
             )
         }
     }
@@ -190,7 +200,46 @@ interface MaterialContainerScope : BoxScope {
 data class Material(
     val style: HazeBlurStyle,
     val fallbackColor: Color = Color.Transparent
-)
+) {
+    // Optional fast path. A copy with a caller-supplied style always uses that style.
+    internal var opaqueTint: Color = Color.Unspecified
+        private set
+
+    // A custom material can be remembered before the web resource finishes loading.
+    private var pendingStyle: State<HazeBlurStyle>? = null
+    internal val overlayStyle: HazeBlurStyle get() = pendingStyle?.value ?: style
+
+    internal constructor(
+        style: HazeBlurStyle,
+        fallback: Color,
+        tint: Color,
+        pendingStyle: State<HazeBlurStyle>?
+    ) : this(style, fallback) {
+        opaqueTint = tint
+        this.pendingStyle = pendingStyle
+    }
+}
+
+// One entry per preset and mode. A palette change replaces the old entry;
+// custom slider values are never retained. Concurrent misses can safely rebuild.
+private enum class Preset {
+    Thin, AccentBase, AccentDefault, Base, Default, Mica, MicaAlt;
+
+    private class Entry(val tint: Color, val material: Material)
+
+    @Volatile private var light: Entry? = null
+    @Volatile private var dark: Entry? = null
+
+    fun get(tint: Color, fallback: Color, isDark: Boolean): Material? {
+        val entry = (if (isDark) dark else light) ?: return null
+        return entry.material.takeIf { entry.tint == tint && it.fallbackColor == fallback }
+    }
+
+    fun store(tint: Color, isDark: Boolean, material: Material) {
+        val entry = Entry(tint, material)
+        if (isDark) dark = entry else light = entry
+    }
+}
 
 /**
  * Provides default [Material] configurations for common scenarios.
@@ -200,8 +249,6 @@ data class Material(
  * are designed to match the Fluent Design System's material styles.
  */
 object MaterialDefaults {
-
-    internal const val acrylicNoiseFactor = 0.02f
 
     private val acrylicBlurRadius = 60.dp
 
@@ -224,6 +271,7 @@ object MaterialDefaults {
     fun thinAcrylic(
         isDark: Boolean = FluentTheme.colors.darkMode,
     ): Material = acrylicMaterial(
+        preset = Preset.Thin,
         containerColor = if (isDark) {
             Color(0xFF545454)
         } else {
@@ -264,6 +312,7 @@ object MaterialDefaults {
         fallback: Color = FluentTheme.colors.background.accentAcrylic.baseFallback,
         isDark: Boolean = FluentTheme.colors.darkMode
     ): Material = acrylicMaterial(
+        preset = Preset.AccentBase,
         containerColor = tint,
         fallbackColor = fallback,
         isDark = isDark,
@@ -291,6 +340,7 @@ object MaterialDefaults {
         fallback: Color = FluentTheme.colors.background.accentAcrylic.defaultFallback,
         isDark: Boolean = FluentTheme.colors.darkMode
     ): Material = acrylicMaterial(
+        preset = Preset.AccentDefault,
         containerColor = tint,
         fallbackColor = fallback,
         isDark = isDark,
@@ -315,6 +365,7 @@ object MaterialDefaults {
     fun acrylicBase(
         isDark: Boolean = FluentTheme.colors.darkMode,
     ): Material = acrylicMaterial(
+        preset = Preset.Base,
         containerColor = FluentTheme.colors.background.acrylic.base,
         fallbackColor = FluentTheme.colors.background.acrylic.baseFallback,
         isDark = isDark,
@@ -340,6 +391,7 @@ object MaterialDefaults {
     fun acrylicDefault(
         isDark: Boolean = FluentTheme.colors.darkMode,
     ): Material = acrylicMaterial(
+        preset = Preset.Default,
         containerColor = FluentTheme.colors.background.acrylic.default,
         fallbackColor = FluentTheme.colors.background.acrylic.defaultFallback,
         isDark = isDark,
@@ -364,6 +416,7 @@ object MaterialDefaults {
     fun mica(
         isDark: Boolean = FluentTheme.colors.darkMode,
     ): Material = micaMaterial(
+        preset = Preset.Mica,
         containerColor = FluentTheme.colors.background.mica.base,
         fallbackColor = FluentTheme.colors.background.mica.baseFallback,
         isDark = isDark,
@@ -384,6 +437,7 @@ object MaterialDefaults {
     fun micaAlt(
         isDark: Boolean = FluentTheme.colors.darkMode,
     ): Material = micaMaterial(
+        preset = Preset.MicaAlt,
         containerColor = FluentTheme.colors.background.mica.baseAlt,
         fallbackColor = FluentTheme.colors.background.mica.baseAltFallback,
         isDark = isDark,
@@ -398,7 +452,7 @@ object MaterialDefaults {
      *
      * @param tint The base color for the acrylic effect.
      * @param fallback The fallback color to use if the acrylic effect is not supported. Defaults to `tint`.
-     * @param backgroundColor The background color behind the material, Defaults to `fallback`.
+     * @param backgroundColor Color behind the blur source. Defaults to an opaque `fallback`.
      * @param isDark Determines if the material should be rendered in dark mode. Defaults to `true` if the luminance of `tint` is less than 0.5, otherwise `false`.
      * @param lightTintOpacity The opacity of the tint color when in light mode. Defaults to `0.8f`.
      * @param lightLuminosityOpacity The opacity of the luminosity effect when in light mode. Defaults to `0.8f`.
@@ -409,7 +463,7 @@ object MaterialDefaults {
     fun customAcrylic(
         tint: Color,
         fallback: Color = tint,
-        backgroundColor: Color = fallback,
+        backgroundColor: Color = fallback.copy(alpha = 1f),
         isDark: Boolean = tint.luminance() < 0.5f,
         lightTintOpacity: Float = 0.8f,
         lightLuminosityOpacity: Float = 0.8f,
@@ -429,15 +483,19 @@ object MaterialDefaults {
     }
 
     private fun acrylicMaterial(
+        preset: Preset? = null,
         containerColor: Color,
         fallbackColor: Color = containerColor,
-        backgroundColor: Color = fallbackColor,
+        // Seal gaps in sparse backdrop sources before blurring. A translucent fallback
+        // (Thin Acrylic) would otherwise reveal the sharp source underneath the blur.
+        backgroundColor: Color = fallbackColor.copy(alpha = 1f),
         isDark: Boolean,
         lightTintOpacity: Float,
         lightLuminosityOpacity: Float,
         darkTintOpacity: Float,
         darkLuminosityOpacity: Float,
     ): Material = material(
+        preset = preset,
         containerColor = containerColor,
         fallbackColor = fallbackColor,
         backgroundColor = backgroundColor,
@@ -447,12 +505,12 @@ object MaterialDefaults {
         darkTintOpacity = darkTintOpacity,
         darkLuminosityOpacity = darkLuminosityOpacity,
         blurRadius = acrylicBlurRadius,
-        noiseFactor = acrylicNoiseFactor,
     )
 
     @ReadOnlyComposable
     @Composable
     private fun micaMaterial(
+        preset: Preset,
         containerColor: Color = FluentTheme.colors.background.mica.base,
         fallbackColor: Color = FluentTheme.colors.background.solid.base,
         isDark: Boolean = FluentTheme.colors.darkMode,
@@ -461,6 +519,7 @@ object MaterialDefaults {
         darkTintOpacity: Float,
         darkLuminosityOpacity: Float,
     ): Material = material(
+        preset = preset,
         containerColor = containerColor,
         fallbackColor = fallbackColor,
         isDark = isDark,
@@ -469,52 +528,59 @@ object MaterialDefaults {
         darkTintOpacity = darkTintOpacity,
         darkLuminosityOpacity = darkLuminosityOpacity,
         blurRadius = micaBlurRadius,
-        noiseFactor = 0f,
     )
 
     private fun material(
+        preset: Preset?,
         containerColor: Color,
         isDark: Boolean,
         fallbackColor: Color = containerColor,
         backgroundColor: Color = fallbackColor,
         blurRadius: Dp,
-        noiseFactor: Float,
         lightTintOpacity: Float,
         lightLuminosityOpacity: Float,
         darkTintOpacity: Float,
         darkLuminosityOpacity: Float,
     ): Material {
-        val noise = if (noiseFactor > 0f) acrylicNoise() else null
-        val tintColor = containerColor.copy(if (isDark) darkTintOpacity else lightTintOpacity)
-        return Material(
-            style = HazeBlurStyle {
-                blurRadius(blurRadius)
-                noiseFactor(if (noise == null) noiseFactor else 0f)
+        preset?.get(containerColor, fallbackColor, isDark)?.let { return it }
+        val tintOpacity = if (isDark) darkTintOpacity else lightTintOpacity
+        val tintColor = containerColor.copy(alpha = containerColor.alpha * tintOpacity)
+        // WinUI uses the tint directly when fully opaque, irrespective of luminosity.
+        val opaque = tintColor.alpha == 1f
+        val noise = materialNoise
+        fun styleWith(grain: MaterialNoise?): HazeBlurStyle {
+            val effects = buildList {
+                if (opaque) {
+                    add(HazeColorEffect.tint(tintColor, BlendMode.SrcOver))
+                } else {
+                    val luminosity = if (isDark) darkLuminosityOpacity else lightLuminosityOpacity
+                    add(HazeColorEffect.tint(containerColor.copy(alpha = luminosity), BlendMode.Luminosity))
+                    add(HazeColorEffect.tint(tintColor, BlendMode.Color))
+                }
+                grain?.let { add(it.effect) }
+            }
+            return HazeBlurStyle {
+                blurRadius(if (opaque) 0.dp else blurRadius)
+                noiseFactor(0f)
                 backgroundColor(backgroundColor)
-                colorEffects(
-                    listOfNotNull(
-                        noise,
-                        HazeColorEffect.tint(
-                            color = tintColor,
-                            blendMode = BlendMode.Hardlight,
-                        ),
-                        HazeColorEffect.tint(
-                            color = containerColor.copy(if (isDark) darkLuminosityOpacity else lightLuminosityOpacity),
-                            blendMode = BlendMode.Luminosity,
-                        )
-                    )
-                )
+                colorEffects(effects)
                 fallbackColorEffect(HazeColorEffect.tint(fallbackColor))
-            },
-            fallbackColor = fallbackColor,
-        )
+            }
+        }
+        val style = styleWith(noise)
+        return Material(
+            style = style,
+            fallback = fallbackColor,
+            tint = if (opaque) tintColor else Color.Unspecified,
+            pendingStyle = if (noise == null && !opaque) {
+                derivedStateOf { materialNoise?.let(::styleWith) ?: style }
+            } else null
+        ).also { if (noise != null) preset?.store(containerColor, isDark, it) }
     }
 
     private fun Color(color: Int, alpha: Float): Color {
         return Color(color).copy(alpha = alpha)
     }
 }
-
-internal expect fun acrylicNoise(): HazeColorEffect?
 
 internal expect fun supportMaterial(): Boolean

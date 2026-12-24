@@ -3,6 +3,7 @@ package io.github.composefluent.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
@@ -10,15 +11,21 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.addOutline
-import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
+import kotlin.math.ceil
 
 /**
  * Applies an elevation effect to the composable.
@@ -62,7 +69,9 @@ fun Modifier.elevation(
         shape = shape
     )
 
-    else -> platformElevation(shape = shape, elevation = elevation, isDarkTheme = isDarkTheme)
+    else -> then(remember(shape, elevation, isDarkTheme) {
+        Modifier.platformElevation(elevation, shape, isDarkTheme)
+    })
 }
 
 internal fun Modifier.platformElevation(
@@ -106,50 +115,65 @@ internal fun Modifier.platformElevation(
         )
     } else {
         drawWithCache {
-            val spotPaint = Paint()
-            val ambientPaint = Paint()
-            val spotBlurRadius = 0.5f * elevation.toPx()
-            val ambientBlurRadius = 0.167f * elevation.toPx()
-
-            spotPaint.color = spotColor
-            ambientPaint.color = ambientColor
-            spotPaint.isAntiAlias = false
-            spotPaint.applyShadowMaskFilter(spotBlurRadius)
-            ambientPaint.isAntiAlias = false
-            ambientPaint.applyShadowMaskFilter(ambientBlurRadius)
-            val borderWidthPx = borderWidth.toPx()
-            val path = Path().apply {
-                addOutline(
-                    shape.createOutline(
-                        size = Size(width = size.width - 2 * borderWidthPx, height = size.height - 2 * borderWidthPx),
-                        layoutDirection = layoutDirection,
-                        density = this@drawWithCache
-                    )
-                )
+            val inset = borderWidth.toPx()
+            val inner = Size(size.width - 2 * inset, size.height - 2 * inset)
+            if (inner.isEmpty()) return@drawWithCache onDrawWithContent { drawContent() }
+            val outline = shape.createOutline(inner, layoutDirection, this)
+            val heightPx = elevation.toPx()
+            val patch = if (elevation == ElevationDefaults.cardRest ||
+                elevation == ElevationDefaults.tooltip || elevation == ElevationDefaults.flyout
+            ) {
+                shadowPatch(outline, size, inset, heightPx, spotColor)
+            } else null
+            if (patch != null) {
+                return@drawWithCache onDrawBehind { patch.draw(this) }
             }
-            onDrawWithContent {
-                val offsetY = elevation.toPx() * 0.25f
-                withTransform({
-                    translate(left = borderWidthPx, top = borderWidthPx)
-                    clipPath(path = path, clipOp = ClipOp.Difference)
-                    translate(left = 0f, top = offsetY)
-                }) {
-                    drawContext.canvas.drawPath(path, spotPaint)
-                }
 
-                if (elevation.value > 32f) {
-                    // ambient shadow
-                    withTransform({
-                        translate(left = 0.5f * borderWidthPx, top = 0.5f * borderWidthPx)
-                        clipPath(path = path, clipOp = ClipOp.Difference)
-                    }) {
-                        drawContext.canvas.drawPath(path, ambientPaint)
+            val path = Path().apply { addOutline(outline) }
+            val spot = shadowPaint(spotColor, heightPx * 0.5f)
+            val ambient = if (elevation.value > 32f) {
+                shadowPaint(ambientColor, heightPx * 0.167f)
+            } else null
+            val ambientOffset = 2.dp.toPx()
+            val render: DrawScope.() -> Unit = {
+                translate(inset, inset) {
+                    clipPath(path, ClipOp.Difference) {
+                        translate(top = heightPx * 0.25f) { drawContext.canvas.drawPath(path, spot) }
+                        if (ambient != null) {
+                            translate(top = ambientOffset) { drawContext.canvas.drawPath(path, ambient) }
+                        }
                     }
                 }
-                drawContent()
+            }
+            if (ambient == null) {
+                onDrawBehind(render)
+            } else {
+                // Record both shadows separately from changing dialog contents.
+                val margin = ceil(heightPx * 1.25f + 4.dp.toPx()).toInt()
+                val layer = obtainGraphicsLayer()
+                layer.record(size = IntSize(size.width.toInt() + 2 * margin, size.height.toInt() + 2 * margin)) {
+                    translate(margin.toFloat(), margin.toFloat()) { render() }
+                }
+                onDrawBehind { translate(-margin.toFloat(), -margin.toFloat()) { drawLayer(layer) } }
             }
         }
     }
+}
+
+internal fun shadowPaint(color: Color, radius: Float) = Paint().apply {
+    this.color = color
+    isAntiAlias = false
+    applyShadowMaskFilter(radius)
+}
+
+// Three sigma of the directional blur plus a guard for rounding and small densities.
+// Ambient shadows always fit inside this envelope at elevations above 32dp.
+internal fun shadowOutsets(elevation: Dp): LayerOutsets {
+    if (elevation <= 2.dp) return LayerOutsets(0.dp)
+    if (!supportFluentElevation()) return LayerOutsets(elevation * 2)
+    val extent = elevation + 4.dp
+    val offset = elevation * 0.25f
+    return LayerOutsets(extent, extent - offset, extent, extent + offset)
 }
 
 /**

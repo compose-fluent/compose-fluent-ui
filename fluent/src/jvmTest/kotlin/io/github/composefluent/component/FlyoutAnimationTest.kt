@@ -836,21 +836,22 @@ class FlyoutAnimationTest {
         assertEquals(0.5f, alpha(284), 0.02f)
         assertEquals(0f, alpha(370))
     }
+}
 
-    private fun withScene(block: (ComposeScene, FrameRecomposer) -> Unit) {
-        EventQueue.invokeAndWait {
-            registerSkikoComposeImplementation()
-            val recomposer = FrameRecomposer(object : CoroutineDispatcher() {
-                override fun isDispatchNeeded(context: CoroutineContext) = !EventQueue.isDispatchThread()
-                override fun dispatch(context: CoroutineContext, block: Runnable) = EventQueue.invokeLater(block)
-            })
-            val scene = CanvasLayersComposeScene(recomposer, size = IntSize(300, 300))
-            try {
-                block(scene, recomposer)
-            } finally {
-                scene.close()
-                recomposer.close()
-            }
+@OptIn(InternalComposeUiApi::class)
+internal fun withScene(block: (ComposeScene, FrameRecomposer) -> Unit) {
+    EventQueue.invokeAndWait {
+        registerSkikoComposeImplementation()
+        val recomposer = FrameRecomposer(object : CoroutineDispatcher() {
+            override fun isDispatchNeeded(context: CoroutineContext) = !EventQueue.isDispatchThread()
+            override fun dispatch(context: CoroutineContext, block: Runnable) = EventQueue.invokeLater(block)
+        })
+        val scene = CanvasLayersComposeScene(recomposer, size = IntSize(300, 300))
+        try {
+            block(scene, recomposer)
+        } finally {
+            scene.close()
+            recomposer.close()
         }
     }
 }

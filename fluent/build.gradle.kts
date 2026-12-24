@@ -15,6 +15,10 @@ plugins {
 group = BuildConfig.group
 version = BuildConfig.libraryVersion
 
+compose.resources {
+    packageOfResClass = "${BuildConfig.packageName}.resources"
+}
+
 kotlin {
     applyTargets()
     sourceSets {
@@ -22,6 +26,7 @@ kotlin {
             api(libs.compose.foundation)
             api(project(":fluent-icons-core"))
             implementation(libs.compose.ui.util)
+            implementation(libs.compose.components.resources)
             implementation(libs.kotlinx.datetime)
             implementation(libs.haze)
             api(libs.haze.blur)
