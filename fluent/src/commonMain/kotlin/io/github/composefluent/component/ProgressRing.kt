@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -87,7 +88,8 @@ fun ProgressRing(
     val stroke = rememberRingStroke(width)
     Box(modifier.size(size)) {
         IndeterminateProgressCanvas(
-            modifier = Modifier.fillMaxSize(),
+            // Isolate the changing arc from its siblings. A wide stroke can extend past the box.
+            modifier = Modifier.fillMaxSize().graphicsLayer(),
             active = active && color.alpha > 0f
         ) { phase ->
             // The arc grows from 0 to 180 degrees and shrinks back over three turns.
