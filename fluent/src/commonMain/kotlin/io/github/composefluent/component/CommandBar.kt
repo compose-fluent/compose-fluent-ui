@@ -18,9 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,9 +30,8 @@ import io.github.composefluent.LocalContentColor
 import io.github.composefluent.animation.FluentDuration
 import io.github.composefluent.animation.FluentEasing
 import io.github.composefluent.background.BackgroundSizing
-import io.github.composefluent.background.Layer
+import io.github.composefluent.background.AnimatedFillLayer
 import io.github.composefluent.layout.alignLast
-import io.github.composefluent.layout.overflow.OverflowActionScope
 import io.github.composefluent.layout.overflow.OverflowRow
 import io.github.composefluent.layout.overflow.OverflowRowScope
 import io.github.composefluent.layout.overflow.rememberOverflowRowState
@@ -150,7 +146,7 @@ private fun BasicCommandBar(
     spacing: Dp,
     content: OverflowRowScope.() -> Unit
 ) {
-    val currentColor by animateColorAsState(
+    val currentColor = animateColorAsState(
         targetValue = color,
         animationSpec = tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
     )
@@ -161,8 +157,8 @@ private fun BasicCommandBar(
         else -> null
     }
     val state = rememberOverflowRowState()
-    val scope = remember(content) { mutableStateOf<OverflowActionScope?>(null) }
-    Layer(
+    AnimatedFillLayer(
+        shape = FluentTheme.shapes.control,
         backgroundSizing = BackgroundSizing.InnerBorderEdge,
         modifier = (anchor?.run { modifier.flyoutAnchor() } ?: modifier).height(
             if (isLarge) {
@@ -176,7 +172,7 @@ private fun BasicCommandBar(
         border = border
     ) {
         val arrangement = Arrangement.spacedBy(spacing, Alignment.Start)
-        OverflowRow(
+        val scope = OverflowRow(
             state = state,
             horizontalArrangement = if (!state.overflowRange.isEmpty() || secondary != null) {
                 Arrangement.alignLast(arrangement, Alignment.End)
@@ -186,9 +182,6 @@ private fun BasicCommandBar(
             overflowAction = {
                 CommandBarMoreButton(isLarge = isLarge) {
                     onExpandedChanged(true)
-                }
-                SideEffect {
-                    scope.value = this@OverflowRow
                 }
             },
             content = content,
@@ -206,13 +199,9 @@ private fun BasicCommandBar(
                 adaptivePlacement = anchor != null,
                 paddingToAnchor = PaddingValues()
             ),
-            content = {
-                scope.value?.apply {
-                    repeat(overflowItemCount) {
-                        overflowItem(it)
-                    }
-                }
-                secondary?.invoke(this, state.overflowRange.isEmpty().not())
+            overflowItems = scope,
+            content = if (secondary == null) null else {
+                { secondary(scope.overflowItemCount > 0) }
             }
         )
     }

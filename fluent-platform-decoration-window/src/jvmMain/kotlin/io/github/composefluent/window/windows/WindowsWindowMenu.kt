@@ -39,7 +39,7 @@ internal class WindowMenuRequest(
 )
 
 internal class WindowMenuLayout(
-    private val items: List<WindowMenuItem>, private val row: Int, private val pad: Int, line: Int, maxHeight: Int
+    private val items: List<WindowMenuItem>, private val row: Int, private val pad: Int, private val line: Int, maxHeight: Int
 ) {
     val tops = IntArray(items.size)
     private val fullHeight: Int
@@ -58,8 +58,20 @@ internal class WindowMenuLayout(
         height = minOf(fullHeight, maxHeight.coerceAtLeast(1))
     }
 
+    private fun lastTopAtOrBefore(y: Int): Int {
+        val found = tops.binarySearch(y)
+        return if (found >= 0) found else -found - 2
+    }
+
+    // A separator immediately above a row can be visible even if the row is not.
+    fun visibleIndices(offset: Int): IntRange {
+        val first = lastTopAtOrBefore(offset - row) + 1
+        val last = lastTopAtOrBefore(offset + height + line - 1)
+        return first..last
+    }
+
     fun at(y: Int): WindowMenuItem? {
-        val index = tops.indexOfLast { it <= y }
+        val index = lastTopAtOrBefore(y)
         return if (index >= 0 && y < tops[index] + row) items[index] else null
     }
 
@@ -283,9 +295,9 @@ internal fun WindowsWindowMenu(
                         content?.close()
                         content = null
                         raster.draw {
-                            entries.forEachIndexed { index, item ->
+                            for (index in layout.visibleIndices(scroll)) {
+                                val item = entries[index]
                                 val top = layout.tops[index] - scroll
-                                if (top + row <= 0 || top - line >= layout.height) return@forEachIndexed
                                 if (item.separatorBefore) {
                                     drawRect(WindowsMenuStyle.separator(dark),
                                         Offset(0f, (top - line).toFloat()), Size(size.width, line.toFloat()))

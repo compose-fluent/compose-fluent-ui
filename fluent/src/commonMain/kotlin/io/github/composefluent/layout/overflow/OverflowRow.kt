@@ -27,11 +27,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEachIndexed
 import io.github.composefluent.component.BasicFlyout
 import io.github.composefluent.component.BasicFlyoutContainer
+import io.github.composefluent.component.EagerPopupItemLimit
 import io.github.composefluent.component.FlyoutContainerScope
+import io.github.composefluent.component.LazyOverflowItems
 import io.github.composefluent.component.scrollbar
 import kotlin.math.roundToInt
 
@@ -51,22 +54,21 @@ internal fun OverflowRow(
     contentPadding: PaddingValues = PaddingValues(),
     alwaysShowOverflowAction: Boolean = false,
     content: OverflowRowScope.() -> Unit
-) {
+): OverflowActionScope {
     val contentState = rememberUpdatedState(content)
-    val itemProviderState = remember {
-        val intervalContentState = derivedStateOf(referentialEqualityPolicy()) {
-            OverflowRowIntervalContent(contentState.value)
-        }
-        val itemProviderState = derivedStateOf(referentialEqualityPolicy()) {
-            OverflowRowItemProvider(state, intervalContentState.value).apply {
-                val scope = OverflowActionScopeImpl({ this }, state)
-                intervalContentState.value.item("_overflow_action", "_overflow_action") {
-                    scope.overflowAction()
-                }
+    val action = rememberUpdatedState(overflowAction)
+    // The row and a separately hosted popup must see the same item provider.
+    val scope = remember(state) {
+        derivedStateOf(referentialEqualityPolicy()) {
+            val intervals = OverflowRowIntervalContent(contentState.value)
+            val current = OverflowActionScopeImpl(OverflowRowItemProvider(state, intervals), state)
+            intervals.item("_overflow_action", "_overflow_action") {
+                action.value.invoke(current)
             }
+            current
         }
-        itemProviderState::value
-    }
+    }.value
+    val itemProviderState = remember(scope) { { scope.provider } }
     LazyLayout(
         itemProvider = itemProviderState,
         prefetchState = remember { LazyLayoutPrefetchState() },
@@ -81,6 +83,7 @@ internal fun OverflowRow(
         ),
         modifier = modifier
     )
+    return scope
 }
 
 /**
@@ -167,16 +170,20 @@ fun OverflowActionScope.OverflowFlyoutContainer(
                 onDismissRequest = { isFlyoutVisible = false },
                 contentPadding = PaddingValues(),
                 content = {
-                    val scrollState = rememberScrollState()
-                    Column(
-                        modifier = Modifier
-                            .scrollbar(state = scrollState, orientation = Orientation.Vertical)
-                            .verticalScroll(scrollState)
-                            .width(IntrinsicSize.Max)
-                            .padding(vertical = 3.dp)
-                    ) {
-                        repeat(overflowItemCount) {
-                            overflowItem(it)
+                    if (overflowItemCount > EagerPopupItemLimit) {
+                        LazyOverflowItems(padding = PaddingValues(vertical = 3.dp))
+                    } else {
+                        val scrollState = rememberScrollState()
+                        Column(
+                            modifier = Modifier
+                                .scrollbar(state = scrollState, orientation = Orientation.Vertical)
+                                .verticalScroll(scrollState)
+                                .width(IntrinsicSize.Max)
+                                .padding(vertical = 3.dp)
+                        ) {
+                            repeat(overflowItemCount) {
+                                overflowItem(it)
+                            }
                         }
                     }
                 }
@@ -230,21 +237,26 @@ fun OverflowActionScope.LazyOverflowFlyoutContainer(
 }
 
 private class OverflowActionScopeImpl(
-    private val itemProviderLambda: () -> OverflowRowItemProvider,
+    val provider: OverflowRowItemProvider,
     private val state: OverflowRowState
 ) : OverflowActionScope {
 
     override val overflowItemCount: Int
-        get() = state.overflowRange.let { it.last - it.first + 1 }
+        get() {
+            // After a data change the previous layout range can outlive its rows for one frame.
+            // Exclude the final synthetic action even when all primary commands disappear.
+            val range = state.overflowRange
+            return (minOf(range.last, provider.itemCount - 2) - range.first + 1).coerceAtLeast(0)
+        }
 
     override fun overflowItemContentType(index: Int): Any? {
-        return itemProviderLambda().getContentType(state.overflowRange.first + index)
+        return provider.getContentType(state.overflowRange.first + index)
     }
 
     @Composable
     override fun overflowItem(index: Int) {
         val targetIndex = state.overflowRange.first + index
-        return itemProviderLambda().Item(
+        return provider.Item(
             targetIndex,
             overflowItemKey(index),
             OverflowRowItemScope.OnOverflow
@@ -252,7 +264,7 @@ private class OverflowActionScopeImpl(
     }
 
     override fun overflowItemKey(index: Int): Any {
-        return itemProviderLambda().getKey(state.overflowRange.first + index)
+        return provider.getKey(state.overflowRange.first + index)
     }
 }
 
@@ -269,6 +281,7 @@ internal fun rememberOverflowRowItemMeasurePolicy(
 ) = remember<LazyLayoutMeasurePolicy>(
     state,
     itemProviderLambda,
+    overflow,
     horizontalArrangement,
     verticalAlignment,
     contentPadding,
@@ -277,7 +290,10 @@ internal fun rememberOverflowRowItemMeasurePolicy(
     LazyLayoutMeasurePolicy { constraints ->
         val itemProvider = itemProviderLambda()
         if (itemProvider.itemCount <= 1) {
-            return@LazyLayoutMeasurePolicy layout(0, 0) {}
+            state.overflowRange = IntRange.EMPTY
+            if (!alwaysShowOverflowAction) {
+                return@LazyLayoutMeasurePolicy layout(constraints.minWidth, constraints.minHeight) {}
+            }
         }
         val topPadding = contentPadding.calculateTopPadding().toPx()
         val bottomPadding = contentPadding.calculateBottomPadding().toPx()
@@ -295,6 +311,19 @@ internal fun rememberOverflowRowItemMeasurePolicy(
         val overflowPlaceable =
             compose(itemProvider.itemCount - 1).map { it.measure(itemConstraints) }[0]
 
+        if (itemProvider.itemCount == 1) {
+            val width = (overflowPlaceable.width + leftPadding + rightPadding).roundToInt()
+                .coerceIn(constraints.minWidth, constraints.maxWidth)
+            val height = (overflowPlaceable.height + topPadding + bottomPadding).roundToInt()
+                .coerceIn(constraints.minHeight, constraints.maxHeight)
+            val end = if (layoutDirection == LayoutDirection.Ltr) rightPadding else leftPadding
+            return@LazyLayoutMeasurePolicy layout(width, height) {
+                overflowPlaceable.placeRelative(
+                    width - end.roundToInt() - overflowPlaceable.width,
+                    verticalAlignment.align(overflowPlaceable.height, height)
+                )
+            }
+        }
         if (constraints.hasBoundedWidth) {
             when (overflow) {
                 OverflowPosition.Start -> {
@@ -381,16 +410,17 @@ private fun LazyLayoutMeasureScope.measureItemsEllipseStart(
             remainingLastIndex -= 1
             val item = compose(remainingLastIndex).map { it.measure(itemConstraints) }[0]
             width -= item.width + if (remainingLastIndex == 0) 0 else spacingPx
-            add(0, item)
+            add(item)
             height = maxOf(height, item.height)
         } while (remainingLastIndex > 0 && width > 0)
         if (width < 0 || (alwaysShowOverflowAction && width < actionWidth + spacingPx)) {
             do {
-                val removeItem = removeFirstOrNull() ?: break
+                val removeItem = removeLastOrNull() ?: break
                 remainingLastIndex += 1
                 width += removeItem.width + if (remainingLastIndex == 1) 0 else spacingPx
             } while (width < actionWidth + spacingPx)
         }
+        reverse()
     }
     val overflowRange = 0 until remainingLastIndex
     state.overflowRange = overflowRange
@@ -537,7 +567,7 @@ private fun LazyLayoutMeasureScope.measureItemsEllipseCenter(
             remainingLastEndIndex -= 1
             val item = compose(remainingLastEndIndex).map { it.measure(itemConstraints) }[0]
             width -= item.width + spacingPx
-            measuredEndItems.add(0, item)
+            measuredEndItems.add(item)
             height = maxOf(height, item.height)
         }
     } while (remainingLastEndIndex - remainingLastStartIndex > 1 && width > 0)
@@ -549,12 +579,13 @@ private fun LazyLayoutMeasureScope.measureItemsEllipseCenter(
                 remainingLastStartIndex -= 1
                 width += removeItem.width + spacingPx
             } else {
-                val removeItem = measuredEndItems.removeFirstOrNull() ?: break
+                val removeItem = measuredEndItems.removeLastOrNull() ?: break
                 remainingLastEndIndex += 1
                 width += removeItem.width + spacingPx
             }
         } while (width < actionWidth + spacingPx)
     }
+    measuredEndItems.reverse()
     val overflowRange = remainingLastStartIndex + 1 until remainingLastEndIndex
     state.overflowRange = overflowRange
     val contentWidth = constraints.maxWidth - width + if (overflowRange.isEmpty().not() || alwaysShowOverflowAction) {

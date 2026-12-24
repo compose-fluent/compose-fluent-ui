@@ -89,8 +89,8 @@ fun MaterialContainer(
 @OptIn(ExperimentalFluentApi::class)
 private class MaterialContainerScopeImpl(boxScope: BoxScope) : MaterialContainerScope,
     BoxScope by boxScope {
-    private val hazeState = HazeState()
-    private val input = HazeInput.Sources(hazeState)
+    private val hazeState by lazy(LazyThreadSafetyMode.NONE) { HazeState() }
+    private val input by lazy(LazyThreadSafetyMode.NONE) { HazeInput.Sources(hazeState) }
 
     override fun Modifier.behindMaterial(): Modifier {
         return then(Modifier.hazeSource(state = hazeState))

@@ -25,7 +25,9 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.FluentTheme
+import io.github.composefluent.layout.overflow.OverflowActionScope
 import io.github.composefluent.scheme.VisualState
 import io.github.composefluent.scheme.VisualStateScheme
 import kotlinx.coroutines.delay
@@ -127,6 +129,37 @@ fun MenuFlyout(
     )
 }
 
+/**
+ * A menu for large data sets. Rows are composed on demand and the menu can grow
+ * to fit wider rows encountered during scrolling. For column alignment across
+ * every item, use [MenuFlyout].
+ */
+@ExperimentalFluentApi
+@Composable
+fun LazyMenuFlyout(
+    visible: Boolean,
+    onDismissRequest: () -> Unit,
+    itemCount: Int,
+    modifier: Modifier = Modifier,
+    placement: FlyoutPlacement = FlyoutPlacement.Auto,
+    adaptivePlacement: Boolean = false,
+    shape: Shape = FluentTheme.shapes.overlay,
+    onKeyEvent: ((keyEvent: KeyEvent) -> Boolean)? = null,
+    onPreviewKeyEvent: ((keyEvent: KeyEvent) -> Boolean)? = null,
+    key: ((Int) -> Any)? = null,
+    contentType: (Int) -> Any? = { null },
+    content: @Composable MenuFlyoutScope.(index: Int) -> Unit
+) {
+    MenuFlyoutSurface(
+        visible, onDismissRequest, modifier, shape,
+        rememberFlyoutPositionProvider(placement, adaptivePlacement = adaptivePlacement),
+        false, onKeyEvent, onPreviewKeyEvent
+    ) {
+        val scope = remember { MenuFlyoutScopeImpl() }
+        LazyPopupItems(itemCount, key, contentType) { scope.content(it) }
+    }
+}
+
 @Composable
 internal fun MenuFlyout(
     visible: Boolean,
@@ -135,21 +168,30 @@ internal fun MenuFlyout(
     shape: Shape = FluentTheme.shapes.overlay,
     positionProvider: FlyoutPositionProvider = rememberFlyoutPositionProvider(),
     isSubmenu: Boolean = false,
-    onKeyEvent: ((keyEvent: KeyEvent) -> Boolean)? = null,
-    onPreviewKeyEvent: ((keyEvent: KeyEvent) -> Boolean)? = null,
-    content: @Composable MenuFlyoutScope.() -> Unit
+    onKeyEvent: ((KeyEvent) -> Boolean)? = null,
+    onPreviewKeyEvent: ((KeyEvent) -> Boolean)? = null,
+    overflowItems: OverflowActionScope? = null,
+    content: (@Composable MenuFlyoutScope.() -> Unit)?
 ) {
     MenuFlyoutSurface(
         visible, onDismissRequest, modifier, shape, positionProvider, isSubmenu,
         onKeyEvent, onPreviewKeyEvent
     ) {
-        val state = rememberScrollState()
-        MenuFlyoutColumn(
-            modifier = Modifier
-                .scrollbar(state = state, orientation = Orientation.Vertical)
-                .verticalScroll(state),
-            content = content
-        )
+        if (overflowItems != null && overflowItems.overflowItemCount > EagerPopupItemLimit) {
+            overflowItems.LazyOverflowItems(footer = if (content == null) null else {
+                { MenuFlyoutColumn(Modifier, content) }
+            })
+        } else {
+            val state = rememberScrollState()
+            MenuFlyoutColumn(
+                modifier = Modifier
+                    .scrollbar(state = state, orientation = Orientation.Vertical)
+                    .verticalScroll(state)
+            ) {
+                overflowItems?.run { repeat(overflowItemCount) { overflowItem(it) } }
+                content?.invoke(this)
+            }
+        }
     }
 }
 

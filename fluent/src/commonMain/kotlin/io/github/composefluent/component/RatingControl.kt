@@ -19,9 +19,9 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -31,8 +31,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInParent
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -45,8 +46,6 @@ import io.github.composefluent.scheme.PentaVisualScheme
 import io.github.composefluent.scheme.VisualStateScheme
 import io.github.composefluent.scheme.collectVisualState
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.isActive
 
 /**
@@ -84,37 +83,30 @@ fun RatingControl(
 ) {
     val valueRange = 0f..maxRating.toFloat()
     require(value in valueRange) { "value is invalid" }
-    val isHovered = interactionSource.collectIsHoveredAsState()
-    val itemPositions = remember(maxRating) { mutableStateListOf(*Array(maxRating) { Rect.Zero }) }
-    val valueState by rememberUpdatedState { value }
-    val placeholderValueState by rememberUpdatedState { placeholderValue }
-    val displayPlaceholder = remember {
-        derivedStateOf { valueState() == 0f && placeholderValueState() > 0f && !isHovered.value }
-    }
-    val shapeFraction by remember {
-        derivedStateOf {
-            parseValueToFraction(itemPositions, if (displayPlaceholder.value) placeholderValueState() else valueState())
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    val displayPlaceholder = value == 0f && placeholderValue > 0f && !isHovered
+    val displayedValue by rememberUpdatedState(if (displayPlaceholder) placeholderValue else value)
+    val itemPositions = remember(maxRating, rtl) { mutableStateListOf(*Array(maxRating) { Rect.Zero }) }
+    val color = colors.schemeFor(interactionSource.collectVisualState(disabled))
+    val hoveredX = remember(isReadOnly, disabled, interactionSource) { mutableStateOf<Float?>(null) }
+    // Both clip layers use one hit test. Motion inside a discrete star keeps the same outline.
+    val shapeFraction by remember(maxRating, rtl, stepValue, hoveredX) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            val rating = hoveredX.value?.let { getValueByOffset(stepValue, it, itemPositions, rtl) }
+                ?: displayedValue
+            parseValueToFraction(itemPositions, rating)
         }
     }
-    val color = colors.schemeFor(interactionSource.collectVisualState(disabled))
-    val hoveredOffset = remember { mutableStateOf<Offset?>(null) }
-    /** collect pointer release offset */
-    LaunchedEffect(interactionSource, value) {
-        interactionSource.interactions.filterIsInstance<PressInteraction>()
-            .collectLatest {
-                when (it) {
-                    is PressInteraction.Release -> {
-                        val offset = hoveredOffset.value ?: it.press.pressPosition
-                        val targetValue = getValueByOffset(stepValue, offset, itemPositions)
-                        if (isClearEnabled && value == targetValue) {
-                            onValueChanged(0f)
-                        } else {
-                            println(targetValue)
-                            onValueChanged(targetValue)
-                        }
-                    }
-                }
-            }
+    if (!disabled && !isReadOnly) {
+        val onRelease by rememberUpdatedState<(PressInteraction.Release) -> Unit> { event ->
+            val x = hoveredX.value ?: event.press.pressPosition.x
+            val target = getValueByOffset(stepValue, x, itemPositions, rtl)
+            onValueChanged(if (isClearEnabled && value == target) 0f else target)
+        }
+        LaunchedEffect(interactionSource) {
+            interactionSource.interactions.collect { if (it is PressInteraction.Release) onRelease(it) }
+        }
     }
 
     Row(
@@ -122,23 +114,20 @@ fun RatingControl(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Box(
-            modifier = modifier.hoverable(interactionSource, !disabled)
-                .pointerInput(isReadOnly, disabled) {
-                    /** detect hovered state pointer offset */
+            modifier = modifier
+                .then(if (isReadOnly) Modifier.hoverable(interactionSource, !disabled) else Modifier)
+                .pointerInput(hoveredX) {
+                    if (isReadOnly || disabled) return@pointerInput
                     val currentContext = currentCoroutineContext()
-                    if (!isReadOnly && !disabled) {
-                        awaitPointerEventScope {
-                            while (currentContext.isActive) {
-                                val event = awaitPointerEvent(PointerEventPass.Main)
-                                if (event.type == PointerEventType.Move) {
-                                    hoveredOffset.value = event.changes.first().position
-                                } else if (event.type == PointerEventType.Exit) {
-                                    hoveredOffset.value = null
-                                }
+                    awaitPointerEventScope {
+                        while (currentContext.isActive) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            if (event.type == PointerEventType.Move) {
+                                hoveredX.value = event.changes.first().position.x
+                            } else if (event.type == PointerEventType.Exit) {
+                                hoveredX.value = null
                             }
                         }
-                    } else if (hoveredOffset.value != null) {
-                        hoveredOffset.value = null
                     }
                 }
                 .clickable(
@@ -153,19 +142,13 @@ fun RatingControl(
                 width = width,
                 maxRating = maxRating,
                 selected = true,
-                isHovered = isHovered.value,
-                onItemPositioned = { index, position -> itemPositions[index] = position },
-                value = valueState,
-                displayPlaceholder = displayPlaceholder.value,
+                isHovered = isHovered,
+                itemPositions = itemPositions,
+                hasValue = value != 0f,
+                displayPlaceholder = displayPlaceholder,
                 modifier = Modifier.graphicsLayer {
                     clip = true
-                    val currentHoveredOffset = hoveredOffset.value
-                    shape = if (currentHoveredOffset != null) {
-                        val hoveredValue = getValueByOffset(stepValue, currentHoveredOffset, itemPositions)
-                        RatingStarClipShape(true, parseValueToFraction(itemPositions, hoveredValue))
-                    } else {
-                        RatingStarClipShape(true, shapeFraction)
-                    }
+                    shape = RatingStarClipShape(true, shapeFraction)
                 }
             )
             drawStar(
@@ -173,19 +156,14 @@ fun RatingControl(
                 width = width,
                 maxRating = maxRating,
                 selected = false,
-                isHovered = isHovered.value,
-                value = valueState,
-                displayPlaceholder = displayPlaceholder.value,
+                isHovered = isHovered,
+                hasValue = value != 0f,
+                displayPlaceholder = displayPlaceholder,
                 modifier = Modifier.graphicsLayer {
                     clip = true
-                    val currentHoveredOffset = hoveredOffset.value
-                    shape = if (currentHoveredOffset != null) {
-                        val hoveredValue = getValueByOffset(stepValue, currentHoveredOffset, itemPositions)
-                        RatingStarClipShape(false, parseValueToFraction(itemPositions, hoveredValue))
-                    } else {
-                        RatingStarClipShape(false, shapeFraction)
-                    }
-                })
+                    shape = RatingStarClipShape(false, shapeFraction)
+                }
+            )
         }
         ProvideTextStyle(
             FluentTheme.typography.caption.copy(color.captionColor)
@@ -260,9 +238,10 @@ object RatingControlDefaults {
 
 /** parse value to rating control clip percent */
 private fun parseValueToFraction(itemPositions: List<Rect>, value: Float): Float {
-    val currentValueInt = value.toInt()
-    val currentValueFloat = value - currentValueInt
-    val lastRect = itemPositions.last()
+    val lastRect = itemPositions.lastOrNull() ?: return 0f
+    val bounded = value.coerceIn(0f, itemPositions.size.toFloat())
+    val currentValueInt = bounded.toInt()
+    val currentValueFloat = bounded - currentValueInt
     return if (lastRect.right > 0) {
         if (currentValueFloat == 0f && currentValueInt > 0) {
             itemPositions[currentValueInt - 1].right / lastRect.right
@@ -275,23 +254,18 @@ private fun parseValueToFraction(itemPositions: List<Rect>, value: Float): Float
     }
 }
 
-/** parse hovered offset to star value */
-private fun getValueByOffset(stepValue: Boolean = true, offset: Offset, itemPositions: List<Rect>): Float {
-    val lastIndex = itemPositions.lastIndex
-    val offsetX = offset.x
-    for (index in lastIndex downTo 0) {
-        val nextRect = itemPositions.getOrNull(index + 1)
-        val rect = itemPositions[index]
-        when {
-            index == lastIndex && rect.right <= offsetX -> return lastIndex + 1f
-            offsetX >= rect.left && offsetX <= (nextRect?.right ?: rect.right) -> return if (stepValue) {
-                index + 1f
-            } else {
-                index + ((offsetX - rect.left) / rect.width).coerceAtMost(1f)
-            }
-        }
-    }
-    return 0f
+// Bounds are stored in logical order. A gap belongs to the preceding star.
+private fun getValueByOffset(stepValue: Boolean, x: Float, itemPositions: List<Rect>, rtl: Boolean): Float {
+    val end = itemPositions.lastOrNull()?.right ?: return 0f
+    val offset = if (rtl) end - x else x
+    if (offset < 0f || end <= 0f) return 0f
+    if (offset >= end) return itemPositions.size.toFloat()
+    val match = itemPositions.binarySearchBy(offset) { it.left }
+    val index = if (match >= 0) match else -match - 2
+    if (index < 0) return 0f
+    val rect = itemPositions[index]
+    return if (stepValue || rect.width <= 0f) index + 1f
+    else index + ((offset - rect.left) / rect.width).coerceAtMost(1f)
 }
 
 @Composable
@@ -302,12 +276,11 @@ private fun drawStar(
     selected: Boolean,
     isHovered: Boolean,
     displayPlaceholder: Boolean,
+    hasValue: Boolean,
     modifier: Modifier = Modifier,
-    onItemPositioned: (index: Int, bounds: Rect) -> Unit = { _, _ -> },
-    value: () -> Float = { 0.0f }
+    itemPositions: MutableList<Rect>? = null
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(ratingSpacing), modifier = modifier) {
-        val hasValue = value() != 0f
         val (icon, iconColor) = when {
             selected -> FontIconPrimitive.FavoriteStarFull to when {
                 (!hasValue && isHovered) || displayPlaceholder -> color.placeholderColor
@@ -316,12 +289,15 @@ private fun drawStar(
 
             else -> FontIconPrimitive.RatingStar to color.color
         }
+        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
         repeat(maxRating) { index ->
-            Box(
-                modifier = Modifier.onGloballyPositioned {
-                    onItemPositioned(index, it.boundsInParent())
-                }
-            ) {
+            val position = if (itemPositions == null) Modifier else Modifier.onPlaced {
+                val x = it.positionInParent().x
+                val widthPx = it.size.width
+                val left = if (rtl) (it.parentLayoutCoordinates?.size?.width ?: 0) - x - widthPx else x
+                itemPositions[index] = Rect(left, 0f, left + widthPx, it.size.height.toFloat())
+            }
+            Box(modifier = position) {
                 CompositionLocalProvider(
                     LocalContentColor provides iconColor,
                     LocalContentAlpha provides iconColor.alpha
@@ -345,8 +321,6 @@ private fun drawStar(
                     }
                 }
             }
-
-
         }
     }
 }
@@ -361,34 +335,10 @@ private class RatingStarClipShape(
         layoutDirection: LayoutDirection,
         density: Density
     ): Outline {
-        val isRtl = layoutDirection == LayoutDirection.Rtl
-
-        return Outline.Rectangle(
-            if ((!isRtl && isStart) || isRtl) {
-                Rect(
-                    Offset.Zero,
-                    Size(
-                        size.width * if (!isRtl) {
-                            fraction
-                        } else {
-                            1 - fraction
-                        },
-                        size.height
-                    )
-                )
-            } else {
-                Rect(
-                    Offset(
-                        size.width * fraction,
-                        0f
-                    ),
-                    Size(
-                        size.width * (1 - fraction),
-                        size.height
-                    )
-                )
-            }
-        )
+        val rtl = layoutDirection == LayoutDirection.Rtl
+        val split = size.width * if (rtl) 1 - fraction else fraction
+        return if (isStart != rtl) Outline.Rectangle(Rect(0f, 0f, split, size.height))
+        else Outline.Rectangle(Rect(split, 0f, size.width, size.height))
     }
 
     override fun equals(other: Any?): Boolean {

@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Path
 import io.github.composefluent.background.shadowOutsets
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -248,6 +249,7 @@ internal fun BasicFlyout(
     dismissOnBackPress: Boolean = true,
     clippingEnabled: Boolean = false,
     visibleState: MutableTransitionState<Boolean> = remember { MutableTransitionState(false) },
+    scaleOrigin: (() -> TransformOrigin)? = null,
     content: @Composable () -> Unit
 ) {
     visibleState.targetState = visible
@@ -264,31 +266,29 @@ internal fun BasicFlyout(
             onKeyEvent = onKeyEvent,
             onPreviewKeyEvent = onPreviewKeyEvent
         ) {
-            // Custom transitions (e.g. ComboBox) can require a separate positioning pass.
-            if (enterPlacementAnimation != null && !positionProvider.applyAnimation) {
-                Box(Modifier.alpha(0f).padding(contentPadding).padding(flyoutPopPaddingFixShadowRender)) {
-                    content()
-                }
-            } else {
-                val animation = if (enterPlacementAnimation == null) {
-                    rememberFlyoutAnimation(motion, positionProvider, visible)
-                } else null
-                AcrylicPopupContent(
-                    modifier = modifier,
-                    visibleState = visibleState,
-                    enterTransition = enterPlacementAnimation?.invoke(positionProvider.targetPlacement)
-                        ?: EnterTransition.None,
-                    exitTransition = exitTransition,
-                    animation = animation,
-                    shape = shape,
-                    content = content,
-                    contentPadding = contentPadding,
-                    elevation = elevation,
-                    color = color,
-                    strokeColor = strokeColor,
-                    useAcrylic = useAcrylic,
-                )
-            }
+            val customTransition = enterPlacementAnimation != null || scaleOrigin != null
+            val animation = if (!customTransition) {
+                rememberFlyoutAnimation(motion, positionProvider, visible)
+            } else null
+            // Measure the real surface even before the anchor side is known. Keep
+            // effects and remembered content alive while placement resolves.
+            val awaitingPlacement = customTransition && !positionProvider.applyAnimation
+            AcrylicPopupContent(
+                modifier = if (awaitingPlacement) modifier.alpha(0f) else modifier,
+                visibleState = visibleState,
+                enterTransition = enterPlacementAnimation?.invoke(positionProvider.targetPlacement)
+                    ?: EnterTransition.None,
+                exitTransition = exitTransition,
+                animation = animation,
+                scaleOrigin = scaleOrigin,
+                shape = shape,
+                content = content,
+                contentPadding = contentPadding,
+                elevation = elevation,
+                color = color,
+                strokeColor = strokeColor,
+                useAcrylic = useAcrylic,
+            )
         }
     }
 }
@@ -308,9 +308,11 @@ internal fun AcrylicPopupContent(
     color: Color = FluentTheme.colors.background.acrylic.default,
     strokeColor: Color = FluentTheme.colors.stroke.surface.flyout,
     useAcrylic: Boolean = LocalAcrylicPopupEnabled.current,
+    scaleOrigin: (() -> TransformOrigin)? = null,
     content: @Composable () -> Unit
 ) {
     with(LocalWindowAcrylicContainer.current) {
+        if (useAcrylic) requestSource()
         AnimatedVisibility(
             visibleState = visibleState,
             enter = enterTransition,
@@ -334,6 +336,20 @@ internal fun AcrylicPopupContent(
             val shadowBounds = remember(elevation) { shadowOutsets(elevation) }
             val surfaceModifier = if (animation != null && closing != null) {
                 animation.modifier(shadowBounds, closing)
+            } else if (scaleOrigin != null) {
+                val scale = transition.animateFloat(
+                    transitionSpec = {
+                        if (targetState == EnterExitState.Visible) flyoutEnterSpec() else flyoutExitSpec()
+                    },
+                    label = "Flyout scale"
+                ) { if (it == EnterExitState.Visible) 1f else 0f }
+                // Placement determines the pivot after the first measure. Animate
+                // only the scale so the tail stays pinned to its resolved anchor.
+                Modifier.graphicsLayer {
+                    transformOrigin = scaleOrigin()
+                    scaleX = scale.value
+                    scaleY = scale.value
+                }
             } else if (fadeDurationMillis != null) {
                 val opacity = transition.animateFloat(
                     transitionSpec = { tween(fadeDurationMillis, easing = LinearEasing) },
@@ -367,7 +383,7 @@ internal fun AcrylicPopupContent(
                 ) {
                     FlyoutContentLayout(
                         contentPadding = contentPadding,
-                        material = MaterialDefaults.acrylicDefault(),
+                        material = if (useAcrylic) MaterialDefaults.acrylicDefault() else null,
                         useAcrylic = useAcrylic,
                         shape = shape,
                         content = content
@@ -397,15 +413,17 @@ internal fun AcrylicPopupContent(
 @OptIn(ExperimentalFluentApi::class)
 @Composable
 internal fun MaterialContainerScope.FlyoutContentLayout(
-    material: Material,
+    material: Material?,
     shape: Shape,
     contentPadding: PaddingValues,
     useAcrylic: Boolean = LocalAcrylicPopupEnabled.current,
     content: @Composable () -> Unit
 ) {
-    val overlay = Modifier.acrylicClip(shape).materialOverlay(material) { useAcrylic }
+    val overlay = if (useAcrylic && material != null) {
+        Modifier.acrylicClip(shape).materialOverlay(material)
+    } else null
     Box(propagateMinConstraints = true) {
-        Spacer(Modifier.matchParentSize().then(overlay))
+        if (overlay != null) Spacer(Modifier.matchParentSize().then(overlay))
         Box(Modifier.padding(contentPadding)) { content() }
     }
 }

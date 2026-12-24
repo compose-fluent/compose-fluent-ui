@@ -32,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -98,6 +99,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -757,6 +759,7 @@ private class ScrollbarNode(
 
     private val indicatorScale = Animatable(1f)
     private var highlightJob: Job? = null
+    private var awaitingRange: Job? = null
     private var indicatorScaleJob: Job? = null
     private var repeatPressJob: Job? = null
 
@@ -802,10 +805,14 @@ private class ScrollbarNode(
         this.endIndicator = endIndicator
         this.startIndicatorPainter = startIndicatorPainter
         this.endIndicatorPainter = endIndicatorPainter
+        val waiting = awaitingRange?.isActive == true
+        if (stateChanged || placementChanged) awaitingRange?.cancel()
         if (state == null || placementChanged) {
             resetPressedInteraction()
             pointerHovered = false
             animateHighlight(false)
+        } else if (stateChanged && waiting) {
+            awaitHoverRange(state)
         } else if (stateChanged) {
             animateHighlight(pointerHovered)
         }
@@ -819,16 +826,30 @@ private class ScrollbarNode(
         pass: PointerEventPass,
         bounds: IntSize,
     ) {
-        if (pass != PointerEventPass.Main || state == null) return
+        if (pass != PointerEventPass.Main) return
+        val indicator = state ?: return
         val change = pointerEvent.changes.firstOrNull() ?: return
         val bar = layout.resolve().bounds(bounds.toSize(), layoutDirection, requireDensity())
-        val position = change.position - bar.topLeft
         val isInScrollbar = change.position in bar
-        if (pointerEvent.type == PointerEventType.Exit && pressedPart == ScrollbarPart.None) {
-            setPointerHovered(false)
-            return
+        // The node covers the entire viewport. Only a new press or an active interaction
+        // needs thumb geometry. Keep delivering drag and release events outside the bar.
+        if (pressedPart == ScrollbarPart.None) {
+            if (!isInScrollbar || pointerEvent.type == PointerEventType.Exit) {
+                awaitingRange?.cancel()
+                setPointerHovered(false)
+                return
+            }
+            if (!indicator.hasScrollRange()) {
+                setPointerHovered(false)
+                awaitHoverRange(indicator)
+                return
+            }
+            awaitingRange?.cancel()
+            setPointerHovered(true)
+            if (!change.pressed || change.previousPressed) return
+        } else {
+            setPointerHovered(isInScrollbar)
         }
-        setPointerHovered(isInScrollbar)
 
         if (!change.pressed && change.previousPressed) {
             resetPressedInteraction()
@@ -838,7 +859,7 @@ private class ScrollbarNode(
         }
 
         val geometry = calculateGeometry(
-            state = state ?: return,
+            state = indicator,
             axisLength = bar.size.axisLength(),
             minimumThumbLength = with(requireDensity()) {
                 ScrollbarDefaults.minimumThumbLength.toPx()
@@ -851,6 +872,7 @@ private class ScrollbarNode(
             return
         }
 
+        val position = change.position - bar.topLeft
         when {
             change.pressed && !change.previousPressed && isInScrollbar -> {
                 val part = hitTest(position.axisPosition(), geometry)
@@ -927,6 +949,7 @@ private class ScrollbarNode(
     }
 
     override fun onCancelPointerInput() {
+        awaitingRange?.cancel()
         resetPressedInteraction()
         pointerHovered = false
         animateHighlight(false)
@@ -935,6 +958,7 @@ private class ScrollbarNode(
 
     override fun onDetach() {
         if (acrylic) releaseAcrylic()
+        awaitingRange?.cancel()
         highlightJob?.cancel()
         indicatorScaleJob?.cancel()
         repeatPressJob?.cancel()
@@ -1066,6 +1090,15 @@ private class ScrollbarNode(
     private fun Size.axisLength() = when (orientation) {
         Orientation.Vertical -> height
         Orientation.Horizontal -> width
+    }
+
+    // Content can arrive while the pointer stays still. Observe only until scrolling becomes possible.
+    private fun awaitHoverRange(indicator: ScrollIndicatorState) {
+        if (awaitingRange?.isActive == true) return
+        awaitingRange = coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            snapshotFlow { indicator.hasScrollRange() }.first { it }
+            setPointerHovered(true)
+        }
     }
 
     private fun setPointerHovered(value: Boolean) {

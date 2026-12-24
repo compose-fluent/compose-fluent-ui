@@ -259,11 +259,8 @@ fun OverflowMenuBar(
                         adaptivePlacement = true,
                         paddingToAnchor = PaddingValues()
                     ),
-                    content = {
-                        repeat(overflowItemCount) { index ->
-                            overflowItem(index)
-                        }
-                    }
+                    overflowItems = this@OverflowRow,
+                    content = null
                 )
                 val interactionSource = remember { MutableInteractionSource() }
                 val item = menuBarScope.registerMenuBarItem(interactionSource)

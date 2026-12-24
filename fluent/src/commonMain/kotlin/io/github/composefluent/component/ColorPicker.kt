@@ -38,7 +38,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -87,7 +86,6 @@ import io.github.composefluent.FluentTheme
 import io.github.composefluent.LocalContentColor
 import io.github.composefluent.background.BackgroundSizing
 import io.github.composefluent.background.Layer
-import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -736,6 +734,16 @@ class ColorPickerState private constructor(
         )
     }
 
+    // Spectrum drags set full brightness and keep the existing opacity. The two red
+    // endpoints and the achromatic edge previously mapped to hue zero via RGB.
+    internal fun updateSpectrum(hue: Float, saturation: Float) {
+        updateHsvColor(
+            hue = if (saturation == 0f || hue == 360f) 0f else hue,
+            saturation = saturation,
+            value = 1f
+        )
+    }
+
     /**
      * A custom ColorSpectrum can update its color via this method.
      *
@@ -980,7 +988,7 @@ private fun <T> rememberColorTextFieldState(
             }
         }
     }
-    LaunchedEffect(value, formatted, syncFromValue) {
+    LaunchedEffect(formatted, syncFromValue) {
         if (syncFromValue && !state.text.contentEquals(formatted)) {
             // Formatting a rounded display value must not report it as a user edit.
             lastText = formatted
@@ -995,8 +1003,7 @@ private fun <T> rememberColorTextFieldState(
 }
 
 private fun Modifier.alphaBackground(shape: Shape = RectangleShape, enabled: Boolean = true) =
-    clip(shape).drawWithCache {
-        if (!enabled) return@drawWithCache onDrawBehind { }
+    if (!enabled) this else clip(shape).drawWithCache {
         val strokeSize = 4.dp.toPx()
         val pointCenter = strokeSize / 2
         val count = (size.width / strokeSize).roundToInt()
@@ -1164,35 +1171,32 @@ sealed class ColorSpectrum {
         val Default: ColorSpectrum get() = Square
 
         @Composable
-        internal fun LabelPopup(
-            offsetState: State<IntOffset?>,
-            label: @Composable () -> Unit
-        ) {
-            if (offsetState.value != null) {
-                val padding = with(LocalDensity.current) { 24.dp.toPx() }
-                Popup(
-                    properties = PopupProperties(focusable = false),
-                    popupPositionProvider = remember(offsetState) {
-                        object : PopupPositionProvider {
-                            override fun calculatePosition(
-                                anchorBounds: IntRect,
-                                windowSize: IntSize,
-                                layoutDirection: LayoutDirection,
-                                popupContentSize: IntSize
-                            ): IntOffset {
-                                var (offsetX, offsetY) = anchorBounds.topCenter
-                                offsetX += - popupContentSize.width / 2
-                                offsetY += - popupContentSize.height
-                                return IntOffset(
-                                    x = offsetX.coerceIn(0, windowSize.width - popupContentSize.width),
-                                    y = offsetY.minus(padding).roundToInt().coerceIn(0, windowSize.height - popupContentSize.height)
-                                )
-                            }
+        internal fun LabelPopup(label: @Composable () -> Unit) {
+            // The anchor moves during placement. Observing its offset in composition
+            // would recompose the popup even when the displayed text stays the same.
+            val padding = with(LocalDensity.current) { 24.dp.toPx() }
+            Popup(
+                properties = PopupProperties(focusable = false),
+                popupPositionProvider = remember(padding) {
+                    object : PopupPositionProvider {
+                        override fun calculatePosition(
+                            anchorBounds: IntRect,
+                            windowSize: IntSize,
+                            layoutDirection: LayoutDirection,
+                            popupContentSize: IntSize
+                        ): IntOffset {
+                            var (offsetX, offsetY) = anchorBounds.topCenter
+                            offsetX -= popupContentSize.width / 2
+                            offsetY -= popupContentSize.height
+                            return IntOffset(
+                                x = offsetX.coerceIn(0, windowSize.width - popupContentSize.width),
+                                y = offsetY.minus(padding).roundToInt().coerceIn(0, windowSize.height - popupContentSize.height)
+                            )
                         }
-                    },
-                    content = label
-                )
-            }
+                    }
+                },
+                content = label
+            )
         }
     }
 
@@ -1230,20 +1234,15 @@ sealed class ColorSpectrum {
                             onClick = {},
                             indication = null
                         )
-                        .pointerInput(Unit) {
+                        .pointerInput(state) {
                             detectDragGestures(
                                 onDragEnd = {
                                     state.onValueChangeFinished?.invoke(state.color)
                                 }
                             ) { change, _ ->
-                                getColorFromPosition(
-                                    rect = colorPanelRect.value,
-                                    position = change.position,
-                                    excludeRadius = false
-                                )
-                                    ?.let { color ->
-                                        state.updateColor(color.copy(alpha = state.color.alpha))
-                                    }
+                                mapPosition(colorPanelRect.value, change.position) { hue, saturation ->
+                                    state.updateSpectrum(hue, saturation)
+                                }
                             }
                         }
                         .background(
@@ -1267,39 +1266,31 @@ sealed class ColorSpectrum {
                         )
                 )
 
-                if (state.color != Color.Unspecified) {
-                    val dotSize = remember { mutableStateOf(IntSize.Zero) }
-                    val offset = remember {
-                        derivedStateOf {
-                            val (offsetX, offsetY) = getPositionFromHsvColor(
-                                state.hsvColor,
-                                colorPanelRect.value
-                            )
-                            IntOffset(offsetX.toInt(), offsetY.toInt()) - IntOffset(
-                                dotSize.value.width / 2,
-                                dotSize.value.height / 2
-                            )
-                        }
+                val dotSize = remember { mutableStateOf(IntSize.Zero) }
+                val offset = remember(state) {
+                    derivedStateOf {
+                        val (offsetX, offsetY) = getPositionFromHsvColor(
+                            state.hsvColor,
+                            colorPanelRect.value
+                        )
+                        IntOffset(offsetX.toInt(), offsetY.toInt()) - IntOffset(
+                            dotSize.value.width / 2,
+                            dotSize.value.height / 2
+                        )
                     }
+                }
 
-                    Box {
-                        Box(
-                            modifier = Modifier
-                                .offset { offset.value }
-                                .onSizeChanged {
-                                    dotSize.value = it
-                                }
-                        ) {
-                            dot()
-                            LabelPopup(
-                                offsetState = offset,
-                                label = {
-                                    label(state.color)
-                                }
-                            )
-                        }
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .offset { offset.value }
+                            .onSizeChanged {
+                                dotSize.value = it
+                            }
+                    ) {
+                        dot()
+                        LabelPopup { label(state.color) }
                     }
-
                 }
             }
         }
@@ -1343,11 +1334,9 @@ sealed class ColorSpectrum {
                         .pointerInput(Unit) {
                             detectDragGestures { change, _ ->
                                 onSelectedColorChanged(
-                                    getColorFromPosition(
-                                        colorPanelRect.value,
-                                        change.position,
-                                        false
-                                    ) ?: return@detectDragGestures
+                                    mapPosition(colorPanelRect.value, change.position) { hue, saturation ->
+                                        Color.hsv(hue, saturation, 1f)
+                                    }
                                 )
                             }
                         }
@@ -1398,12 +1387,7 @@ sealed class ColorSpectrum {
                                 }
                         ) {
                             dot()
-                            LabelPopup(
-                                offsetState = offset,
-                                label = {
-                                    label(color)
-                                }
-                            )
+                            LabelPopup { label(color) }
                         }
                     }
 
@@ -1411,27 +1395,19 @@ sealed class ColorSpectrum {
             }
         }
 
-        private fun getColorFromPosition(
+        private inline fun <T> mapPosition(
             rect: RoundRect,
             position: Offset,
-            excludeRadius: Boolean = true
-        ): Color? {
-            if (!excludeRadius || rect.contains(position)) {
-                val center = rect.center
-                val offsetX = position.x - center.x
-                val offsetY = position.y - center.y
-                // calculates the angle in degrees
-                val angle = (atan2(x = offsetX, y = offsetY) / (2 * PI) + 1f) * 360
-                val distance = sqrt(offsetX * offsetX + offsetY * offsetY)
-                val radius = rect.width / 2
-                val result = Color.hsv(
-                    hue = angle.toFloat().mod(360f),
-                    saturation = (distance / radius).coerceAtMost(1f),
-                    value = 1f
-                )
-                return result
-            }
-            return null
+            result: (hue: Float, saturation: Float) -> T
+        ): T {
+            val center = rect.center
+            val offsetX = position.x - center.x
+            val offsetY = position.y - center.y
+            // calculates the angle in degrees
+            val angle = (atan2(x = offsetX, y = offsetY) / (2 * PI) + 1f) * 360
+            val distance = sqrt(offsetX * offsetX + offsetY * offsetY)
+            val radius = rect.width / 2
+            return result(angle.toFloat().mod(360f), (distance / radius).coerceAtMost(1f))
         }
 
         @ExperimentalFluentApi
@@ -1472,7 +1448,7 @@ sealed class ColorSpectrum {
                 modifier = modifier,
                 backgroundSizing = BackgroundSizing.OuterBorderEdge
             ) {
-                val latestPressPosition = remember { mutableStateOf<Offset?>(null) }
+                val latestPressPosition = remember(state) { mutableStateOf<Offset?>(null) }
                 val colorPanelRect = remember { mutableStateOf(Rect.Zero) }
 
                 Spacer(
@@ -1505,74 +1481,63 @@ sealed class ColorSpectrum {
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
                         )
-                        .pointerInput(Unit) {
+                        .pointerInput(state) {
                             detectDragGestures(
                                 onDragEnd = {
                                     state.onValueChangeFinished?.invoke(state.color)
                                 }
                             ) { change, _ ->
                                 latestPressPosition.value = change.position
-                                getColorFromPosition(
-                                    rect = colorPanelRect.value,
-                                    position = change.position,
-                                    excludeRadius = false
-                                )
-                                    ?.let { color ->
-                                        state.updateColor(color.copy(alpha = state.color.alpha))
-                                    }
+                                mapPosition(colorPanelRect.value, change.position) { hue, saturation ->
+                                    state.updateSpectrum(hue, saturation)
+                                }
                             }
                         }
                 )
 
-                if (state.color != Color.Unspecified) {
-                    val dotSize = remember { mutableStateOf(IntSize.Zero) }
-                    val offset = remember {
-                        derivedStateOf {
-                            val currentLatestPressPosition = latestPressPosition.value
-                            val (offsetX, offsetY) = when {
-                                (state.color == Color.White || state.color.red == 1f) &&
-                                    currentLatestPressPosition != null -> {
-                                    Offset(
-                                        x = currentLatestPressPosition.x.coerceIn(
-                                            0f,
-                                            colorPanelRect.value.width
-                                        ),
-                                        y = currentLatestPressPosition.y.coerceIn(
-                                            0f,
-                                            colorPanelRect.value.height
-                                        )
+                val dotSize = remember { mutableStateOf(IntSize.Zero) }
+                val offset = remember(state) {
+                    derivedStateOf {
+                        val currentLatestPressPosition = latestPressPosition.value
+                        val (offsetX, offsetY) = when {
+                            (state.color == Color.White || state.color.red == 1f) &&
+                                currentLatestPressPosition != null -> {
+                                Offset(
+                                    x = currentLatestPressPosition.x.coerceIn(
+                                        0f,
+                                        colorPanelRect.value.width
+                                    ),
+                                    y = currentLatestPressPosition.y.coerceIn(
+                                        0f,
+                                        colorPanelRect.value.height
                                     )
-                                }
-
-                                else ->
-                                    getPositionFromHsvColor(
-                                        hsvColor = state.hsvColor,
-                                        rect = colorPanelRect.value
-                                    )
+                                )
                             }
-                            IntOffset(offsetX.toInt(), offsetY.toInt()) - IntOffset(
-                                dotSize.value.width / 2,
-                                dotSize.value.height / 2
-                            )
+
+                            else ->
+                                getPositionFromHsvColor(
+                                    hsvColor = state.hsvColor,
+                                    rect = colorPanelRect.value
+                                )
                         }
+                        IntOffset(offsetX.toInt(), offsetY.toInt()) - IntOffset(
+                            dotSize.value.width / 2,
+                            dotSize.value.height / 2
+                        )
                     }
+                }
 
-
-                    Box {
-                        Box(
-                            modifier = Modifier
-                                .offset { offset.value }
-                                .wrapContentSize()
-                                .onSizeChanged {
-                                    dotSize.value = it
-                                }
-                        ) {
-                            dot()
-                            LabelPopup(
-                                offsetState = offset,
-                                label = { label(state.color) }
-                            )
-                        }
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .offset { offset.value }
+                            .wrapContentSize()
+                            .onSizeChanged {
+                                dotSize.value = it
+                            }
+                    ) {
+                        dot()
+                        LabelPopup { label(state.color) }
                     }
                 }
             }
@@ -1597,15 +1562,13 @@ sealed class ColorSpectrum {
                 val colorPanelRect = remember { mutableStateOf(Rect.Zero) }
                 val interactionSource = remember { MutableInteractionSource() }
                 LaunchedEffect(interactionSource) {
-                    interactionSource.interactions.collectLatest {
+                    interactionSource.interactions.collect {
                         if (it is PressInteraction.Release) {
                             latestPressPosition.value = it.press.pressPosition
-                            onSelectedColorChanged(
-                                getColorFromPosition(
-                                    colorPanelRect.value,
-                                    it.press.pressPosition
-                                ) ?: return@collectLatest
-                            )
+                            val rect = colorPanelRect.value
+                            if (rect.contains(it.press.pressPosition)) {
+                                onSelectedColorChanged(getColorFromPosition(rect, it.press.pressPosition))
+                            }
                         }
                     }
                 }
@@ -1642,13 +1605,7 @@ sealed class ColorSpectrum {
                         .pointerInput(Unit) {
                             detectDragGestures { change, _ ->
                                 latestPressPosition.value = change.position
-                                onSelectedColorChanged(
-                                    getColorFromPosition(
-                                        colorPanelRect.value,
-                                        change.position,
-                                        false
-                                    ) ?: return@detectDragGestures
-                                )
+                                onSelectedColorChanged(getColorFromPosition(colorPanelRect.value, change.position))
                             }
                         }
                 )
@@ -1698,29 +1655,24 @@ sealed class ColorSpectrum {
                                 }
                         ) {
                             dot()
-                            LabelPopup(offsetState = offset, label = { label(color) })
+                            LabelPopup { label(color) }
                         }
                     }
                 }
             }
         }
 
-        private fun getColorFromPosition(
+        private fun getColorFromPosition(rect: Rect, position: Offset): Color =
+            mapPosition(rect, position) { hue, saturation -> Color.hsv(hue, saturation, 1f) }
+
+        private inline fun <T> mapPosition(
             rect: Rect,
             position: Offset,
-            excludeRadius: Boolean = true
-        ): Color? {
-            if (!excludeRadius || rect.contains(position)) {
-
-                val result = Color.hsv(
-                    hue = (position.x / rect.width).coerceIn(0f, 1f) * 360,
-                    saturation = (1 - position.y / rect.height).coerceIn(0f, 1f),
-                    value = 1f
-                )
-                return result
-            }
-            return null
-        }
+            result: (hue: Float, saturation: Float) -> T
+        ): T = result(
+            (position.x / rect.width).coerceIn(0f, 1f) * 360,
+            (1 - position.y / rect.height).coerceIn(0f, 1f)
+        )
 
         @ExperimentalFluentApi
         private fun getPositionFromHsvColor(

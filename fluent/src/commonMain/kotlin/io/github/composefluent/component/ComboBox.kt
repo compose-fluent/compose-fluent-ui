@@ -84,6 +84,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.yield
 
 /**
  * Colors used to render a ComboBox in one visual state.
@@ -217,10 +218,9 @@ object ComboBoxDefaults {
  * Displays a non-editable drop-down list from which the user can select one item.
  *
  * The closed control displays [placeholder] when [selected] is `null`, or the selected item's
- * [content] otherwise. Opening the control shows all [items] and aligns the selected item with
- * the closed control when the available window space permits it.
- *
- * Use [LazyComboBox] instead when composing every item would be expensive.
+ * [content] otherwise. The popup aligns the selection with the closed control when space permits.
+ * Short lists size to all items. Large lists compose visible rows and grow to accommodate wider
+ * labels as they appear. Use [LazyComboBox] to provide stable keys or content types.
  *
  * @param T Type of each item in [items].
  * @param items Items displayed in the popup.
@@ -251,56 +251,21 @@ fun <T> ComboBox(
     interaction: MutableInteractionSource? = null,
     content: @Composable (index: Int, item: T) -> Unit
 ) {
-    var open by remember { mutableStateOf(false) }
-    var size by remember { mutableStateOf<IntSize>(IntSize(0, 0)) }
-    var popupMaxHeight by remember { mutableStateOf(Dp.Infinity) }
-    ComboBoxLayout(
+    ComboBoxImpl(
+        items = items,
+        selected = selected,
+        onSelectionChange = onSelectionChange,
         modifier = modifier,
         header = header,
-        compactItem = compactItem,
-        colorScheme = colorScheme,
-        popup = {
-            ComboBoxPopup(
-                minWidth = with(LocalDensity.current) { size.width.toDp() },
-                maxHeight = popupMaxHeight,
-                expanded = open,
-                hasSelectedItem = selected != null,
-                onDismissRequest = { open = false }
-            ) {
-                items.fastForEachIndexed { i, s ->
-                    Item(selected = i == selected) {
-                        ComboBoxItem(
-                            selected = i == selected,
-                            onSelectedChanged = {
-                                onSelectionChange(i, s)
-                                open = false
-                            },
-                            text = { content(i, s) },
-                        )
-                    }
-                }
-            }
-        },
+        placeholder = placeholder,
         disabled = disabled,
-        focusedFirst = false,
+        compactItem = compactItem,
         interaction = interaction,
-        field = { colors, interaction ->
-            ComboBoxField(
-                expanded = open,
-                placeholder = placeholder,
-                colors = colors,
-                selected = selected,
-                content = content,
-                disabled = disabled,
-                onClick = { open = true },
-                onFieldHeightChanged = { popupMaxHeight = it },
-                onSizeChanged = { size = it },
-                items = items,
-                interaction = interaction,
-                colorScheme = colorScheme,
-                modifier = Modifier,
-            )
-        }
+        colorScheme = colorScheme,
+        lazyPopup = items.size > EagerPopupItemLimit,
+        key = null,
+        contentType = { _, _ -> null },
+        content = content
     )
 }
 
@@ -308,7 +273,7 @@ fun <T> ComboBox(
 private fun <T> ComboBoxField(
     expanded: Boolean,
     placeholder: (@Composable () -> Unit)?,
-    colors: ComboBoxColors,
+    placeholderColor: Color,
     colorScheme: VisualStateScheme<ComboBoxColors>,
     selected: Int?,
     content: @Composable (index: Int, item: T) -> Unit,
@@ -347,7 +312,7 @@ private fun <T> ComboBoxField(
             } else {
                 if (placeholder != null) {
                     ProvideTextStyle(
-                        value = FluentTheme.typography.body.merge(colors.placeholderColor),
+                        value = FluentTheme.typography.body.merge(placeholderColor),
                         content = placeholder
                     )
                 }
@@ -374,26 +339,29 @@ private fun ComboBoxLayout(
     header: (@Composable () -> Unit)?,
     disabled: Boolean,
     focusedFirst: Boolean,
+    showPlaceholder: Boolean,
     compactItem: Boolean,
     interaction: MutableInteractionSource?,
     colorScheme: VisualStateScheme<ComboBoxColors>,
     popup: @Composable () -> Unit,
-    field: @Composable ( colors: ComboBoxColors, interactionSource: MutableInteractionSource) -> Unit,
+    field: @Composable (placeholderColor: Color, interactionSource: MutableInteractionSource) -> Unit,
 ) {
 
     val targetInteraction = interaction ?: remember { MutableInteractionSource() }
-    val visualState = targetInteraction.collectVisualState(disabled = disabled, focusedFirst)
-    val colors = colorScheme.schemeFor(visualState)
+    // The Button or TextField already observes the same source for its own colors.
+    val colors = if (header != null || showPlaceholder) {
+        colorScheme.schemeFor(targetInteraction.collectVisualState(disabled, focusedFirst))
+    } else null
     Column(modifier) {
         if (header != null) {
             ProvideTextStyle(
-                value = FluentTheme.typography.body.merge(colors.headerColor),
+                value = FluentTheme.typography.body.merge(checkNotNull(colors).headerColor),
                 content = header,
             )
             Spacer(Modifier.height(8.dp))
         }
         Box {
-            field(colors, targetInteraction)
+            field(colors?.placeholderColor ?: Color.Unspecified, targetInteraction)
             CompositionLocalProvider(
                 LocalCompactMode provides compactItem
             ) {
@@ -797,7 +765,7 @@ private class ComboBoxPopupPositionProvider(
 /**
  * A lazy variant of [ComboBox] for large data sets.
  *
- * Only visible items are composed. The popup width follows the widest currently visible item,
+ * Only visible items are composed. The popup grows to fit the widest item seen while open,
  * while never becoming narrower than the closed control.
  *
  * @param T Type of each item in [items].
@@ -834,6 +802,41 @@ fun <T> LazyComboBox(
     contentType: (index: Int, item: T) -> Any? = { _, _ -> null },
     content: @Composable (index: Int, item: T) -> Unit
 ) {
+    ComboBoxImpl(
+        items = items,
+        selected = selected,
+        onSelectionChange = onSelectionChange,
+        modifier = modifier,
+        header = header,
+        placeholder = placeholder,
+        disabled = disabled,
+        compactItem = compactItem,
+        interaction = interaction,
+        colorScheme = colorScheme,
+        lazyPopup = true,
+        key = key,
+        contentType = contentType,
+        content = content
+    )
+}
+
+@Composable
+private fun <T> ComboBoxImpl(
+    items: List<T>,
+    selected: Int?,
+    onSelectionChange: (index: Int, item: T) -> Unit,
+    modifier: Modifier,
+    header: (@Composable () -> Unit)?,
+    placeholder: (@Composable () -> Unit)?,
+    disabled: Boolean,
+    compactItem: Boolean,
+    interaction: MutableInteractionSource?,
+    colorScheme: VisualStateScheme<ComboBoxColors>,
+    lazyPopup: Boolean,
+    key: ((index: Int, item: T) -> Any)?,
+    contentType: (index: Int, item: T) -> Any?,
+    content: @Composable (index: Int, item: T) -> Unit
+) {
     var expanded by remember { mutableStateOf(false) }
     var controlSize by remember { mutableStateOf(IntSize.Zero) }
     var popupMaxHeight by remember { mutableStateOf(Dp.Infinity) }
@@ -847,29 +850,52 @@ fun <T> LazyComboBox(
         colorScheme = colorScheme,
         disabled = disabled,
         focusedFirst = false,
+        showPlaceholder = selected == null && placeholder != null,
         interaction = interaction,
         popup = {
-            LazyComboBoxPopup(
-                expanded = expanded,
-                minWidth = with(density) { controlSize.width.toDp() },
-                maxHeight = popupMaxHeight,
-                items = items,
-                selectedIndex = selectedIndex,
-                key = key,
-                contentType = contentType,
-                onItemSelected = { index, item ->
-                    onSelectionChange(index, item)
-                    expanded = false
-                },
-                onDismissRequest = { expanded = false },
-                content = content
-            )
+            val minWidth = with(density) { controlSize.width.toDp() }
+            val select: (Int, T) -> Unit = { index, item ->
+                onSelectionChange(index, item)
+                expanded = false
+            }
+            if (lazyPopup) {
+                LazyComboBoxPopup(
+                    expanded = expanded,
+                    minWidth = minWidth,
+                    maxHeight = popupMaxHeight,
+                    items = items,
+                    selectedIndex = selectedIndex,
+                    key = key,
+                    contentType = contentType,
+                    onItemSelected = select,
+                    onDismissRequest = { expanded = false },
+                    content = content
+                )
+            } else {
+                ComboBoxPopup(
+                    expanded = expanded,
+                    minWidth = minWidth,
+                    maxHeight = popupMaxHeight,
+                    hasSelectedItem = selectedIndex != null,
+                    onDismissRequest = { expanded = false }
+                ) {
+                    items.fastForEachIndexed { index, item ->
+                        Item(selected = index == selectedIndex) {
+                            ComboBoxItem(
+                                selected = index == selectedIndex,
+                                onSelectedChanged = { select(index, item) },
+                                text = { content(index, item) }
+                            )
+                        }
+                    }
+                }
+            }
         },
-        field = { colors, interaction ->
+        field = { placeholderColor, interaction ->
             ComboBoxField(
                 expanded = expanded,
                 placeholder = placeholder,
-                colors = colors,
+                placeholderColor = placeholderColor,
                 selected = selected,
                 content = content,
                 disabled = disabled,
@@ -1050,11 +1076,6 @@ private class LazyComboBoxPopupPositionProvider(
         layoutDirection: LayoutDirection,
         popupContentSize: IntSize
     ): IntOffset {
-        val selectedItem = selectedIndex?.let { index ->
-            listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
-        }
-        val selectedCenter = selectedItem?.let { it.offset + it.size / 2 + contentPadding }
-            ?: (popupContentSize.height / 2)
         val popupVerticalRange = comboBoxPopupVerticalRange(
             windowHeight = windowSize.height,
             popupHeight = popupContentSize.height,
@@ -1064,9 +1085,16 @@ private class LazyComboBoxPopupPositionProvider(
         val popupY = if (lockedPopupY != Int.MIN_VALUE) {
             lockedPopupY.coerceIn(popupVerticalRange)
         } else {
+            val selectedItem = selectedIndex?.let { index ->
+                listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+            }
+            val selectedCenter = selectedItem?.let { it.offset + it.size / 2 + contentPadding }
+                ?: (popupContentSize.height / 2)
             val initialPopupY = (anchorCenterY - selectedCenter).coerceIn(popupVerticalRange)
             val desiredSelectedCenter = anchorCenterY - initialPopupY
-            val scrollDelta = selectedCenter - desiredSelectedCenter
+            // A clamped popup without a selection has no row to align. Scrolling
+            // cannot change its midpoint and would keep advancing to the end.
+            val scrollDelta = if (selectedItem == null) 0 else selectedCenter - desiredSelectedCenter
             val canApplyScroll = scrollDelta > 0 && listState.canScrollForward ||
                 scrollDelta < 0 && listState.canScrollBackward
 
@@ -1240,16 +1268,9 @@ fun <T> EditableComboBox(
     cursorColor: Color = FluentTheme.colors.text.text.primary,
     content: @Composable (index: Int, item: T) -> Unit
 ) {
-    val currentText = state.text.toString()
-    val selectedIndex = items.indices.firstOrNull { index ->
-        itemText(index, items[index]) == currentText
-    }
-
     EditableComboBoxHost(
         state = state,
-        items = items,
         itemText = itemText,
-        selectedIndex = selectedIndex,
         onSelectionChange = onSelectionChange,
         onValueConfirmed = onValueConfirmed,
         modifier = modifier,
@@ -1261,10 +1282,16 @@ fun <T> EditableComboBox(
         colorScheme = colorScheme,
         bottomLineColor = bottomLineColor,
         cursorColor = cursorColor,
-    ) { popupSelectedIndex, onItemSelected ->
+    ) { onItemSelected ->
+        // Only the open popup needs a matching row. Keep editing independent
+        // of the size of the data set while it is closed.
+        val currentText = state.text.toString()
+        val selectedIndex = items.withIndex().firstOrNull { (index, item) ->
+            itemText(index, item) == currentText
+        }?.index
         EditableComboBoxItems(
             items = items,
-            selectedIndex = popupSelectedIndex,
+            selectedIndex = selectedIndex,
             onItemSelected = onItemSelected,
             content = content
         )
@@ -1339,9 +1366,7 @@ fun <T> LazyEditableComboBox(
 
     EditableComboBoxHost(
         state = state,
-        items = items,
         itemText = itemText,
-        selectedIndex = selectedIndex,
         onSelectionChange = onSelectionChange,
         onValueConfirmed = onValueConfirmed,
         modifier = modifier,
@@ -1353,10 +1378,10 @@ fun <T> LazyEditableComboBox(
         colorScheme = colorScheme,
         bottomLineColor = bottomLineColor,
         cursorColor = cursorColor,
-    ) { popupSelectedIndex, onItemSelected ->
+    ) { onItemSelected ->
         LazyEditableComboBoxItems(
             items = items,
-            selectedIndex = popupSelectedIndex,
+            selectedIndex = selectedIndex?.takeIf(items.indices::contains),
             key = key,
             contentType = contentType,
             onItemSelected = onItemSelected,
@@ -1389,7 +1414,11 @@ private fun <T> rememberLazyEditableSelectedIndex(
             val candidate = if (lookup != null) {
                 lookup(text)
             } else {
-                items.indices.firstOrNull { index -> textOf(index, items[index]) == text }
+                // Let new queries cancel a long scan without moving label code off the UI thread.
+                items.withIndex().firstOrNull { (index, item) ->
+                    if (index > 0 && index % 256 == 0) yield()
+                    textOf(index, item) == text
+                }?.index
             }
             selectedIndex = candidate?.takeIf { index ->
                 index in items.indices && textOf(index, items[index]) == text
@@ -1404,9 +1433,7 @@ private fun <T> rememberLazyEditableSelectedIndex(
 @Composable
 private fun <T> EditableComboBoxHost(
     state: TextFieldState,
-    items: List<T>,
     itemText: (index: Int, item: T) -> String,
-    selectedIndex: Int?,
     onSelectionChange: (index: Int, item: T) -> Unit,
     onValueConfirmed: (value: String) -> Unit,
     modifier: Modifier,
@@ -1419,7 +1446,6 @@ private fun <T> EditableComboBoxHost(
     bottomLineColor: Color,
     cursorColor: Color,
     popupContent: @Composable (
-        selectedIndex: Int?,
         onItemSelected: (index: Int, item: T) -> Unit
     ) -> Unit
 ) {
@@ -1433,7 +1459,6 @@ private fun <T> EditableComboBoxHost(
     val popupPositionProvider = remember(density) {
         EditableComboBoxPopupPositionProvider(density)
     }
-    val popupSelectedIndex = selectedIndex?.takeIf(items.indices::contains)
 
     ComboBoxLayout(
         modifier = modifier,
@@ -1442,6 +1467,7 @@ private fun <T> EditableComboBoxHost(
         colorScheme = colorScheme,
         disabled = disabled,
         focusedFirst = true,
+        showPlaceholder = false,
         interaction = interaction,
         popup = {
             EditableComboBoxPopup(
@@ -1450,7 +1476,7 @@ private fun <T> EditableComboBoxHost(
                 modifier = with(flyoutAnchorScope) { Modifier.flyoutSize(matchAnchorWidth = true) },
                 onDismissRequest = { expanded = false },
             ) {
-                popupContent(popupSelectedIndex) { index, item ->
+                popupContent { index, item ->
                     state.setTextAndPlaceCursorAtEnd(itemText(index, item))
                     onSelectionChange(index, item)
                     expanded = false
@@ -1493,6 +1519,17 @@ private fun <T> EditableComboBoxItems(
     onItemSelected: (index: Int, item: T) -> Unit,
     content: @Composable (index: Int, item: T) -> Unit
 ) {
+    if (items.size > EagerPopupItemLimit) {
+        LazyEditableComboBoxItems(
+            items = items,
+            selectedIndex = selectedIndex,
+            key = null,
+            contentType = { _, _ -> null },
+            onItemSelected = onItemSelected,
+            content = content
+        )
+        return
+    }
     val scrollState = rememberScrollState()
     Column(
         modifier = Modifier

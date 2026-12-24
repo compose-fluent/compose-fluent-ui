@@ -1,12 +1,17 @@
 package io.github.composefluent.scheme
 
+import androidx.compose.foundation.interaction.FocusInteraction
+import androidx.compose.foundation.interaction.HoverInteraction
+import androidx.compose.foundation.interaction.Interaction
 import androidx.compose.foundation.interaction.InteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 
 /**
  * Collects the visual state of an [InteractionSource] based on its interactions.
@@ -20,12 +25,41 @@ import androidx.compose.runtime.getValue
  */
 @Composable
 fun InteractionSource.collectVisualState(disabled: Boolean, focusFirst: Boolean = false): VisualState {
-    val pressed by collectIsPressedAsState()
-    val hovered by collectIsHoveredAsState()
-    val focused by collectIsFocusedAsState()
+    var flags by remember(this) { mutableIntStateOf(0) }
+    LaunchedEffect(this) {
+        // A release ends its own press only. Multiple pointers and focus can overlap.
+        val active = mutableListOf<Interaction>()
+        interactions.collect { event ->
+            when (event) {
+                is PressInteraction.Press, is HoverInteraction.Enter, is FocusInteraction.Focus -> active.add(event)
+                is PressInteraction.Release -> active.remove(event.press)
+                is PressInteraction.Cancel -> active.remove(event.press)
+                is HoverInteraction.Exit -> active.remove(event.enter)
+                is FocusInteraction.Unfocus -> active.remove(event.focus)
+                else -> return@collect
+            }
+            var next = 0
+            for (index in active.indices) {
+                next = next or when (active[index]) {
+                    is PressInteraction.Press -> PressedFlag
+                    is HoverInteraction.Enter -> HoveredFlag
+                    else -> FocusedFlag
+                }
+            }
+            flags = next
+        }
+    }
+    val state = flags
+    val pressed = state and PressedFlag != 0
+    val hovered = state and HoveredFlag != 0
+    val focused = state and FocusedFlag != 0
     return if (focusFirst) VisualState.fromInteractionFocusFirst(pressed, hovered, disabled, focused)
     else VisualState.fromInteraction(pressed, hovered, disabled, focused)
 }
+
+private const val PressedFlag = 1
+private const val HoveredFlag = 2
+private const val FocusedFlag = 4
 
 /**
  * Represents the visual state of a component.

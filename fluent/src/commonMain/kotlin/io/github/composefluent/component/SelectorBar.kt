@@ -71,7 +71,7 @@ fun SelectorBarItem(
         SelectorBarDefaults.defaultItemColors()
     },
     enabled: Boolean = true,
-    indicator: @Composable (color: Color) -> Unit = { HorizontalIndicator(color = it, visible = selected) },
+    indicator: @Composable (color: Color) -> Unit = { IndicatorOverlay(color = it, visible = selected) },
     interactionSource: MutableInteractionSource? = null,
 ) {
     val iconOnly = icon != null && text == null

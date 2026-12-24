@@ -33,6 +33,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
@@ -117,7 +118,7 @@ fun FluentDialog(
         )
         Box(
             Modifier.fillMaxSize()
-                .background(scrim)
+                .drawBehind { drawRect(scrim) }
                 .pointerInput(Unit) {},
             Alignment.Center
         ) {

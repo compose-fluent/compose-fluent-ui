@@ -19,8 +19,8 @@ internal actual fun Popup(
     content: @Composable () -> Unit
 ) {
     val offset = LocalPopupOffset.current
-    val delegatePopupPositionProvider = remember(popupPositionProvider) {
-        DelegatePopupPositionProvider({ offset }, popupPositionProvider)
+    val delegatePopupPositionProvider = remember(popupPositionProvider, offset) {
+        DelegatePopupPositionProvider(offset, popupPositionProvider)
     }
     androidx.compose.ui.window.Popup(delegatePopupPositionProvider, onDismissRequest, properties) {
         CompositionLocalProvider(
@@ -30,15 +30,16 @@ internal actual fun Popup(
     }
 }
 
-// Workaround for android nested popup position calculate
-private val LocalPopupOffset = staticCompositionLocalOf { IntOffset.Zero }
+// A nested popup needs its parent's latest position during layout. Providing
+// the state itself keeps moving a popup from recomposing all its content.
+private val LocalPopupOffset = staticCompositionLocalOf<State<IntOffset>> { mutableStateOf(IntOffset.Zero) }
 
 private class DelegatePopupPositionProvider(
-    val offset: () -> IntOffset,
+    val offset: State<IntOffset>,
     val positionProvider: PopupPositionProvider
 ): PopupPositionProvider {
 
-    var currentOffset by mutableStateOf(IntOffset.Zero)
+    val currentOffset = mutableStateOf(IntOffset.Zero)
 
     override fun calculatePosition(
         anchorBounds: IntRect,
@@ -47,12 +48,12 @@ private class DelegatePopupPositionProvider(
         popupContentSize: IntSize
     ): IntOffset {
         return positionProvider.calculatePosition(
-            anchorBounds.translate(offset()),
+            anchorBounds.translate(offset.value),
             windowSize,
             layoutDirection,
             popupContentSize
         ).apply {
-            currentOffset = this
+            currentOffset.value = this
         }
     }
 }

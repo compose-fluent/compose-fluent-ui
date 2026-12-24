@@ -35,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -45,6 +46,16 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.layout.LayoutModifier
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.FluentTheme
@@ -131,16 +142,42 @@ fun SideNav(
     footer: @Composable (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
-    val width by animateDpAsState(
+    SideNavLayout(
+        indicatorState, expanded, onExpandStateChange, modifier, autoSuggestionBox, header, flex, footer
+    ) { menuModifier ->
+        val scrollState = rememberScrollState()
+        Column(
+            content = { content() },
+            modifier = menuModifier
+                .scrollbar(state = scrollState, orientation = Orientation.Vertical)
+                .verticalScroll(scrollState)
+                .padding(bottom = 8.dp)
+        )
+    }
+}
+
+@OptIn(ExperimentalFluentApi::class)
+@Composable
+internal fun SideNavLayout(
+    indicatorState: IndicatorState,
+    expanded: Boolean,
+    onExpandStateChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    autoSuggestionBox: (@Composable NavigationAutoSuggestBoxScope.() -> Unit)? = null,
+    header: (@Composable () -> Unit)? = null,
+    flex: (@Composable () -> Unit)? = null,
+    footer: (@Composable () -> Unit)? = null,
+    menu: @Composable (Modifier) -> Unit
+) {
+    val width = animateDpAsState(
         targetValue = if (expanded) 320.dp else 48.dp,
         animationSpec = tween(
             durationMillis = FluentDuration.ShortDuration,
             easing = FluentEasing.FastInvokeEasing
         )
     )
-    Column(
-        modifier = modifier.width(width)
-    ) {
+    val window = LocalWindowInfo.current
+    Column(modifier = modifier.then(remember(width, window) { SideNavSize(width, window) })) {
         Spacer(modifier = Modifier.height(4.dp))
         CompositionLocalProvider(
             LocalNavigationExpand provides expanded,
@@ -183,16 +220,7 @@ fun SideNav(
                     )
                 }
             }
-            val scrollState = rememberScrollState()
-            Column(
-                content = { content() },
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .scrollbar(state = scrollState, orientation = Orientation.Vertical)
-                    .verticalScroll(scrollState)
-                    .padding(bottom = 8.dp)
-            )
+            menu(Modifier.weight(1f).fillMaxHeight())
             footer?.let {
                 // Divider
                 NavigationItemSeparator()
@@ -200,6 +228,26 @@ fun SideNav(
                 Spacer(modifier = Modifier.height(4.dp))
             }
         }
+    }
+}
+
+private class SideNavSize(private val width: State<Dp>, private val window: WindowInfo) : LayoutModifier {
+    // The pane owns its width. Intrinsic queries must not descend into the lazy menu.
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int) =
+        width.value.roundToPx()
+
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int) =
+        width.value.roundToPx()
+
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val pixels = width.value.roundToPx().coerceIn(constraints.minWidth, constraints.maxWidth)
+        // A side pane embedded in a vertically scrolling parent still needs a finite viewport.
+        val maxHeight = if (constraints.hasBoundedHeight) constraints.maxHeight
+        else window.containerSize.height.coerceAtLeast(constraints.minHeight)
+        val content = measurable.measure(
+            constraints.copy(minWidth = pixels, maxWidth = pixels, maxHeight = maxHeight)
+        )
+        return layout(content.width, content.height) { content.place(0, 0) }
     }
 }
 
@@ -334,18 +382,18 @@ fun SideNavItem(
         Column(
             modifier = modifier.indicatorRect(indicatorState, selected)
         ) {
-            CompositionLocalProvider(
-                LocalNavigationLevel provides 0,
-                LocalNavigationExpand provides true
-            ) {
-                MenuFlyout(
-                    visible = flyoutVisible,
-                    onDismissRequest = { onFlyoutVisibleChanged(false) },
-                    placement = FlyoutPlacement.End
+            if (items != null) {
+                CompositionLocalProvider(
+                    LocalNavigationLevel provides 0,
+                    LocalNavigationExpand provides true
                 ) {
-                    items?.invoke(
-                        rememberNavigationItemsFlyoutScope(flyoutVisible, onFlyoutVisibleChanged)
-                    )
+                    MenuFlyout(
+                        visible = flyoutVisible,
+                        onDismissRequest = { onFlyoutVisibleChanged(false) },
+                        placement = FlyoutPlacement.End
+                    ) {
+                        items(rememberNavigationItemsFlyoutScope(flyoutVisible, onFlyoutVisibleChanged))
+                    }
                 }
             }
             Box(

@@ -1,9 +1,5 @@
 package io.github.composefluent.component
 
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,7 +28,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -325,8 +320,7 @@ private fun TeachingTipPopup(
         visible = visible,
         onDismissRequest = onDismissRequest,
         modifier = modifier,
-        enterPlacementAnimation = { teachingTipEnterTransition(positionProvider.transformOrigin) },
-        exitTransition = teachingTipExitTransition(positionProvider.transformOrigin),
+        scaleOrigin = { positionProvider.transformOrigin },
         shape = shape,
         contentPadding = PaddingValues(tailPadding + TeachingTipDefaults.BorderPadding),
         positionProvider = positionProvider,
@@ -682,22 +676,6 @@ private class TeachingTipShape(
 
 private fun constrainTailCenter(value: Float, min: Float, max: Float): Float {
     return if (max >= min) value.coerceIn(min, max) else (min + max) / 2f
-}
-
-private fun teachingTipEnterTransition(transformOrigin: TransformOrigin): EnterTransition {
-    return scaleIn(
-        animationSpec = flyoutEnterSpec(),
-        initialScale = 0f,
-        transformOrigin = transformOrigin,
-    )
-}
-
-private fun teachingTipExitTransition(transformOrigin: TransformOrigin): ExitTransition {
-    return scaleOut(
-        animationSpec = flyoutExitSpec(),
-        targetScale = 0f,
-        transformOrigin = transformOrigin,
-    )
 }
 
 private val TeachingTipDefaults.BodyWidth: Dp

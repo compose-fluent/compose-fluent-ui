@@ -24,11 +24,10 @@ internal actual fun ProvideFontIcon(content: @Composable () -> Unit) {
         mutableStateOf<FontFamily?>(null)
     }
     LaunchedEffect(fontFamilyResolver) {
-        val fontName = "Segoe Fluent Icons"
-        val fontFamily = FontFamily(fontName)
+        val fontFamily = systemIconFamily
         fontIconFamily = kotlin.runCatching {
             val result = fontFamilyResolver.resolve(fontFamily).value as FontLoadResult
-            if (result.typeface == null || result.typeface?.familyName != fontName) {
+            if (result.typeface?.familyName != IconFontName) {
                 null
             } else {
                 fontFamily
@@ -40,6 +39,10 @@ internal actual fun ProvideFontIcon(content: @Composable () -> Unit) {
         content = content
     )
 }
+
+private const val IconFontName = "Segoe Fluent Icons"
+@OptIn(ExperimentalTextApi::class)
+private val systemIconFamily by lazy { FontFamily(IconFontName) }
 
 @OptIn(ExperimentalTextApi::class)
 @Stable

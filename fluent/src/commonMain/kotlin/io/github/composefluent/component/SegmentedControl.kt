@@ -4,32 +4,33 @@ import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.translate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.animation.FluentDuration
@@ -80,8 +81,8 @@ fun SegmentedControl(
  * @param onCheckedChanged Callback to be invoked when this item's checked state changes.
  * @param colors The color scheme to use for this button, based on the interaction state. If not provided,
  * [ButtonDefaults.buttonColors] will be used when checked and [ButtonDefaults.subtleButtonColors] will be used when not checked.
- * @param indicator The composable function that will draw an indicator to show the [checked] state. By default it will draw
- * a [HorizontalIndicator].
+ * @param indicator The composable function that will draw an indicator to show the [checked] state.
+ * Defaults to a horizontal indicator centered under the button content.
  * @param modifier The modifier to apply to this item.
  * @param enabled Controls the enabled state of the button. When `false`, this button will not be clickable and appears
  * visually disabled to the user.
@@ -101,7 +102,7 @@ fun SegmentedButton(
         ButtonDefaults.subtleButtonColors()
     },
     indicator: @Composable () -> Unit = {
-        HorizontalIndicator(
+        IndicatorOverlay(
             visible = checked,
             modifier = Modifier.padding(bottom = buttonBorderStrokeWidth)
         )
@@ -117,27 +118,13 @@ fun SegmentedButton(
     val currentColors = colors.schemeFor(targetInteractionSource.collectVisualState(!enabled))
     val shape = if (checked) {
         FluentTheme.shapes.control
-    } else {
-        val padding = when (position) {
-            SegmentedItemPosition.Start -> PaddingValues(
-                top = 3.dp,
-                bottom = 3.dp,
-                start = 3.dp,
-                end = 1.dp
-            )
-
-            SegmentedItemPosition.Center -> PaddingValues(
-                horizontal = 1.dp,
-                vertical = 3.dp
-            )
-
-            SegmentedItemPosition.End -> PaddingValues(
-                top = 3.dp,
-                bottom = 3.dp,
-                start = 1.dp,
-                end = 3.dp
-            )
-        }
+    } else remember(position) {
+        val padding = PaddingValues(
+            top = 3.dp,
+            bottom = 3.dp,
+            start = if (position == SegmentedItemPosition.Start) 3.dp else 1.dp,
+            end = if (position == SegmentedItemPosition.End) 3.dp else 1.dp
+        )
         PaddingBackgroundShape(2.dp, padding)
     }
     Layer(
@@ -195,25 +182,48 @@ fun HorizontalIndicator(
     color: Color = FluentTheme.colors.fillAccent.default,
     disabledColor: Color = FluentTheme.colors.fillAccent.disabled
 ) {
-    val width by updateTransition(visible).animateDp(transitionSpec = {
+    val width by indicatorWidth(visible)
+    // Standalone indicators participate in sibling layout and must still collapse to zero.
+    Canvas(
+        modifier.layout { measurable, constraints ->
+            val span = constraints.constrainWidth(width.roundToPx())
+            val child = measurable.measure(constraints.copy(minWidth = span, maxWidth = span))
+            layout(child.width, child.height) { child.place(0, 0) }
+        }.size(16.dp, 3.dp)
+    ) {
+        drawRoundRect(if (enabled) color else disabledColor, cornerRadius = CornerRadius(size.minDimension / 2))
+    }
+}
+
+@Composable
+private fun indicatorWidth(visible: Boolean) =
+    updateTransition(visible).animateDp(transitionSpec = {
         if (targetState) tween(
             FluentDuration.QuickDuration,
             easing = FluentEasing.FastInvokeEasing
         )
         else tween(FluentDuration.QuickDuration, easing = FluentEasing.FastDismissEasing)
     }, targetValueByState = { if (it) 16.dp else 0.dp })
-    Box(
-        modifier = modifier
-            .size(width = width, height = 3.dp)
-            .background(
-                color = if (enabled) {
-                    color
-                } else {
-                    disabledColor
-                },
-                shape = CircleShape
+
+// Segmented buttons and selector items already reserve their indicator's bounds.
+@Composable
+internal fun IndicatorOverlay(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    color: Color = FluentTheme.colors.fillAccent.default
+) {
+    val width by indicatorWidth(visible)
+    Canvas(modifier.size(16.dp, 3.dp)) {
+        val span = width.roundToPx().toFloat().coerceIn(0f, size.width)
+        if (span > 0f) {
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(((size.width - span) / 2).toInt().toFloat(), 0f),
+                size = Size(span, size.height),
+                cornerRadius = CornerRadius(minOf(span, size.height) / 2)
             )
-    )
+        }
+    }
 }
 
 @Stable

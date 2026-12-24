@@ -5,13 +5,11 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -28,18 +25,24 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.FluentTheme
@@ -54,6 +57,7 @@ import io.github.composefluent.scheme.VisualStateScheme
 import io.github.composefluent.scheme.collectVisualState
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * A horizontal pager that displays a series of pips, allowing users to navigate between pages.
@@ -230,6 +234,7 @@ fun VerticalPipsPager(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PipsPager(
     selectedIndex: Int,
@@ -244,6 +249,14 @@ private fun PipsPager(
 ) {
     val size = PipsItemWidth * minOf(visibleCount, count)
     val listState = rememberLazyListState()
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    val itemSize = with(LocalDensity.current) { PipsItemWidth.roundToPx() }
+    val viewportSize by remember(listState, isVertical) {
+        derivedStateOf {
+            val viewport = listState.layoutInfo.viewportSize
+            if (isVertical) viewport.height else viewport.width
+        }
+    }
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered = interactionSource.collectIsHoveredAsState()
     val pageButtonVisible = when (pageButtonVisibleStrategy) {
@@ -265,6 +278,7 @@ private fun PipsPager(
             LazyColumn(
                 state = listState,
                 modifier = Modifier
+                    .bringIntoViewRequester(bringIntoViewRequester)
                     .fillMaxWidth()
                     .height(size)
             ) {
@@ -303,6 +317,7 @@ private fun PipsPager(
             LazyRow(
                 state = listState,
                 modifier = Modifier
+                    .bringIntoViewRequester(bringIntoViewRequester)
                     .fillMaxHeight()
                     .width(size)
             ) {
@@ -328,24 +343,26 @@ private fun PipsPager(
             )
         }
     }
-    LaunchedEffect(selectedIndex, listState.layoutInfo.visibleItemsInfo) {
+    // A scroll changes item offsets on every frame. Only a new target or size should restart it.
+    LaunchedEffect(listState, selectedIndex, count, viewportSize, itemSize) {
+        if (selectedIndex !in 0 until count || viewportSize <= 0) return@LaunchedEffect
         val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == selectedIndex }
+        val centerOffset = (viewportSize - itemSize) / 2f
         if (item == null) {
-            listState.animateScrollToItem(selectedIndex)
+            listState.animateScrollToItem(selectedIndex, scrollOffset = -centerOffset.roundToInt())
         } else {
-            val itemSize = item.size
-            val viewportSize = if (isVertical) {
-                listState.layoutInfo.viewportSize.height
-            } else {
-                listState.layoutInfo.viewportSize.width
-            }
-            val centerOffset = (viewportSize - itemSize) / 2f
             val scrollOffset = item.offset - centerOffset
-            listState.animateScrollBy(
-                scrollOffset,
-                animationSpec = FlipViewDefaults.scrollAnimationSpec()
-            )
+            if ((scrollOffset > 0 && listState.canScrollForward) ||
+                (scrollOffset < 0 && listState.canScrollBackward)
+            ) {
+                listState.animateScrollBy(scrollOffset, FlipViewDefaults.scrollAnimationSpec())
+            }
         }
+    }
+    // Relocate the parent only for a new selection. Resizing or appending pages
+    // should not pull a pager that the user scrolled past back into view.
+    if (selectedIndex in 0 until count && viewportSize > 0) {
+        LaunchedEffect(selectedIndex) { bringIntoViewRequester.bringIntoView() }
     }
 }
 
@@ -391,10 +408,9 @@ private fun Pips(
     modifier: Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val bringIntoViewRequester = remember { BringIntoViewRequester() }
     val visualState = interactionSource.collectVisualState(!enabled)
     val currentColor = colors.schemeFor(visualState)
-    val size = animateDpAsState(
+    val dotSize = animateDpAsState(
         targetValue = when (visualState) {
             VisualState.Hovered -> 5.dp
             VisualState.Pressed -> 3.dp
@@ -405,11 +421,6 @@ private fun Pips(
             0.dp
         }
     )
-    LaunchedEffect(selected) {
-        if (selected) {
-            bringIntoViewRequester.bringIntoView()
-        }
-    }
     Box(
         modifier = modifier
             .then(
@@ -421,7 +432,6 @@ private fun Pips(
                         .width(PipsItemWidth)
                 }
             )
-            .bringIntoViewRequester(bringIntoViewRequester)
             .selectable(
                 selected = selected,
                 indication = null,
@@ -429,9 +439,20 @@ private fun Pips(
                 enabled = enabled,
                 onClick = { onSelectedChange(!selected) }
             )
-            .wrapContentSize(Alignment.Center)
-            .size(size.value)
-            .background(currentColor, shape = CircleShape)
+            .drawBehind {
+                val diameter = dotSize.value.roundToPx().toFloat()
+                val width = minOf(diameter, size.width)
+                val height = minOf(diameter, size.height)
+                drawRoundRect(
+                    color = currentColor,
+                    topLeft = Offset(
+                        ((size.width - width) / 2).roundToInt().toFloat(),
+                        ((size.height - height) / 2).roundToInt().toFloat()
+                    ),
+                    size = Size(width, height),
+                    cornerRadius = CornerRadius(minOf(width, height) / 2)
+                )
+            }
     )
 }
 
@@ -466,7 +487,8 @@ private fun PageButton(
 ) {
     if (visible) {
         val interactionSource = remember { MutableInteractionSource() }
-        val currentColor = colors.schemeFor(interactionSource.collectVisualState(!enabled))
+        val visualState = interactionSource.collectVisualState(!enabled)
+        val currentColor = colors.schemeFor(visualState)
         Box(
             contentAlignment = Alignment.Center,
             modifier = modifier
@@ -483,9 +505,8 @@ private fun PageButton(
                 LocalContentAlpha provides currentColor.alpha,
                 LocalTextStyle provides LocalTextStyle.current.copy(color = currentColor)
             ) {
-                val isPressed = interactionSource.collectIsPressedAsState()
                 val scale = animateFloatAsState(
-                    targetValue = if (isPressed.value) {
+                    targetValue = if (visualState == VisualState.Pressed) {
                         7 / 8f
                     } else 1f,
                     animationSpec = tween(

@@ -26,6 +26,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -263,7 +264,7 @@ private fun NavigationMenuItemScope.MenuItem(
     navItem: ComponentItem,
     hasSeparator: Boolean = false,
 ) {
-    val expandedItems = remember {
+    val expandedItems = rememberSaveable {
         mutableStateOf(false)
     }
     LaunchedEffect(selectedItem) {
@@ -358,7 +359,7 @@ private fun NavigationItem(
     navItem: ComponentItem,
     onFlyoutDismissRequest: () -> Unit = {},
 ) {
-    val expandedItems = remember {
+    val expandedItems = rememberSaveable {
         mutableStateOf(false)
     }
     LaunchedEffect(selectedItem) {

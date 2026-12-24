@@ -38,8 +38,8 @@ import io.github.composefluent.LocalContentColor
 import io.github.composefluent.LocalTextStyle
 import io.github.composefluent.animation.FluentDuration
 import io.github.composefluent.animation.FluentEasing
+import io.github.composefluent.background.AnimatedFillLayer
 import io.github.composefluent.background.BackgroundSizing
-import io.github.composefluent.background.Layer
 import io.github.composefluent.scheme.PentaVisualScheme
 import io.github.composefluent.scheme.VisualStateScheme
 import io.github.composefluent.scheme.collectVisualState
@@ -182,7 +182,7 @@ internal fun ListItemSurface(
     val actualInteraction = interaction ?: remember { MutableInteractionSource() }
     val color = colors.schemeFor(actualInteraction.collectVisualState(!enabled))
 
-    val fillColor by animateColorAsState(
+    val fillColor = animateColorAsState(
         color.fillColor,
         animationSpec = tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
     )
@@ -192,7 +192,7 @@ internal fun ListItemSurface(
         animationSpec = tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
     )
 
-    Layer(
+    AnimatedFillLayer(
         modifier = modifier
             .defaultMinSize(minWidth = 108.dp, if (LocalCompactMode.current) ListItemCompactHeight else ListItemHeight)
             .padding(horizontal = ListItemOuterPadding, vertical = 2.dp)

@@ -31,8 +31,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -40,9 +40,9 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInParent
@@ -82,8 +83,6 @@ import io.github.composefluent.LocalTextStyle
 import io.github.composefluent.scheme.PentaVisualScheme
 import io.github.composefluent.scheme.VisualStateScheme
 import io.github.composefluent.scheme.collectVisualState
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
@@ -130,9 +129,10 @@ fun TabRow(
                 .onSizeChanged { containerWidth.value = it.width }
         ) {
 
-            val selectedItem = remember {
+            val selection by rememberUpdatedState(selectedKey)
+            val selectedItem = remember(state) {
                 derivedStateOf {
-                    val currentKey = selectedKey()
+                    val currentKey = selection()
                     state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == currentKey }
                 }
             }
@@ -157,7 +157,7 @@ fun TabRow(
             Box(modifier = Modifier.widthIn(padding)) {
                 header()
             }
-            val displayScrollController by remember {
+            val displayScrollController by remember(state) {
                 derivedStateOf { state.canScrollForward || state.canScrollBackward }
             }
             val coroutineScope = rememberCoroutineScope()
@@ -619,11 +619,10 @@ fun rememberTabItemEndDividerController(
     state: LazyListState,
     selectedKey: () -> Any
 ): TabItemEndDividerController {
-    val controller = remember(state, selectedKey) {
-        TabItemEndDividerController(state, selectedKey)
+    val selection by rememberUpdatedState(selectedKey)
+    return remember(state) {
+        TabItemEndDividerController(state) { selection() }
     }
-    controller.collectState()
-    return controller
 }
 
 /**
@@ -642,42 +641,25 @@ class TabItemEndDividerController(
     private val state: LazyListState,
     private val selectedKey: () -> Any,
 ) {
-    private val hoveredItems = mutableStateMapOf<Any, Int>()
-    private var hideDividerItems by mutableStateOf(emptySet<Any>())
-
-    @Composable
-    internal fun collectState() {
-        LaunchedEffect(state) {
-            combine(
-                snapshotFlow { hoveredItems.toMap() },
-                snapshotFlow { selectedKey() },
-                snapshotFlow { state.layoutInfo.visibleItemsInfo }
-            ) { hoveredItems, selectedKey, itemsInfo ->
-                buildSet {
-                    itemsInfo.forEachIndexed { index, lazyListItemInfo ->
-                        if (lazyListItemInfo.key == selectedKey || hoveredItems.any { it.key == lazyListItemInfo.key }) {
-                            val previousKey = itemsInfo.getOrNull(index - 1)?.key
-                            previousKey?.let(this::add)
-                        }
-                    }
-                }
-
-            }.collectLatest {
-                hideDividerItems = it
+    private val hoverStates = mutableStateMapOf<Any, State<Boolean>>()
+    // Only a change in visible key order can change adjacency. Scrolling also changes offsets.
+    private val visibleKeys by derivedStateOf(structuralEqualityPolicy()) {
+        state.layoutInfo.visibleItemsInfo.map { it.key }
+    }
+    private val hideDividerItems by derivedStateOf(structuralEqualityPolicy()) {
+        val keys = visibleKeys
+        val selected = selectedKey()
+        buildSet {
+            for (i in 1 until keys.size) {
+                val key = keys[i]
+                if (key == selected || hoverStates[key]?.value == true) add(keys[i - 1])
             }
         }
     }
 
     /**
-     * Attaches a key and an [InteractionSource] to this controller to manage the visibility of the end divider for the item.
-     *
-     * This function does the following:
-     * 1. **Tracks Hover State:** It monitors the hover state of the provided [interactionSource].
-     * 2. **Updates `hoveredItems`:** When the item is hovered, it adds the `key` to the `hoveredItems` map. When the item is no longer hovered, it removes the `key`.
-     * 3. **Cleans Up on Dispose:** When the composable is disposed, it ensures the `key` is removed from `hoveredItems` to prevent leaks.
-     * 4. **Determines Divider Visibility:** It checks whether the `key` is present in the `hideDividerItems` set, and returns `true` if the divider should be visible (i.e., the key is NOT in the set), and `false` otherwise.
-     * 5. **Reacts to `hideDividerItems` changes:** When `hideDividerItems` is updated, it updates the `state` ,and then the result of the function will change.
-     *
+     * Tracks the item's hover state while attached. A selected or hovered tab hides its
+     * predecessor's divider.
      * @param key The unique key associated with the item.
      * @param interactionSource The [InteractionSource] that provides interaction state information (like hover).
      * @return `true` if the end divider should be visible for this item, `false` otherwise.
@@ -685,27 +667,13 @@ class TabItemEndDividerController(
     @Composable
     fun attach(key: Any, interactionSource: InteractionSource): Boolean {
         val isHovered = interactionSource.collectIsHoveredAsState()
-        LaunchedEffect(interactionSource) {
-            snapshotFlow {
-                isHovered.value
-            }.collectLatest { hovered ->
-                if (hovered) {
-                    hoveredItems[key] = 0
-                } else {
-                    hoveredItems.remove(key)
-                }
-            }
+        DisposableEffect(this, key, isHovered) {
+            hoverStates[key] = isHovered
+            onDispose { hoverStates.remove(key) }
         }
-        DisposableEffect(interactionSource) {
-            onDispose {
-                hoveredItems.remove(key)
-            }
-        }
-        val state = remember { mutableStateOf(true) }
-        LaunchedEffect(hideDividerItems) {
-            state.value = !hideDividerItems.contains(key)
-        }
-        return state.value
+        return remember(this, key) {
+            derivedStateOf { key !in hideDividerItems }
+        }.value
     }
 }
 
@@ -811,6 +779,7 @@ private fun Modifier.drawTabRowBorder(
 ) = drawWithCache {
     val path = Path()
     val strokeSizePx = StrokeSize.toPx()
+    val stroke = Stroke(strokeSizePx)
     onDrawWithContent {
         path.rewind()
         path.apply {
@@ -849,7 +818,7 @@ private fun Modifier.drawTabRowBorder(
         drawPath(
             path = path,
             color = borderColor,
-            style = Stroke(strokeSizePx)
+            style = stroke
         )
         drawContent()
     }
@@ -861,37 +830,11 @@ private fun Modifier.drawTabViewItemBorder(
     shape: Shape,
     direction: LayoutDirection,
 ) = drawWithCache {
+    val outline = shape.createOutline(size, direction, this)
+    val stroke = Stroke(StrokeSize.toPx())
     onDrawWithContent {
         drawContent()
-        val outline = shape.createOutline(size, direction, this)
-        val strokeSize = 1.dp.toPx()
-        when (outline) {
-            is Outline.Rectangle -> {
-                drawRect(
-                    color = color,
-                    style = Stroke(strokeSize),
-                    size = outline.rect.size,
-                    topLeft = outline.rect.topLeft
-                )
-            }
-
-            is Outline.Rounded -> {
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(outline.roundRect.top, outline.roundRect.left),
-                    size = Size(
-                        width = outline.roundRect.width,
-                        height = outline.roundRect.height
-                    ),
-                    cornerRadius = outline.roundRect.topLeftCornerRadius,
-                    style = Stroke(strokeSize)
-                )
-            }
-
-            is Outline.Generic -> {
-                drawPath(outline.path, color, style = Stroke(strokeSize))
-            }
-        }
+        drawOutline(outline, color = color, style = stroke)
     }
 }
 

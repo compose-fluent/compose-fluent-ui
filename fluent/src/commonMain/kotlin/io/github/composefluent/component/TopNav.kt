@@ -100,12 +100,9 @@ fun TopNav(
                             MenuFlyout(
                                 visible = expanded,
                                 onDismissRequest = { onExpandedChanged(false) },
-                                placement = FlyoutPlacement.Auto,
-                                content = {
-                                    repeat(overflowItemCount) { index ->
-                                        overflowItem(index)
-                                    }
-                                },
+                                positionProvider = rememberFlyoutPositionProvider(FlyoutPlacement.Auto),
+                                overflowItems = this@OverflowRow,
+                                content = null,
                                 modifier = Modifier.flyoutSize()
                             )
                             TopNavItem(
@@ -212,20 +209,15 @@ fun TopNavItem(
     ) {
         FlyoutAnchorScope {
             Box {
-                MenuFlyout(
-                    visible = flyoutVisible && items != null,
-                    onDismissRequest = {
-                        onFlyoutVisibleChanged(false)
-                    },
-                    placement = FlyoutPlacement.Bottom,
-                    modifier = Modifier.flyoutSize()
-                ) {
-                    items?.invoke(
-                        rememberNavigationItemsFlyoutScope(
-                            flyoutVisible,
-                            onFlyoutVisibleChanged
-                        )
-                    )
+                if (items != null) {
+                    MenuFlyout(
+                        visible = flyoutVisible,
+                        onDismissRequest = { onFlyoutVisibleChanged(false) },
+                        placement = FlyoutPlacement.Bottom,
+                        modifier = Modifier.flyoutSize()
+                    ) {
+                        items(rememberNavigationItemsFlyoutScope(flyoutVisible, onFlyoutVisibleChanged))
+                    }
                 }
                 HorizontalIndicatorContentLayout(
                     modifier = Modifier.height(40.dp).flyoutAnchor(),

@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -199,7 +200,7 @@ private fun NavigationViewSample(displayMode: NavigationDisplayMode) {
         menuItems = {
             items(components.size) { index ->
                 val item = components[index]
-                var showItems by remember { mutableStateOf(false) }
+                var showItems by rememberSaveable { mutableStateOf(false) }
                 MenuItem(
                     selected = item == navigator.latestBackEntry,
                     onClick = {
@@ -222,7 +223,7 @@ private fun NavigationViewSample(displayMode: NavigationDisplayMode) {
                     onExpandItemsChanged = { showItems = it },
                     items = {
                         item.items?.forEach { nestedItem ->
-                            var expandedItem by remember { mutableStateOf(false) }
+                            var expandedItem by rememberSaveable { mutableStateOf(false) }
                             var flyoutVisible by remember { mutableStateOf(false) }
                             SideNavItem(
                                 selected = nestedItem == navigator.latestBackEntry,

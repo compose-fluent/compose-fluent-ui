@@ -16,6 +16,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -35,14 +36,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.layout.IntervalList
 import androidx.compose.foundation.lazy.layout.LazyLayoutIntervalContent
 import androidx.compose.foundation.lazy.layout.MutableIntervalList
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
@@ -51,6 +56,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -156,6 +163,15 @@ class NavigationState(
 ) {
     var expanded by mutableStateOf(initialExpanded)
     val indicatorState = IndicatorState(initialOffset)
+
+    /**
+     * The main menu's list while a side pane is mounted. This excludes the fixed footer.
+     * Offscreen rows may have no focus target. For programmatic focus, first call
+     * `menuListState?.scrollToItem(index)` and request focus after the row is placed.
+     */
+    @ExperimentalFluentApi
+    var menuListState: LazyListState? by mutableStateOf(null)
+        internal set
 }
 
 /**
@@ -334,6 +350,92 @@ private fun TopLayout(
 }
 
 @Composable
+private fun NavigationSidePane(
+    state: NavigationState,
+    displayMode: NavigationDisplayMode,
+    menuItems: NavigationMenuScope.() -> Unit,
+    footerItemIntervals: IntervalList<NavigationViewMenuInterval>,
+    autoSuggestBox: @Composable (NavigationAutoSuggestBoxScope.() -> Unit)?,
+    modifier: Modifier = Modifier,
+    header: @Composable () -> Unit
+) {
+    val menuScope = remember(displayMode, state) {
+        // Preserve the existing item scope of the two overlay modes.
+        val overlay = displayMode != NavigationDisplayMode.Left
+        ValueNavigationMenuItemScope(displayMode, isFooter = overlay) {
+            if (overlay) state.expanded = false
+        }
+    }
+    SideNavLayout(
+        modifier = modifier,
+        expanded = displayMode == NavigationDisplayMode.LeftCollapsed || state.expanded,
+        onExpandStateChange = { state.expanded = it },
+        header = header,
+        autoSuggestionBox = autoSuggestBox,
+        indicatorState = state.indicatorState,
+        footer = if (footerItemIntervals.size > 0) {
+            {
+                val footerScope = remember(menuScope) { menuScope.copy(isFooter = true) }
+                footerItemIntervals.forEachItem { item(footerScope, it) }
+            }
+        } else null
+    ) { menuModifier ->
+        val listState = rememberLazyListState()
+        DisposableEffect(state, listState) {
+            state.menuListState = listState
+            onDispose {
+                if (state.menuListState === listState) state.menuListState = null
+            }
+        }
+        val registry = LocalSaveableStateRegistry.current
+        val keys = remember(registry) { SideMenuKeys(registry) }
+        LazyColumn(
+            modifier = menuModifier.scrollbar(listState, orientation = Orientation.Vertical),
+            state = listState,
+            contentPadding = PaddingValues(bottom = 8.dp)
+        ) {
+            SideNavigationMenuScope(this, menuScope, keys).menuItems()
+        }
+    }
+}
+
+// Some platforms require saveable keys for lazy list slots. Preserve equality across reorders
+// without serializing a caller's arbitrary object, or confusing it with another of the same hash.
+private class SideMenuKeys(private val registry: SaveableStateRegistry?) {
+    private val tokens = mutableMapOf<Any, String>()
+
+    fun resolve(key: Any): Any {
+        if (registry == null || registry.canBeSaved(key)) return key
+        return tokens.getOrPut(key) { "composefluent:side-menu:${hashCode()}:${tokens.size}" }
+    }
+}
+
+// Forward each interval directly, so item indices are local to the caller's items() block.
+private class SideNavigationMenuScope(
+    private val list: LazyListScope,
+    private val scope: NavigationMenuItemScope,
+    private val keys: SideMenuKeys
+) : NavigationMenuScope {
+    override fun item(
+        key: Any?,
+        contentType: Any?,
+        content: @Composable NavigationMenuItemScope.() -> Unit
+    ) {
+        list.item(key = key?.let(keys::resolve), contentType = contentType) { scope.content() }
+    }
+
+    override fun items(
+        count: Int,
+        key: ((index: Int) -> Any)?,
+        contentType: (index: Int) -> Any?,
+        itemContent: @Composable NavigationMenuItemScope.(index: Int) -> Unit
+    ) {
+        val lazyKey = key?.let { factory -> { index: Int -> keys.resolve(factory(index)) } }
+        list.items(count, key = lazyKey, contentType = contentType) { scope.itemContent(it) }
+    }
+}
+
+@Composable
 private fun LeftLayout(
     menuItems: NavigationMenuScope.() -> Unit,
     modifier: Modifier,
@@ -349,38 +451,20 @@ private fun LeftLayout(
     border: BorderStroke?,
     pane: @Composable () -> Unit
 ) {
-    val menuItemIntervals = rememberNavigationMenuInterval(menuItems)
     Row(modifier = modifier) {
-        SideNav(
-            autoSuggestionBox = autoSuggestBox,
-            header = {
-                SideNavHeaderArea(
-                    title = title,
-                    backButton = backButton,
-                    expandButton = expandedButton
-                )
-            },
-            expanded = state.expanded,
-            onExpandStateChange = { state.expanded = it },
-            indicatorState = state.indicatorState,
-            footer = if (footerItemIntervals.size > 0) {
-                {
-                    val scope = ValueNavigationMenuItemScope(
-                        displayMode = displayMode,
-                        isFooter = true
-                    )
-                    footerItemIntervals.forEachItem { item(scope, it) }
-                }
-            } else {
-                null
-            },
+        NavigationSidePane(
+            state = state,
+            displayMode = displayMode,
+            menuItems = menuItems,
+            footerItemIntervals = footerItemIntervals,
+            autoSuggestBox = autoSuggestBox,
             modifier = Modifier.fillMaxHeight()
         ) {
-            val scope = ValueNavigationMenuItemScope(
-                displayMode = displayMode,
-                isFooter = false
+            SideNavHeaderArea(
+                title = title,
+                backButton = backButton,
+                expandButton = expandedButton
             )
-            menuItemIntervals.forEachItem { item(scope, it) }
         }
         Box(
             content = {
@@ -495,58 +579,36 @@ private fun LeftCollapsedLayout(
                         material = MaterialDefaults.acrylicDefault(),
                         contentPadding = PaddingValues()
                     ) {
-                        SideNav(
-                            expanded = true,
-                            autoSuggestionBox = autoSuggestBox,
-                            onExpandStateChange = { state.expanded = it },
-                            header = {
-                                SideNavHeaderArea(
-                                    title = {},
-                                    backButton = {
-                                        Spacer(
-                                            modifier = Modifier.size(
-                                                size = with(LocalDensity.current) {
-                                                    backButtonSize.toSize().toDpSize()
-                                                }
-                                            )
+                        NavigationSidePane(
+                            state = state,
+                            displayMode = displayMode,
+                            menuItems = menuItems,
+                            footerItemIntervals = footerItemIntervals,
+                            autoSuggestBox = autoSuggestBox
+                        ) {
+                            SideNavHeaderArea(
+                                title = {},
+                                backButton = {
+                                    Spacer(
+                                        modifier = Modifier.size(
+                                            size = with(LocalDensity.current) {
+                                                backButtonSize.toSize().toDpSize()
+                                            }
                                         )
-                                    },
-                                    expandButton = {
-                                        Spacer(
-                                            modifier = Modifier.size(
-                                                size = with(LocalDensity.current) {
-                                                    expandedButtonSize.toSize().toDpSize()
-                                                }
-                                            )
+                                    )
+                                },
+                                expandButton = {
+                                    Spacer(
+                                        modifier = Modifier.size(
+                                            size = with(LocalDensity.current) {
+                                                expandedButtonSize.toSize().toDpSize()
+                                            }
                                         )
-                                    },
-                                    displayMode = NavigationDisplayMode.LeftCollapsed
-                                )
-                            },
-                            indicatorState = state.indicatorState,
-                            footer = if (footerItemIntervals.size > 0) {
-                                {
-                                    val scope = ValueNavigationMenuItemScope(
-                                        displayMode = displayMode,
-                                        isFooter = true,
-                                        onFlyoutDismissRequest = { state.expanded = false }
                                     )
-                                    footerItemIntervals.forEachItem { item(scope, it) }
-                                }
-                            } else {
-                                null
-                            },
-                            content = {
-                                val menuItemIntervals = rememberNavigationMenuInterval(menuItems)
-                                val scope =
-                                    ValueNavigationMenuItemScope(
-                                        displayMode = displayMode,
-                                        isFooter = true,
-                                        onFlyoutDismissRequest = { state.expanded = false }
-                                    )
-                                menuItemIntervals.forEachItem { item(scope, it) }
-                            }
-                        )
+                                },
+                                displayMode = NavigationDisplayMode.LeftCollapsed
+                            )
+                        }
                     }
                 }
             }
@@ -663,40 +725,19 @@ private fun LeftCompactLayout(
                 },
                 contentPadding = PaddingValues()
             ) {
-                SideNav(
-                    expanded = state.expanded,
-                    autoSuggestionBox = autoSuggestBox,
-                    header = {
-                        SideNavHeaderArea(
-                            title = title,
-                            backButton = backButton,
-                            expandButton = expandedButton
-                        )
-                    },
-                    onExpandStateChange = { state.expanded = it },
-                    indicatorState = state.indicatorState,
-                    footer = if (footerItemIntervals.size > 0) {
-                        {
-                            val scope = ValueNavigationMenuItemScope(
-                                displayMode = displayMode,
-                                isFooter = true,
-                                onFlyoutDismissRequest = { state.expanded = false }
-                            )
-                            footerItemIntervals.forEachItem { item(scope, it) }
-                        }
-                    } else {
-                        null
-                    },
-                    content = {
-                        val menuItemIntervals = rememberNavigationMenuInterval(menuItems)
-                        val scope = ValueNavigationMenuItemScope(
-                            displayMode = displayMode,
-                            isFooter = true,
-                            onFlyoutDismissRequest = { state.expanded = false }
-                        )
-                        menuItemIntervals.forEachItem { item(scope, it) }
-                    }
-                )
+                NavigationSidePane(
+                    state = state,
+                    displayMode = displayMode,
+                    menuItems = menuItems,
+                    footerItemIntervals = footerItemIntervals,
+                    autoSuggestBox = autoSuggestBox
+                ) {
+                    SideNavHeaderArea(
+                        title = title,
+                        backButton = backButton,
+                        expandButton = expandedButton
+                    )
+                }
             }
         }
     }
@@ -726,6 +767,12 @@ interface NavigationMenuItemScope {
  * This interface provides methods to add individual items or multiple items to a
  * navigation menu. It's used within the [NavigationView] composable to define the
  * structure and content of the navigation menu items.
+ *
+ * In left-side modes, the main menu composes items lazily. Use stable, unique keys
+ * for reorderable items. Hoist state or use `rememberSaveable` for values such as
+ * expansion that should survive scrolling an item out of view.
+ * Prefer platform-saveable keys (for example strings on Android). Other keys use
+ * temporary identifiers that preserve identity only for the lifetime of this pane.
  */
 interface NavigationMenuScope {
 
@@ -898,7 +945,7 @@ fun NavigationMenuItemScope.MenuItem(
                 selected = selected,
                 onClick = {
                     onClick(!selected)
-                    flyoutVisible = !flyoutVisible
+                    if (items != null) flyoutVisible = !flyoutVisible
                 },
                 text = if (isFooter) null else text,
                 icon = icon,
@@ -921,7 +968,7 @@ fun NavigationMenuItemScope.MenuItem(
             selected = selected,
             onSelectedChanged = {
                 onClick(!selected)
-                if (!isExpanded) {
+                if (!isExpanded && items != null) {
                     flyoutVisible = !flyoutVisible
                 }
             },
@@ -1531,19 +1578,9 @@ interface NavigationAutoSuggestBoxScope {
     fun Modifier.focusHandle(): Modifier
 }
 
-@Composable
 internal fun Modifier.indicatorRect(indicatorState: IndicatorState?, selected: Boolean): Modifier {
-    var currentPosition by remember {
-        mutableStateOf(Offset.Zero)
-    }
-    LaunchedEffect(selected, currentPosition, indicatorState) {
-        if (selected) {
-            indicatorState?.updateSelectedItem(currentPosition)
-        }
-    }
-    return then(
-        Modifier.onGloballyPositioned { currentPosition = it.positionInRoot() }
-    )
+    if (!selected || indicatorState == null) return this
+    return onGloballyPositioned { indicatorState.updateSelectedItem(it.positionInRoot()) }
 }
 
 @Composable
@@ -1574,11 +1611,6 @@ internal fun Modifier.indicatorOffsetAnimation(
             constraints.maxHeight.toFloat()
         } else {
             constraints.maxWidth.toFloat()
-        }
-        val goBackward = if (isVertical) {
-            selectedPosition.currentState.y > selectedPosition.targetState.y
-        } else {
-            selectedPosition.currentState.x > selectedPosition.targetState.x
         }
         val contentPadding = ((containerSize - stickSize) / 2).coerceAtLeast(0f)
         val extendSize = containerSize - contentPadding
@@ -1637,6 +1669,13 @@ internal fun Modifier.indicatorOffsetAnimation(
             width = if (isVertical) placeable.width else constraints.maxWidth,
             height = if (isVertical) constraints.maxHeight else placeable.height
         ) {
+            // Scrolling moves the selected item. Idle indicators need neither its position
+            // nor a new measurement, and direction only affects placement during a move.
+            val goBackward = when {
+                sizeInt == 0 || currentFraction == 1f -> false
+                isVertical -> selectedPosition.currentState.y > selectedPosition.targetState.y
+                else -> selectedPosition.currentState.x > selectedPosition.targetState.x
+            }
             val offset = when {
                 goBackward && !indicatorState.targetState && currentFraction <= 0.25f -> extendSize - sizeInt
                 goBackward && !indicatorState.targetState -> 0f
