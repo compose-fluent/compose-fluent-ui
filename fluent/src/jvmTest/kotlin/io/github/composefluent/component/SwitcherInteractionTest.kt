@@ -1,7 +1,12 @@
 package io.github.composefluent.component
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -63,6 +68,51 @@ class SwitcherInteractionTest {
         assertEquals(IntSize(100, 54), size)
         click(Offset(95f, 34f))
         assertEquals(listOf(true, false), changes)
+    }
+
+    @Test
+    fun hiddenLabelReleasesItsEffectsAndRetainsItsMeasuredSize() = withScene { scene, recomposer ->
+        val checked = mutableStateOf(false)
+        val width = mutableStateOf(112.dp)
+        var measured = IntSize.Zero
+        val active = mutableSetOf<Boolean>()
+        @Composable
+        fun label(on: Boolean) {
+            DisposableEffect(on) {
+                active.add(on)
+                onDispose { active.remove(on) }
+            }
+            Box(Modifier.size(if (on) 76.dp else 12.dp, 20.dp))
+        }
+        scene.setContent {
+            Box(Modifier.width(width.value).height(IntrinsicSize.Max)) {
+                Switcher(
+                    checked.value, { checked.value = it },
+                    modifier = Modifier.onSizeChanged { measured = it },
+                    onContent = { label(true) },
+                    offContent = { label(false) }
+                )
+            }
+        }
+        var time = 1_000_000_000L
+        fun verify(expectedWidth: Int) {
+            repeat(5) {
+                recomposer.performFrame(time)
+                time += 16_000_000L
+                scene.measureAndLayout()
+            }
+            assertEquals(setOf(checked.value), active)
+            assertEquals(IntSize(expectedWidth, 40), measured)
+        }
+        verify(112)
+        width.value = 180.dp
+        verify(128)
+        checked.value = true
+        verify(128)
+        checked.value = false
+        verify(128)
+        width.value = 90.dp
+        verify(90)
     }
 
     @Test

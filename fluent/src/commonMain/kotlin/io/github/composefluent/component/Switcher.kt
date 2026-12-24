@@ -2,9 +2,11 @@ package io.github.composefluent.component
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.DeferredTransitionState
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.rememberDeferredTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -29,6 +31,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -43,14 +47,22 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.LocalContentColor
+import io.github.composefluent.LocalTextStyle
 import io.github.composefluent.animation.FluentDuration
 import io.github.composefluent.animation.FluentEasing
 import io.github.composefluent.scheme.PentaVisualScheme
@@ -73,7 +85,8 @@ private val SwitchFade = tween<Float>(FluentDuration.QuickDuration, easing = Flu
  * @param text An optional text label to display alongside the Switcher.
  * @param modifier Modifier applied to the entire switch, including its header and label.
  * @param header Optional content above the switch.
- * @param onContent Content next to the switch when on, replacing [text].
+ * @param onContent Content next to the switch when on, replacing [text]. Both custom labels
+ * are measured for stable sizing. Hoist persistent state because hidden content leaves composition.
  * @param offContent Content next to the switch when off, replacing [text].
  * @param textBefore Whether to display the text label before the Switcher (true) or after (false). Defaults to false.
  * @param enabled Whether the Switcher is enabled (true) or disabled (false). Defaults to true.
@@ -103,9 +116,9 @@ fun Switcher(
 ) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val currentOnChange by rememberUpdatedState(onCheckStateChange)
-    var dragFraction by remember(checked, enabled, rtl) { mutableStateOf<Float?>(null) }
+    val motion = remember { SwitcherMotion(checked, styles) }
     val visualState = interactionSource.collectVisualState(!enabled)
-    val state = if (dragFraction != null) VisualState.Pressed else visualState
+    val state = if (motion.dragging) VisualState.Pressed else visualState
     val restingFraction = if (checked) 1f else 0f
     val hasLabel = onContent != null || offContent != null || text != null
     val focus = rememberKeyboardFocus()
@@ -130,18 +143,18 @@ fun Switcher(
                     onDragStart = { down, _, _ -> startX = down.position.x },
                     onDrag = { change, _ ->
                         val delta = (change.position.x - startX) / travel
-                        dragFraction = (restingFraction + delta).coerceIn(0f, 1f)
+                        motion.dragTo(restingFraction + delta)
                     },
-                    onDragCancel = { dragFraction = null },
+                    onDragCancel = { motion.release() },
                     onDragEnd = {
-                        val release = dragFraction ?: restingFraction
+                        val release = motion.fraction
                         val target = if (checked) release > 0.5f else release >= 0.5f
-                        dragFraction = null
+                        motion.release()
                         if (target != checked) currentOnChange(target)
                     }
                 )
             } finally {
-                dragFraction = null
+                motion.release()
             }
         }
     CompositionLocalProvider(LocalContentColor provides styles.schemeFor(state).labelColor) {
@@ -152,11 +165,51 @@ fun Switcher(
                     SwitcherLabel(checked, text, onContent, offContent)
                     Spacer(Modifier.width(12.dp))
                 }
-                SwitcherTrack(checked, state, styles, dragFraction)
+                SwitcherTrack(checked, state, styles, motion)
                 if (!textBefore && hasLabel) {
                     Spacer(Modifier.width(12.dp))
                     SwitcherLabel(checked, text, onContent, offContent)
                 }
+            }
+        }
+    }
+}
+
+// Only placement observes the continuously changing fraction. Gesture boundaries and
+// the controlled checked state determine when to interrupt or start the settle animation.
+@Stable
+private class SwitcherMotion(checked: Boolean, styles: SwitcherStyleScheme) {
+    // Keep both crossfades on one timeline. While a drag is pending the current
+    // scheme stays visible. Only the caller's checked state can commit a switch.
+    val layers = DeferredTransitionState(checked to styles)
+    var fraction by mutableFloatStateOf(if (checked) 1f else 0f)
+        private set
+    val dragging: Boolean get() = layers.pendingTargetState != null
+    var releaseCount by mutableIntStateOf(0)
+        private set
+
+    fun dragTo(position: Float) {
+        if (!dragging) {
+            val (checked, styles) = layers.targetState
+            layers.defer(!checked to styles)
+        }
+        fraction = position.coerceIn(0f, 1f)
+    }
+
+    fun release() {
+        if (dragging) {
+            layers.animateTo(layers.targetState)
+            // A short drag can start and end between two frames.
+            releaseCount++
+        }
+    }
+
+    suspend fun settle(checked: Boolean) {
+        val release = releaseCount
+        val target = if (checked) 1f else 0f
+        if (fraction != target) {
+            animate(fraction, target, animationSpec = KnobReposition) { value, _ ->
+                if (!dragging && release == releaseCount) fraction = value
             }
         }
     }
@@ -167,22 +220,20 @@ private fun SwitcherTrack(
     checked: Boolean,
     state: VisualState,
     styles: SwitcherStyleScheme,
-    position: Float?
+    motion: SwitcherMotion
 ) {
     val style = styles.schemeFor(state)
-    val restingFraction = if (checked) 1f else 0f
-    val knobFraction = remember { Animatable(restingFraction) }
-    LaunchedEffect(position, restingFraction) {
-        if (position != null) knobFraction.snapTo(position)
-        else if (knobFraction.value != restingFraction) knobFraction.animateTo(restingFraction, KnobReposition)
+    if (!motion.dragging) {
+        motion.layers.animateTo(checked to styles)
+        LaunchedEffect(checked, motion.releaseCount) { motion.settle(checked) }
     }
-    val layers = checked to styles
+    val layers = rememberDeferredTransition(motion.layers)
     Box(
         modifier = Modifier.size(40.dp, 20.dp),
         contentAlignment = Alignment.CenterStart
     ) {
         // Fade the whole track (including the stroke) separately from the moving knob.
-        Crossfade(layers, Modifier.matchParentSize(), animationSpec = SwitchFade) { (isOn, scheme) ->
+        layers.Crossfade(Modifier.matchParentSize(), animationSpec = SwitchFade) { (isOn, scheme) ->
             val layer = scheme.schemeFor(state)
             val fillColor = if (isOn) layer.fillColor else animateColorAsState(
                 layer.fillColor,
@@ -209,10 +260,18 @@ private fun SwitcherTrack(
             },
             KnobResize
         )
-        Crossfade(
-            targetState = layers,
-            modifier = Modifier.offset(x = inset + KnobTravel * (position ?: knobFraction.value))
-                .size(width, height),
+        layers.Crossfade(
+            modifier = Modifier.layout { measurable, constraints ->
+                val knob = measurable.measure(
+                    Constraints.fixed(
+                        constraints.constrainWidth(width.roundToPx()),
+                        constraints.constrainHeight(height.roundToPx())
+                    )
+                )
+                layout(knob.width, knob.height) {
+                    knob.placeRelative((inset + KnobTravel * motion.fraction).roundToPx(), 0)
+                }
+            },
             animationSpec = SwitchFade
         ) { (_, scheme) ->
             Box(Modifier.fillMaxSize().background(scheme.schemeFor(state).controlColor, CircleShape))
@@ -234,18 +293,54 @@ private fun SwitcherLabel(
         fallback()
         return
     }
-    // Reserve the larger label's bounds, but place only the active slot so the other
-    // cannot draw or intercept input.
+    // Measure both labels once to reserve the larger bounds. Only the visible label
+    // needs to stay composed after the measurement, especially if it runs effects.
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    val textStyle = LocalTextStyle.current
+    val off = remember(offContent, text, density, direction, textStyle) { LabelSize() }
+    val on = remember(onContent, text, density, direction, textStyle) { LabelSize() }
+
     Layout(content = {
-        Box { (offContent ?: fallback)() }
-        Box { (onContent ?: fallback)() }
+        SwitcherLabelSlot(!checked, off, offContent ?: fallback)
+        SwitcherLabelSlot(checked, on, onContent ?: fallback)
     }) { measurables, constraints ->
-        val off = measurables[0].measure(constraints)
-        val on = measurables[1].measure(constraints)
-        val active = if (checked) on else off
-        val height = maxOf(off.height, on.height)
-        layout(maxOf(off.width, on.width), height) {
+        val offLabel = measurables[0].measure(constraints)
+        val onLabel = measurables[1].measure(constraints)
+        val active = if (checked) onLabel else offLabel
+        val height = maxOf(offLabel.height, onLabel.height)
+        layout(maxOf(offLabel.width, onLabel.width), height) {
+            // Ignore intrinsic measurement passes and recheck wrapped labels after a resize.
+            off.update(constraints, offLabel, !checked)
+            on.update(constraints, onLabel, checked)
             active.placeRelative(0, (height - active.height) / 2)
+        }
+    }
+}
+
+private class LabelSize {
+    private var measuredWith: Constraints? = null
+    var size by mutableStateOf<IntSize?>(null)
+        private set
+
+    fun update(constraints: Constraints, label: Placeable, visible: Boolean) {
+        if (visible || size == null) {
+            measuredWith = constraints
+            size = IntSize(label.width, label.height)
+        } else if (constraints != measuredWith) {
+            size = null
+        }
+    }
+}
+
+@Composable
+private fun SwitcherLabelSlot(visible: Boolean, measurement: LabelSize, content: @Composable () -> Unit) {
+    val cached = if (visible) null else measurement.size
+    if (cached == null) {
+        Box { content() }
+    } else {
+        with(LocalDensity.current) {
+            Spacer(Modifier.size(cached.width.toDp(), cached.height.toDp()))
         }
     }
 }

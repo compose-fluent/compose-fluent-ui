@@ -19,8 +19,8 @@ import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.requiredSize
@@ -42,9 +42,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -63,7 +67,6 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -436,12 +439,17 @@ class SliderState(
     var onValueChangeFinished: ((Float) -> Unit)? = null,
     val valueRange: ClosedFloatingPointRange<Float>
 ) {
+    init {
+        require(steps in 0..(Int.MAX_VALUE - 2)) { "steps must leave room for both endpoints" }
+    }
+
     /**
-     * An array of fractions representing the positions of each step along the slider's track.
-     * The array includes the start (0.0f) and end (1.0f) positions, as well as the intermediate step positions.
-     * Used for snapping the slider's thumb to discrete values when steps are enabled.
+     * Fractions of all steps, including both endpoints. Only materialized for callers that
+     * need the full list. Snapping and drawing work directly from the number of intervals.
      */
-    val stepFractions = getStepFractions(steps)
+    val stepFractions: FloatArray by lazy {
+        FloatArray(steps + 2) { it.toFloat() / (steps + 1) }
+    }
 
     private var valueState by mutableFloatStateOf(value.coerceIn(valueRange))
     internal var onValueChange: ((Float) -> Unit)? = null
@@ -482,7 +490,7 @@ class SliderState(
      * Visual thumb position between 0 and 1. During a drag it follows the pointer continuously
      * while [value] reports the nearest step. It returns to the selected step on release.
      */
-    var rawFraction by mutableStateOf(valueToFraction(valueState, valueRange))
+    var rawFraction by mutableFloatStateOf(valueToFraction(valueState, valueRange))
         private set
 
     internal fun increment(increase: Boolean, smallChange: Float? = null): Float {
@@ -552,13 +560,14 @@ class SliderState(
     internal fun snapToNearestTickValue(value: Float): Float = snappedValue(valueToFraction(value, valueRange))
 
     private fun snappedValue(fraction: Float): Float {
+        if (fraction == 1f) return valueRange.endInclusive
         // At an exact midpoint WinUI selects the lower step.
-        val intervals = stepFractions.lastIndex
+        val intervals = steps + 1
         val lower = (fraction * intervals).toInt()
         val index = if (fraction > (lower + 0.5f) / intervals) lower + 1 else lower
         // Compute the value from the index before rounding to Float (e.g. 29 of 100).
         val start = valueRange.start.toDouble()
-        return (start + (valueRange.endInclusive - start) * index / stepFractions.lastIndex).toFloat()
+        return (start + (valueRange.endInclusive - start) * index / intervals).toFloat()
     }
 
     /**
@@ -569,13 +578,6 @@ class SliderState(
     fun nearestValue(): Float = snapToNearestTickValue(value)
 }
 
-private fun getStepFractions(steps: Int): FloatArray {
-    require(steps >= 0) { "steps must be non-negative" }
-    return FloatArray(steps + 2) {
-        it.toFloat() / (steps + 1)
-    }
-}
-
 private fun fractionToOffset(fraction: Float, width: Int, density: Density): Float {
     val thumbRadius = with(density) { ThumbRadius.toPx() }
     return lerp(thumbRadius, width - thumbRadius, fraction)
@@ -584,8 +586,8 @@ private fun fractionToOffset(fraction: Float, width: Int, density: Density): Flo
 @Stable
 private fun offsetToFraction(offset: Offset, width: Int, density: Density): Float {
     val thumbRadius = with(density) { ThumbRadius.toPx() }
-
-    return valueToFraction(offset.x, thumbRadius..(width - thumbRadius)).coerceIn(0f, 1f)
+    val span = width - thumbRadius - thumbRadius
+    return if (span > 0f) ((offset.x - thumbRadius) / span).coerceIn(0f, 1f) else 0f
 }
 
 @Stable
@@ -629,26 +631,24 @@ object SliderDefaults {
     ) {
         val vertical = LocalVerticalSlider.current
         val reversed = LocalSliderReversed.current
-        Spacer(
-            modifier = modifier
-                .layout { measurable, constraints ->
-                    val width = constraints.maxWidth
-                    val height = constraints.maxHeight
-                    val length = if (vertical) height else width
-                    val filled = fractionToOffset(state.rawFraction, length, this).roundToInt().coerceIn(0, length)
-                    val placeable = measurable.measure(
-                        if (vertical) Constraints.fixed(width, filled) else Constraints.fixed(filled, height)
-                    )
-                    layout(width, height) {
-                        placeable.placeRelative(
-                            if (!vertical && reversed) width - filled else 0,
-                            if (vertical && !reversed) height - filled else 0
-                        )
-                    }
+        val fill = if (enabled) color else disabledColor
+        val thickness = if (vertical) Modifier.requiredWidth(4.dp) else Modifier.requiredHeight(4.dp)
+        Canvas(modifier.fillMaxSize().then(thickness)) {
+            // Reading the fraction here keeps the track's layout fixed throughout a drag.
+            val length = (if (vertical) size.height else size.width).toInt()
+            val filled = fractionToOffset(state.rawFraction, length, this).roundToInt().coerceIn(0, length)
+            val inverted = reversed xor (vertical || layoutDirection == LayoutDirection.Rtl)
+            val start = if (inverted) (length - filled).toFloat() else 0f
+            val bounds = if (vertical) Size(size.width, filled.toFloat()) else Size(filled.toFloat(), size.height)
+            val origin = if (vertical) Offset(0f, start) else Offset(start, 0f)
+            if (shape === CircleShape) {
+                drawRoundRect(fill, origin, bounds, CornerRadius(bounds.minDimension / 2f))
+            } else {
+                translate(origin.x, origin.y) {
+                    drawOutline(shape.createOutline(bounds, layoutDirection, this), fill)
                 }
-                .then(if (vertical) Modifier.requiredWidth(4.dp) else Modifier.requiredHeight(4.dp))
-                .background(if (enabled) color else disabledColor, shape)
-        )
+            }
+        }
     }
 
     private val MinimumTickSpacing = 20.dp
@@ -787,78 +787,74 @@ object SliderDefaults {
         val reversed = LocalSliderReversed.current
         val keyboardFocus = LocalSliderKeyboardFocus.current
         var thumbVisible by remember { mutableStateOf(false) }
-        FlyoutAnchorScope {
-            Layer(
-                modifier = modifier
-                    .flyoutAnchor()
-                    .layout { measurable, constraints ->
-                        val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
-                        val width = constraints.maxWidth
-                        val height = constraints.maxHeight
-                        val length = if (vertical) height else width
-                        val density = this
-                        layout(width, height) {
-                            val fraction = if (reversed) 1f - state.rawFraction else state.rawFraction
-                            val center = fractionToOffset(fraction, length, density)
-                            val x = if (vertical) width / 2f else center
-                            val y = if (vertical) height - center else height / 2f
-                            placeable.placeRelative(
-                                (x - placeable.width / 2f).roundToInt(),
-                                (y - placeable.height / 2f).roundToInt()
-                            )
-                        }
-                    }
-                    .requiredSize(ThumbSizeWithBorder)
-                    .onGloballyPositioned { thumbVisible = !it.boundsInRoot().isEmpty }
-                    .hoverable(interactionSource, enabled),
-                shape = shape,
-                color = ringColor,
-                border = border,
-                backgroundSizing = BackgroundSizing.InnerBorderEdge
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    val active = enabled && (pressed || state.isDragging)
-                    val scale by animateFloatAsState(
-                        targetValue = when {
-                            active -> InnerThumbPressedSize / InnerThumbSize
-                            enabled && hovered -> InnerThumbHoverSize / InnerThumbSize
-                            else -> 1f
-                        },
-                        animationSpec = tween(
-                            durationMillis = if (active || (enabled && hovered)) 250 else 167,
-                            easing = FluentEasing.FastInvokeEasing
+        Layer(
+            modifier = modifier
+                .layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                    val width = constraints.maxWidth
+                    val height = constraints.maxHeight
+                    val length = if (vertical) height else width
+                    val density = this
+                    layout(width, height) {
+                        val fraction = if (reversed) 1f - state.rawFraction else state.rawFraction
+                        val center = fractionToOffset(fraction, length, density)
+                        val x = if (vertical) width / 2f else center
+                        val y = if (vertical) height - center else height / 2f
+                        placeable.placeRelative(
+                            (x - placeable.width / 2f).roundToInt(),
+                            (y - placeable.height / 2f).roundToInt()
                         )
-                    )
-                    val fill = when {
-                        !enabled -> disabledColor
-                        active -> draggingColor
-                        else -> color
                     }
-                    Box(
-                        Modifier.size(InnerThumbSize)
-                            .graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
-                            }
-                            .background(fill, shape)
-                    )
                 }
-                if (enabled && thumbVisible && (state.isDragging || keyboardFocus)) {
-                    Popup(
-                        properties = PopupProperties(focusable = false),
-                        popupPositionProvider = rememberTooltipPositionProvider(
-                            state = null,
-                            placement = if (vertical) TooltipPlacement.Start else TooltipPlacement.Top
-                        ),
-                        content = {
-                            TooltipBoxDefaults.Tooltip(
-                                visibleState = remember { MutableTransitionState(true) },
-                                content = { label(state) },
-                                modifier = Modifier.flyoutAnchor()
-                            )
+                .requiredSize(ThumbSizeWithBorder)
+                .onGloballyPositioned { thumbVisible = !it.boundsInRoot().isEmpty }
+                .hoverable(interactionSource, enabled),
+            shape = shape,
+            color = ringColor,
+            border = border,
+            backgroundSizing = BackgroundSizing.InnerBorderEdge
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                val active = enabled && (pressed || state.isDragging)
+                val scale by animateFloatAsState(
+                    targetValue = when {
+                        active -> InnerThumbPressedSize / InnerThumbSize
+                        enabled && hovered -> InnerThumbHoverSize / InnerThumbSize
+                        else -> 1f
+                    },
+                    animationSpec = tween(
+                        durationMillis = if (active || (enabled && hovered)) 250 else 167,
+                        easing = FluentEasing.FastInvokeEasing
+                    )
+                )
+                val fill = when {
+                    !enabled -> disabledColor
+                    active -> draggingColor
+                    else -> color
+                }
+                Box(
+                    Modifier.size(InnerThumbSize)
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
                         }
-                    )
-                }
+                        .background(fill, shape)
+                )
+            }
+            if (enabled && thumbVisible && (state.isDragging || keyboardFocus)) {
+                Popup(
+                    properties = PopupProperties(focusable = false),
+                    popupPositionProvider = rememberTooltipPositionProvider(
+                        state = null,
+                        placement = if (vertical) TooltipPlacement.Start else TooltipPlacement.Top
+                    ),
+                    content = {
+                        TooltipBoxDefaults.Tooltip(
+                            visibleState = remember { MutableTransitionState(true) },
+                            content = { label(state) }
+                        )
+                    }
+                )
             }
         }
     }
