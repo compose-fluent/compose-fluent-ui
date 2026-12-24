@@ -1,12 +1,26 @@
 package io.github.composefluent.component
 
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -37,10 +51,12 @@ class SliderSwitcherTest {
         }
         gesture(10f, 16f)
         assertEquals(emptyList(), changes)
+        gesture(10f, 20f)
+        gesture(30f, 20f)
         gesture(10f, 26f)
         gesture(30f, 5f)
         gesture(10f, 10f)
-        assertEquals(listOf(true, false, true), changes)
+        assertEquals(listOf(true, false, true, false, true), changes)
     }
 
     @Test
@@ -64,5 +80,89 @@ class SliderSwitcherTest {
         scene.sendPointerEvent(PointerEventType.Release, Offset(33f, 16f), button = PointerButton.Primary)
         assertFalse(state.isDragging)
         assertEquals(changes, finished)
+    }
+
+    @Test
+    fun switchDragsFromCustomContentInRtl() = withScene { scene, recomposer ->
+        val changes = mutableListOf<Boolean>()
+        scene.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Switcher(
+                    checked = false,
+                    onCheckStateChange = { changes.add(it) },
+                    modifier = Modifier.width(100.dp),
+                    header = { Box(Modifier.size(10.dp)) },
+                    offContent = { Box(Modifier.size(48.dp, 20.dp)) }
+                )
+            }
+        }
+        recomposer.performFrame(1_000_000_000L)
+        scene.measureAndLayout()
+        val start = Offset(30f, 28f)
+        val end = Offset(14f, 28f)
+        scene.sendPointerEvent(PointerEventType.Press, start, button = PointerButton.Primary)
+        scene.sendPointerEvent(PointerEventType.Move, end)
+        scene.sendPointerEvent(PointerEventType.Release, end, button = PointerButton.Primary)
+        assertEquals(listOf(true), changes)
+    }
+
+    @Test
+    fun verticalSliderIncreasesUpwardIndependentlyOfTicks() = withScene { scene, recomposer ->
+        val state = SliderState(steps = 9, valueRange = 0f..100f)
+        scene.setContent {
+            Slider(state, Modifier.height(120.dp), orientation = Orientation.Vertical, tickSteps = 4)
+        }
+        recomposer.performFrame(1_000_000_000L)
+        scene.measureAndLayout()
+        scene.draw(Canvas(ImageBitmap(300, 300)))
+        val start = Offset(16f, 110f)
+        scene.sendPointerEvent(PointerEventType.Press, start, button = PointerButton.Primary)
+        scene.sendPointerEvent(PointerEventType.Move, Offset(16f, 60f))
+        assertEquals(50f, state.value)
+        scene.sendPointerEvent(PointerEventType.Move, Offset(16f, 0f))
+        scene.sendPointerEvent(PointerEventType.Release, Offset(16f, 0f), button = PointerButton.Primary)
+        assertEquals(100f, state.value)
+    }
+
+    @Test
+    fun sliderKeyboardCommitsOncePerChange() = withScene { scene, recomposer ->
+        val requester = FocusRequester()
+        val finished = mutableListOf<Float>()
+        val state = SliderState(steps = 3, valueRange = 0f..100f, onValueChangeFinished = finished::add)
+        scene.setContent {
+            Slider(state, Modifier.focusRequester(requester))
+        }
+        recomposer.performFrame(1_000_000_000L)
+        scene.measureAndLayout()
+        requester.requestFocus()
+        for (key in listOf(Key.DirectionRight, Key.DirectionUp, Key.MoveEnd, Key.MoveEnd, Key.MoveHome)) {
+            scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp))
+        }
+        assertEquals(listOf(25f, 50f, 100f, 0f), finished)
+        recomposer.performFrame(1_016_000_000L)
+        scene.measureAndLayout()
+        scene.draw(Canvas(ImageBitmap(300, 300)))
+    }
+
+    @Test
+    fun progressActionsSnapClampAndIgnoreUnchangedValues() {
+        val changes = mutableListOf<Float>()
+        val state = SliderState(steps = 3, valueRange = 10f..30f)
+        state.onValueChange = changes::add
+        state.commitValue(16f)
+        state.commitValue(17f)
+        state.commitValue(45f)
+        state.commitValue(Float.NaN)
+        assertEquals(listOf(15f, 30f), changes)
+    }
+
+    @Test
+    fun integerStepsKeepExactValuesAcrossTheRange() {
+        val state = SliderState(steps = 99, valueRange = 0f..100f)
+        for (index in 1..100) {
+            state.commitValue(state.increment(true))
+            assertEquals(index.toFloat(), state.value)
+        }
     }
 }

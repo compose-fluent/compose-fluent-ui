@@ -10,7 +10,7 @@ import io.github.composefluent.gallery.annotation.Component
 import io.github.composefluent.gallery.annotation.Sample
 import io.github.composefluent.gallery.component.ComponentPagePath
 import io.github.composefluent.gallery.component.GalleryPage
-import io.github.composefluent.gallery.component.TodoComponent
+import io.github.composefluent.component.Text
 import io.github.composefluent.source.generated.FluentSourceFile
 
 @Component(index = 13, description = "A switch that can be toggled between 2 states.")
@@ -29,10 +29,9 @@ fun ToggleSwitchScreen() {
         )
         Section(
             title = "A ToggleSwitch with custom header and content.",
-            sourceCode = ""
-        ) {
-            TodoComponent()
-        }
+            sourceCode = sourceCodeOfToggleSwitchContentSample,
+            content = { ToggleSwitchContentSample() }
+        )
     }
 }
 
@@ -41,4 +40,17 @@ fun ToggleSwitchScreen() {
 private fun ToggleSwitchSample() {
     var checked by remember { mutableStateOf(false) }
     Switcher(checked, { checked = it }, text = if (checked) "On" else "Off")
+}
+
+@Sample
+@Composable
+private fun ToggleSwitchContentSample() {
+    var checked by remember { mutableStateOf(true) }
+    Switcher(
+        checked = checked,
+        onCheckStateChange = { checked = it },
+        header = { Text("Toggle work") },
+        onContent = { Text("Working") },
+        offContent = { Text("Idle") }
+    )
 }

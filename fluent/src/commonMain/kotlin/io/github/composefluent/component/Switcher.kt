@@ -1,28 +1,30 @@
 package io.github.composefluent.component
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -39,6 +41,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
+import io.github.composefluent.LocalContentColor
 import io.github.composefluent.animation.FluentDuration
 import io.github.composefluent.animation.FluentEasing
 import io.github.composefluent.scheme.PentaVisualScheme
@@ -52,6 +55,10 @@ import io.github.composefluent.scheme.collectVisualState
  * @param onCheckStateChange A callback function invoked when the checked state changes.
  *   It receives the new checked state as a parameter.
  * @param text An optional text label to display alongside the Switcher.
+ * @param modifier Modifier applied to the entire switch, including its header and label.
+ * @param header Optional content above the switch.
+ * @param onContent Content next to the switch when on, replacing [text].
+ * @param offContent Content next to the switch when off, replacing [text].
  * @param textBefore Whether to display the text label before the Switcher (true) or after (false). Defaults to false.
  * @param enabled Whether the Switcher is enabled (true) or disabled (false). Defaults to true.
  * @param styles The visual styles to apply to the Switcher, defined by [SwitcherStyleScheme].
@@ -72,7 +79,11 @@ fun Switcher(
     } else {
         SwitcherDefaults.defaultSwitcherStyle()
     },
-    interactionSource: MutableInteractionSource = remember { MutableInteractionSource() }
+    interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
+    modifier: Modifier = Modifier,
+    header: (@Composable () -> Unit)? = null,
+    onContent: (@Composable () -> Unit)? = null,
+    offContent: (@Composable () -> Unit)? = null
 ) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val currentOnChange by rememberUpdatedState(onCheckStateChange)
@@ -85,100 +96,99 @@ fun Switcher(
         if (dragFraction != null) snap()
         else tween(FluentDuration.QuickDuration, easing = FluentEasing.PointToPointEasing)
     )
-    Row(
-        modifier = Modifier.toggleable(
-            value = checked,
-            indication = null,
-            interactionSource = interactionSource,
-            role = Role.Switch,
-            enabled = enabled,
-            onValueChange = onCheckStateChange
-        ),
-        verticalAlignment = Alignment.CenterVertically
+    val content = if (checked) onContent else offContent
+    val label: @Composable () -> Unit = {
+        CompositionLocalProvider(LocalContentColor provides style.labelColor) {
+            if (content != null) content()
+            else if (text != null) Text(text = text, modifier = Modifier.offset(y = (-1).dp), color = style.labelColor)
+        }
+    }
+    val hasLabel = content != null || text != null
+    val focus = rememberKeyboardFocus()
+    Column(
+        modifier = modifier
+            .keyboardFocusOutline(focus)
+            .toggleable(
+                value = checked,
+                indication = null,
+                interactionSource = interactionSource,
+                role = Role.Switch,
+                enabled = enabled,
+                onValueChange = onCheckStateChange
+            )
+            .pointerInput(checked, enabled, rtl) {
+                if (!enabled) return@pointerInput
+                val travel = 20.dp.toPx() * if (rtl) -1 else 1
+                var startX = 0f
+                try {
+                    detectDragGestures(
+                        orientationLock = Orientation.Horizontal,
+                        onDragStart = { down, _, _ -> startX = down.position.x },
+                        onDrag = { change, _ ->
+                            val delta = (change.position.x - startX) / travel
+                            dragFraction = (restingFraction + delta).coerceIn(0f, 1f)
+                        },
+                        onDragCancel = { dragFraction = null },
+                        onDragEnd = {
+                            val position = dragFraction ?: restingFraction
+                            val target = if (checked) position > 0.5f else position >= 0.5f
+                            dragFraction = null
+                            if (target != checked) currentOnChange(target)
+                        }
+                    )
+                } finally {
+                    dragFraction = null
+                }
+            }
     ) {
-        if (textBefore) {
-            text?.let {
-                Text(
-                    modifier = Modifier.offset(y = (-1).dp),
-                    text = it,
-                    color = style.labelColor
-                )
+        if (header != null) Box(Modifier.padding(bottom = 8.dp)) { header() }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (textBefore && hasLabel) {
+                label()
                 Spacer(Modifier.width(12.dp))
             }
-        }
-
-        val fillColor by animateColorAsState(
-            style.fillColor,
-            tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
-        )
-
-        Box(
-            modifier = Modifier.size(40.dp, 20.dp)
-                .pointerInput(checked, enabled, rtl) {
-                    if (!enabled) return@pointerInput
-                    val travel = 20.dp.toPx() * if (rtl) -1 else 1
-                    var startX = 0f
-                    try {
-                        detectDragGestures(
-                            orientationLock = Orientation.Horizontal,
-                            onDragStart = { down, _, _ -> startX = down.position.x },
-                            onDrag = { change, _ ->
-                                val delta = (change.position.x - startX) / travel
-                                dragFraction = (restingFraction + delta).coerceIn(0f, 1f)
-                            },
-                            onDragCancel = { dragFraction = null },
-                            onDragEnd = {
-                                val target = (dragFraction ?: restingFraction) >= 0.5f
-                                dragFraction = null
-                                if (target != checked) currentOnChange(target)
-                            }
-                        )
-                    } finally {
-                        dragFraction = null
-                    }
-                }
-                .border(1.dp, style.borderBrush, CircleShape)
-                .clip(CircleShape)
-                .background(fillColor)
-                .padding(horizontal = 4.dp),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            val height by animateDpAsState(
-                style.controlSize.height,
-                tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
-            )
-
-            val width by animateDpAsState(
-                style.controlSize.width,
+            val fillColor by animateColorAsState(
+                style.fillColor,
                 tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
             )
 
             Box(
-                Modifier.size(width, height)
-                    .offset(x = (32.dp - width) * fraction)
+                modifier = Modifier.size(40.dp, 20.dp)
+                    .border(1.dp, style.borderBrush, CircleShape)
                     .clip(CircleShape)
-                    .background(
-                        if (checked) when {
-                            !enabled -> FluentTheme.colors.text.onAccent.disabled
-                            else -> FluentTheme.colors.text.onAccent.primary
-                        }
-                        else when {
-                            !enabled -> FluentTheme.colors.text.text.disabled
-                            else -> FluentTheme.colors.text.text.secondary
-                        }
-                    )
-            )
-        }
-
-        if (!textBefore) {
-            text?.let {
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    modifier = Modifier.offset(y = (-1).dp),
-                    text = it,
-                    style = FluentTheme.typography.body,
-                    color = style.labelColor
+                    .background(fillColor)
+                    .padding(horizontal = 4.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                val height by animateDpAsState(
+                    style.controlSize.height,
+                    tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
                 )
+
+                val width by animateDpAsState(
+                    style.controlSize.width,
+                    tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
+                )
+
+                Box(
+                    Modifier.size(width, height)
+                        .offset(x = (32.dp - width) * fraction)
+                        .clip(CircleShape)
+                        .background(
+                            if (checked) when {
+                                !enabled -> FluentTheme.colors.text.onAccent.disabled
+                                else -> FluentTheme.colors.text.onAccent.primary
+                            }
+                            else when {
+                                !enabled -> FluentTheme.colors.text.text.disabled
+                                else -> FluentTheme.colors.text.text.secondary
+                            }
+                        )
+                )
+            }
+            if (!textBefore && hasLabel) {
+                Spacer(Modifier.width(12.dp))
+                label()
             }
         }
     }

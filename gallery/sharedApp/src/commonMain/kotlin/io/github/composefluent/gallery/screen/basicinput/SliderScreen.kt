@@ -1,6 +1,7 @@
 package io.github.composefluent.gallery.screen.basicinput
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -16,7 +17,6 @@ import io.github.composefluent.gallery.annotation.Component
 import io.github.composefluent.gallery.annotation.Sample
 import io.github.composefluent.gallery.component.ComponentPagePath
 import io.github.composefluent.gallery.component.GalleryPage
-import io.github.composefluent.gallery.component.TodoComponent
 import io.github.composefluent.source.generated.FluentSourceFile
 import kotlin.math.roundToInt
 
@@ -75,9 +75,11 @@ fun SliderScreen() {
             content = { BasicSliderSample(remember { SliderState(valueRange = 0f..100f) }) },
         )
 
-        Section("A vertical slider with range and tick marks specified.", "") {
-            TodoComponent()
-        }
+        Section(
+            title = "A vertical slider with range and tick marks specified.",
+            sourceCode = sourceCodeOfVerticalSliderSample,
+            content = { VerticalSliderSample() }
+        )
     }
 }
 
@@ -99,9 +101,9 @@ private fun SliderTickMarkSample() {
         modifier = Modifier.width(200.dp),
         valueRange = 0f..100f,
         value = value,
-        steps = 5,
+        steps = 99,
+        tickSteps = 4,
         showTickMark = true,
-        snap = false,
         onValueChange = setValue,
     )
 }
@@ -143,5 +145,17 @@ private fun BasicSliderSample(state: SliderState) {
         thumb = {
             SliderDefaults.Thumb(state)
         }
+    )
+}
+
+@Sample
+@Composable
+private fun VerticalSliderSample() {
+    val state = remember { SliderState(value = 50f, steps = 9, valueRange = 0f..100f) }
+    Slider(
+        state = state,
+        modifier = Modifier.height(200.dp),
+        orientation = Orientation.Vertical,
+        tickSteps = 4
     )
 }

@@ -8,9 +8,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalDragOrCancellation
+import androidx.compose.foundation.gestures.awaitVerticalDragOrCancellation
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
@@ -22,16 +24,20 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -39,15 +45,24 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.window.PopupProperties
@@ -75,6 +90,8 @@ import kotlin.math.roundToInt
  * @param steps The number of discrete steps between the start and end of the value range.
  *              If 0, the slider is continuous.
  * @param snap Whether the slider should snap to the nearest step value. Defaults to true if steps > 0.
+ * @param orientation Vertical sliders increase from bottom to top.
+ * @param tickSteps Number of interior marks, independent of snapping. Enable [showTickMark] to draw them.
  * @param showTickMark Whether to display tick marks along the rail. Defaults to true if steps > 0.
  * @param onValueChangeFinished Called when the user finishes interacting with the slider.
  *                              It will receive the value of the slider when interaction ended.
@@ -95,30 +112,18 @@ fun Slider(
     onValueChangeFinished: ((Float) -> Unit)? = null,
     tooltipContent: @Composable (SliderState) -> Unit = { SliderDefaults.Tooltip(it, snap = snap) },
     interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
+    orientation: Orientation = Orientation.Horizontal,
+    tickSteps: Int = steps,
 ) {
-    BasicSlider(
-        value = value,
-        onValueChange = onValueChange,
+    Slider(
+        state = rememberSliderState(value, steps, snap, valueRange, onValueChange, onValueChangeFinished),
         modifier = modifier,
         enabled = enabled,
-        valueRange = valueRange,
-        steps = steps,
-        snap = snap,
-        onValueChangeFinished = onValueChangeFinished,
+        showTickMark = showTickMark,
+        tooltipContent = tooltipContent,
         interactionSource = interactionSource,
-        rail = { state ->
-            SliderDefaults.Rail(
-                state = state,
-                enabled = enabled,
-                showTick = showTickMark
-            )
-        },
-        track = { state ->
-            SliderDefaults.Track(state, enabled = enabled)
-        },
-        thumb = { state ->
-            SliderDefaults.Thumb(state, enabled = enabled, label = tooltipContent)
-        }
+        orientation = orientation,
+        tickSteps = tickSteps
     )
 }
 
@@ -128,6 +133,8 @@ fun Slider(
  * @param state The state of the slider, including the current value, steps, snap behavior, and value range.
  * @param modifier Modifier to be applied to the slider.
  * @param enabled Whether the slider is enabled or disabled.
+ * @param orientation Vertical sliders increase from bottom to top.
+ * @param tickSteps Number of interior marks, independent of snapping. Enable [showTickMark] to draw them.
  * @param showTickMark Whether to show tick marks along the slider rail. Defaults to true if steps are greater than 0.
  * @param tooltipContent A composable function that defines the content of the tooltip that appears when dragging the thumb.
  * It receives the current [SliderState] as a parameter. Defaults to a basic tooltip showing the current value.
@@ -141,8 +148,11 @@ fun Slider(
     showTickMark: Boolean = state.steps != 0,
     tooltipContent: @Composable (SliderState) -> Unit = { SliderDefaults.Tooltip(it, snap = state.snap) },
     interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
+    orientation: Orientation = Orientation.Horizontal,
+    tickSteps: Int = state.steps,
 ) {
-    BasicSlider(
+    SliderImpl(
+        orientation = orientation,
         state = state,
         modifier = modifier,
         enabled = enabled,
@@ -151,7 +161,8 @@ fun Slider(
             SliderDefaults.Rail(
                 state = state,
                 enabled = enabled,
-                showTick = showTickMark
+                showTick = showTickMark,
+                tickSteps = tickSteps
             )
         },
         track = { state ->
@@ -198,15 +209,9 @@ fun BasicSlider(
     track: @Composable (SliderState) -> Unit,
     thumb: @Composable (SliderState) -> Unit,
 ) {
-    val state =
-        remember(steps, valueRange, snap) { SliderState(value, steps, snap, onValueChangeFinished, valueRange) }
-    state.value = value
-    state.onValueChangeFinished = onValueChangeFinished
-    state.onValueChange = onValueChange
-
     SliderImpl(
         modifier = modifier,
-        state = state,
+        state = rememberSliderState(value, steps, snap, valueRange, onValueChange, onValueChangeFinished),
         enabled = enabled,
         interactionSource = interactionSource,
         rail = rail,
@@ -255,7 +260,27 @@ fun BasicSlider(
 }
 
 @Composable
+private fun rememberSliderState(
+    value: Float,
+    steps: Int,
+    snap: Boolean,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: ((Float) -> Unit)?
+): SliderState {
+    val state = remember(steps, valueRange, snap) { SliderState(value, steps, snap, valueRange = valueRange) }
+    state.value = value
+    state.onValueChangeFinished = onValueChangeFinished
+    state.onValueChange = onValueChange
+    return state
+}
+
+private val LocalVerticalSlider = staticCompositionLocalOf { false }
+private val LocalSliderKeyboardFocus = compositionLocalOf { false }
+
+@Composable
 private fun SliderImpl(
+    orientation: Orientation = Orientation.Horizontal,
     state: SliderState,
     modifier: Modifier = Modifier,
     enabled: Boolean,
@@ -264,46 +289,65 @@ private fun SliderImpl(
     track: @Composable (SliderState) -> Unit,
     thumb: @Composable (SliderState) -> Unit,
 ) {
-    var widthPx by remember { mutableStateOf(0) }
-    val density by rememberUpdatedState(LocalDensity.current)
-
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val vertical = orientation == Orientation.Vertical
+    val rtl = !vertical && LocalLayoutDirection.current == LayoutDirection.Rtl
+    val focus = rememberKeyboardFocus()
     val focusRequester = remember { FocusRequester() }
 
     Box(
         content = {
-            rail(state)
-            track(state)
-            thumb(state)
+            CompositionLocalProvider(
+                LocalVerticalSlider provides vertical,
+                LocalSliderKeyboardFocus provides focus.visible
+            ) {
+                rail(state)
+                track(state)
+                thumb(state)
+            }
         },
         contentAlignment = Alignment.CenterStart,
         propagateMinConstraints = true,
         modifier = modifier
-            .height(32.dp)
-            .defaultMinSize(minWidth = 120.dp)
+            .then(
+                if (vertical) Modifier.width(32.dp).defaultMinSize(minHeight = 120.dp)
+                else Modifier.height(32.dp).defaultMinSize(minWidth = 120.dp)
+            )
             .layout { measurable, constraints ->
-                if (constraints.hasFixedWidth) {
-                    val placeable = measurable.measure(constraints)
-                    widthPx = placeable.width
-                    layout(placeable.width, placeable.height) {
-                        placeable.place(0, 0)
-                    }
-                } else {
-                    val placeable =
-                        measurable.measure(constraints.copy(maxWidth = constraints.minWidth))
-                    widthPx = placeable.width
-                    layout(placeable.width, placeable.height) {
-                        placeable.place(0, 0)
-                    }
-                }
+                val placeable = measurable.measure(
+                    if (vertical) constraints.copy(maxHeight = constraints.minHeight)
+                    else constraints.copy(maxWidth = constraints.minWidth)
+                )
+                layout(placeable.width, placeable.height) { placeable.place(0, 0) }
             }
-            // .semantics {  } // TODO: Slider semantics
+            .semantics {
+                progressBarRangeInfo = ProgressBarRangeInfo(
+                    state.value, state.valueRange, if (state.snap) state.steps else 0
+                )
+                if (!enabled) disabled()
+                else setProgress { state.commitValue(it) }
+            }
+            .keyboardFocusOutline(focus)
+            .onKeyEvent { event ->
+                if (!enabled || state.isDragging) return@onKeyEvent false
+                val range = state.valueRange
+                val target = when (event.key) {
+                    Key.MoveHome -> range.start
+                    Key.MoveEnd -> range.endInclusive
+                    Key.DirectionRight -> state.increment(!rtl)
+                    Key.DirectionLeft -> state.increment(rtl)
+                    Key.DirectionUp -> state.increment(true)
+                    Key.DirectionDown -> state.increment(false)
+                    else -> return@onKeyEvent false
+                }
+                if (event.type == KeyEventType.KeyDown) state.commitValue(target)
+                true
+            }
             .focusRequester(focusRequester)
             .focusable(
                 enabled = enabled,
                 interactionSource = interactionSource
             )
-            .pointerInput(enabled, state, interactionSource, rtl) {
+            .pointerInput(enabled, state, interactionSource, rtl, vertical) {
                 if (enabled) awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
@@ -315,18 +359,27 @@ private fun SliderImpl(
 
                     var released = false
                     try {
-                        val position = down.position
-                        state.startDragging(
-                            if (rtl) position.copy(x = widthPx - position.x) else position,
-                            widthPx, density
-                        )
+                        val length = if (vertical) size.height else size.width
+                        val position = when {
+                            vertical -> Offset(length - down.position.y, down.position.x)
+                            rtl -> down.position.copy(x = length - down.position.x)
+                            else -> down.position
+                        }
+                        state.startDragging(position, length, this@pointerInput)
                         var change: PointerInputChange = down
                         while (change.pressed) {
-                            change = awaitHorizontalDragOrCancellation(change.id) ?: break
+                            val next = if (vertical) awaitVerticalDragOrCancellation(change.id)
+                            else awaitHorizontalDragOrCancellation(change.id)
+                            change = next ?: break
                             val delta = change.positionChange()
                             change.consume()
-                            if (delta.x != 0f) {
-                                state.updateDelta(if (rtl) -delta else delta, widthPx, density)
+                            val distance = when {
+                                vertical -> -delta.y
+                                rtl -> -delta.x
+                                else -> delta.x
+                            }
+                            if (distance != 0f) {
+                                state.updateDelta(Offset(distance, 0f), length, this@pointerInput)
                             }
                         }
                         released = !change.pressed
@@ -393,7 +446,7 @@ class SliderState(
         private set
 
     /**
-     * The raw offset of the slider thumb, relative to the start of the slider track.
+     * Logical pointer position. The x component measures distance from the minimum along either axis.
      * This offset is used to accumulate the delta during dragging, it's not converted to user space yet.
      * Relating to component size, for accumulating offset delta
      */
@@ -407,6 +460,23 @@ class SliderState(
      */
     var rawFraction by mutableStateOf(valueToFraction(valueState, valueRange))
         private set
+
+    internal fun increment(increase: Boolean): Float {
+        val intervals = if (snap && steps > 0) steps + 1 else 100
+        val delta = (valueRange.endInclusive - valueRange.start) / intervals
+        return if (increase) value + delta else value - delta
+    }
+
+    internal fun commitValue(requested: Float): Boolean {
+        if (!requested.isFinite() || isDragging) return false
+        val bounded = requested.coerceIn(valueRange)
+        val next = if (snap && steps > 0) snapToNearestTickValue(bounded) else bounded
+        if (value == next) return false
+        value = next
+        onValueChange?.invoke(next)
+        onValueChangeFinished?.invoke(next)
+        return true
+    }
 
     internal fun startDragging(downOffset: Offset, width: Int, density: Density) {
         isDragging = true
@@ -428,10 +498,14 @@ class SliderState(
     private fun updateValue(width: Int, density: Density) {
         // Accumulate pointer motion independently of the snapped thumb.
         val fraction = offsetToFraction(rawOffset, width, density)
-        rawFraction = if (snap && steps > 0) {
-            stepFractions[(fraction * stepFractions.lastIndex).roundToInt()]
-        } else fraction
-        val next = lerp(valueRange.start, valueRange.endInclusive, rawFraction)
+        val next = if (snap && steps > 0) {
+            val index = (fraction * stepFractions.lastIndex).roundToInt()
+            rawFraction = stepFractions[index]
+            stepValue(index)
+        } else {
+            rawFraction = fraction
+            lerp(valueRange.start, valueRange.endInclusive, fraction)
+        }
         if (next != value) {
             value = next
             onValueChange?.invoke(value)
@@ -446,15 +520,17 @@ class SliderState(
 
     internal fun snapToNearestTickValue(value: Float): Float {
         val index = (valueToFraction(value, valueRange) * stepFractions.lastIndex).roundToInt()
-        return lerp(valueRange.start, valueRange.endInclusive, stepFractions[index])
+        return stepValue(index)
+    }
+
+    private fun stepValue(index: Int): Float {
+        // Compute the value from the index before rounding to Float (e.g. 29 of 100).
+        val start = valueRange.start.toDouble()
+        return (start + (valueRange.endInclusive - start) * index / stepFractions.lastIndex).toFloat()
     }
 
     /**
      * Calculates the nearest value to the current [value] from the predefined step fractions.
-     *
-     * This function iterates through the [stepFractions], linearly interpolates the values within
-     * the [valueRange] based on these fractions, and then determines which of these interpolated
-     * values is closest to the current [value].
      *
      * @return The nearest value to the current [value] based on the defined step fractions.
      */
@@ -462,6 +538,7 @@ class SliderState(
 }
 
 private fun getStepFractions(steps: Int): FloatArray {
+    require(steps >= 0) { "steps must be non-negative" }
     return FloatArray(steps + 2) {
         it.toFloat() / (steps + 1)
     }
@@ -511,42 +588,29 @@ object SliderDefaults {
         disabledColor: Color = FluentTheme.colors.fillAccent.disabled,
         shape: Shape = CircleShape
     ) {
+        val vertical = LocalVerticalSlider.current
         Spacer(
             modifier = modifier
                 .layout { measurable, constraints ->
-                    val placeable = if (constraints.hasBoundedWidth) {
-                        val maxWidth =
-                            (ThumbRadius.toPx() + (state.rawFraction * (constraints.maxWidth - ThumbSize.toPx())))
-                                .roundToInt()
-                                .coerceIn(0, constraints.maxWidth)
-                        val newConstraints = constraints.copy(
-                            minWidth = maxWidth,
-                            maxWidth = maxWidth
-                        )
-                        measurable.measure(newConstraints)
-                    } else {
-                        measurable.measure(constraints)
-                    }
-                    val width = maxOf(constraints.maxWidth, placeable.width)
-                    val height = maxOf(constraints.maxHeight, placeable.height)
+                    val width = constraints.maxWidth
+                    val height = constraints.maxHeight
+                    val length = if (vertical) height else width
+                    val filled = fractionToOffset(state.rawFraction, length, this).roundToInt().coerceIn(0, length)
+                    val placeable = measurable.measure(
+                        if (vertical) Constraints.fixed(width, filled) else Constraints.fixed(filled, height)
+                    )
                     layout(width, height) {
-                        val offset = Alignment.CenterStart.align(
-                            size = IntSize(placeable.width, placeable.height),
-                            space = IntSize(width, height),
-                            layoutDirection = layoutDirection
-                        )
-                        placeable.place(offset)
+                        placeable.placeRelative(0, if (vertical) height - filled else 0)
                     }
                 }
-                .requiredHeight(4.dp)
+                .then(if (vertical) Modifier.requiredWidth(4.dp) else Modifier.requiredHeight(4.dp))
                 .background(if (enabled) color else disabledColor, shape)
         )
     }
 
     private val TickThickness = 1.dp
     private val TickHeight = 4.dp
-    private val TickY = 22.dp
-    private val TopTickY = 6.dp
+    private val TickGap = 6.dp
 
     /**
      * The rail of the slider, can be use alone, normally include tick mark on top of it.
@@ -555,6 +619,7 @@ object SliderDefaults {
      * @param modifier the [Modifier] to be applied to this rail.
      * @param enabled controls the enabled state of the slider. When `false`, this rail will
      * be appear disabled, it won't respond to user input.
+     * @param tickSteps Number of interior marks to draw, independent of the snap intervals.
      * @param showTick if true will show tick mark, default true when [SliderState.steps] > 0.
      * @param showTopTick if true will show tick mark on the top, default true.
      * @param color the color of this rail, default `controlStrong.default`.
@@ -575,13 +640,15 @@ object SliderDefaults {
             1.dp, if (FluentTheme.colors.darkMode) FluentTheme.colors.stroke.controlStrong.default
             else FluentTheme.colors.controlStrong.default
         ),
-        shape: Shape = CircleShape
+        shape: Shape = CircleShape,
+        tickSteps: Int = state.steps
     ) {
+        val vertical = LocalVerticalSlider.current
         Box(modifier, propagateMinConstraints = true) {
             val color = if (enabled) color else disabledColor
 
             Layer(
-                modifier = Modifier.requiredHeight(4.dp),
+                modifier = if (vertical) Modifier.requiredWidth(4.dp) else Modifier.requiredHeight(4.dp),
                 shape = shape,
                 color = color,
                 border = border,
@@ -589,11 +656,12 @@ object SliderDefaults {
                 content = {}
             )
 
-            if (showTick && state.steps > 0) Tick(
+            if (showTick && tickSteps > 0) Tick(
                 modifier = Modifier.matchParentSize(),
                 color = color,
                 state = state,
-                showTopTick = showTopTick
+                showTopTick = showTopTick,
+                tickSteps = tickSteps
             )
         }
     }
@@ -604,37 +672,30 @@ object SliderDefaults {
      * @param modifier The modifier to be applied to the tick marks.
      * @param color The color of the tick marks.
      * @param state The [SliderState] that holds the state of the slider.
+     * @param tickSteps Number of interior marks to draw.
      * @param showTopTick Whether to show the ticks on the top side of the rail.
      */
     @Composable
-    fun Tick(modifier: Modifier, color: Color, state: SliderState, showTopTick: Boolean) {
+    fun Tick(
+        modifier: Modifier,
+        color: Color,
+        state: SliderState,
+        showTopTick: Boolean,
+        tickSteps: Int = state.steps
+    ) {
+        val vertical = LocalVerticalSlider.current
         Canvas(modifier) {
-            // Start at center of the Thumb
-            val scaledWidth =
-                size.width - ThumbSize.toPx() // We don't need the start and end half Thumb
-            val startX = ThumbSize.toPx() / 2
-            val tickY = TickY.toPx()
-            val topTickY = TopTickY.toPx()
-            val tickThickness = TickThickness.toPx()
-            val tickHeight = TickHeight.toPx()
-
-            for (stepFraction in state.stepFractions) {
-                val x = scaledWidth * stepFraction + startX
-                drawLine(
-                    color = color,
-                    start = Offset(x = x, y = tickY),
-                    end = Offset(x = x, y = tickY + tickHeight),
-                    strokeWidth = tickThickness
-                )
-
-                if (showTopTick) {
-                    drawLine(
-                        color = color,
-                        start = Offset(x = x, y = topTickY),
-                        end = Offset(x = x, y = topTickY + tickHeight),
-                        strokeWidth = tickThickness
-                    )
-                }
+            val length = if (vertical) size.height else size.width
+            val center = (if (vertical) size.width else size.height) / 2f
+            val gap = TickGap.toPx()
+            val height = TickHeight.toPx()
+            for (i in 0..(tickSteps + 1)) {
+                val fraction = i.toFloat() / (tickSteps + 1)
+                val pos = ThumbRadius.toPx() + (length - ThumbSize.toPx()) * fraction
+                fun point(distance: Float) = if (vertical) Offset(center + distance, length - pos)
+                    else Offset(pos, center + distance)
+                drawLine(color, point(gap), point(gap + height), TickThickness.toPx())
+                if (showTopTick) drawLine(color, point(-gap), point(-gap - height), TickThickness.toPx())
             }
         }
     }
@@ -676,24 +737,25 @@ object SliderDefaults {
         val hovered by interactionSource.collectIsHoveredAsState()
         val pressed by interactionSource.collectIsPressedAsState()
 
+        val vertical = LocalVerticalSlider.current
+        val keyboardFocus = LocalSliderKeyboardFocus.current
         FlyoutAnchorScope {
             Layer(
                 modifier = modifier
                     .flyoutAnchor()
                     .layout { measurable, constraints ->
-                        val placeable = measurable.measure(constraints.copy(minWidth = 0))
-                        val width = maxOf(constraints.maxWidth, placeable.width)
-                        val height = maxOf(constraints.maxHeight, placeable.height)
+                        val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                        val width = constraints.maxWidth
+                        val height = constraints.maxHeight
+                        val length = if (vertical) height else width
+                        val density = this
                         layout(width, height) {
-                            val offset = Alignment.CenterStart.align(
-                                size = IntSize(placeable.width, placeable.height),
-                                space = IntSize(width, height),
-                                layoutDirection = layoutDirection
-                            )
+                            val center = fractionToOffset(state.rawFraction, length, density)
+                            val x = if (vertical) width / 2f else center
+                            val y = if (vertical) height - center else height / 2f
                             placeable.placeRelative(
-                                x = (fractionToOffset(state.rawFraction, width, this@layout) -
-                                    placeable.width / 2f).roundToInt(),
-                                y = offset.y
+                                (x - placeable.width / 2f).roundToInt(),
+                                (y - placeable.height / 2f).roundToInt()
                             )
                         }
                     }
@@ -728,10 +790,13 @@ object SliderDefaults {
                         )
                     )
                 }
-                if (state.isDragging) {
+                if (enabled && (state.isDragging || keyboardFocus)) {
                     Popup(
                         properties = PopupProperties(focusable = false),
-                        popupPositionProvider = rememberTooltipPositionProvider(state = null),
+                        popupPositionProvider = rememberTooltipPositionProvider(
+                            state = null,
+                            placement = if (vertical) TooltipPlacement.Start else TooltipPlacement.Top
+                        ),
                         content = {
                             TooltipBoxDefaults.Tooltip(
                                 visibleState = remember { MutableTransitionState(true) },
@@ -754,10 +819,8 @@ object SliderDefaults {
      */
     @Composable
     fun Tooltip(state: SliderState, snap: Boolean = state.snap) {
-        Text(
-            if (snap) state.snapToNearestTickValue(state.value).toString()
-            else state.value.toString()
-        )
+        val value = if (snap && state.steps > 0) state.nearestValue() else state.value
+        Text(value.toString().removeSuffix(".0"))
     }
 }
 
