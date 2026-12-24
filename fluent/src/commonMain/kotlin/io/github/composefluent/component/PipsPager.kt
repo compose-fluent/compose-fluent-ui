@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -358,21 +359,26 @@ private fun PipsPager(
         }
     }
     if (selectedIndex in 0 until count && viewportSize > 0) {
-        // Only a new target or size should restart positioning, never changing item offsets.
-        LaunchedEffect(listState, selectedIndex, count, viewportSize, itemSize) {
+        // Appending pages only moves the target while the selection is near the end.
+        // Restarting on every count change can cancel every frame of a long jump.
+        val centerOffset = ((viewportSize - itemSize) / 2f).roundToInt()
+        val itemStart = selectedIndex.toLong() * itemSize
+        val maxScroll = (count.toLong() * itemSize - viewportSize).coerceAtLeast(0L)
+        val targetScroll = (itemStart - centerOffset).coerceIn(0L, maxScroll)
+        LaunchedEffect(listState, selectedIndex, targetScroll, viewportSize, itemSize) {
+            // Let the lazy list apply a changed count (including clamping after removal)
+            // before computing a relative movement from the selected item's offset.
+            if (listState.layoutInfo.totalItemsCount != count) withFrameNanos { }
             val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == selectedIndex }
-            val centerOffset = ((viewportSize - itemSize) / 2f).roundToInt()
-            val needsScroll = item == null ||
-                (item.offset > centerOffset && listState.canScrollForward) ||
-                (item.offset < centerOffset && listState.canScrollBackward)
+            val targetOffset = (itemStart - targetScroll).toInt()
             if (!positioned) {
-                if (needsScroll) listState.scrollToItem(selectedIndex, scrollOffset = -centerOffset)
+                if (item?.offset != targetOffset) listState.scrollToItem(selectedIndex, scrollOffset = -targetOffset)
                 positioned = true
             } else if (item == null) {
-                listState.animateScrollToItem(selectedIndex, scrollOffset = -centerOffset)
-            } else if (needsScroll) {
+                listState.animateScrollToItem(selectedIndex, scrollOffset = -targetOffset)
+            } else if (item.offset != targetOffset) {
                 listState.animateScrollBy(
-                    (item.offset - centerOffset).toFloat(), FlipViewDefaults.scrollAnimationSpec()
+                    (item.offset - targetOffset).toFloat(), FlipViewDefaults.scrollAnimationSpec()
                 )
             }
         }

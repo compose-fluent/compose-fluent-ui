@@ -152,6 +152,71 @@ class PopupPerformanceTest {
     }
 
     @Test
+    fun defaultComboTypeDoesNotFetchItemsForLazyLayoutMetadata() {
+        val selected = 50_000
+        var defaultReads = 0
+        for (customType in listOf(false, true)) withScene { scene, recomposer ->
+            var reads = 0
+            var typeQueries = 0
+            val items = object : AbstractList<Int>() {
+                override val size = 100_000
+                override fun get(index: Int): Int {
+                    reads++
+                    return index + 1
+                }
+            }
+            val seen = mutableSetOf<Int>()
+            val row: @Composable (Int, Int) -> Unit = { index, value ->
+                assertEquals(index + 1, value)
+                seen += index
+                Box(Modifier.size(30.dp, 18.dp))
+            }
+            scene.setContent {
+                val base = LocalWindowInfo.current
+                val window = object : WindowInfo by base { override val containerSize = IntSize(300, 300) }
+                CompositionLocalProvider(LocalWindowInfo provides window) {
+                    val modifier = Modifier.offset(y = 134.dp).width(160.dp)
+                    if (customType) {
+                        LazyComboBox(
+                            items, selected, { _, _ -> }, modifier,
+                            contentType = { index, value ->
+                                assertEquals(index + 1, value)
+                                typeQueries++
+                                null
+                            },
+                            content = row
+                        )
+                    } else {
+                        LazyComboBox(items, selected, { _, _ -> }, modifier, content = row)
+                    }
+                }
+            }
+            var frame = 0L
+            fun settle() = repeat(20) {
+                recomposer.performFrame(++frame * 16_000_000L)
+                scene.measureAndLayout()
+            }
+            settle()
+            reads = 0
+            seen.clear()
+            val point = Offset(32f, 150f)
+            scene.sendPointerEvent(PointerEventType.Move, point)
+            scene.sendPointerEvent(PointerEventType.Press, point, button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Release, point, button = PointerButton.Primary)
+            settle()
+            assertTrue(selected in seen && seen.size in 2..20)
+            if (customType) {
+                assertTrue(typeQueries > 0)
+                // Both paths return a null type. Only an explicit factory needs
+                // the item for each metadata request in addition to row reads.
+                assertEquals(defaultReads + typeQueries, reads)
+            } else {
+                defaultReads = reads
+            }
+        }
+    }
+
+    @Test
     fun clampedLazyPopupWithoutSelectionKeepsFirstRow() = withScene { scene, recomposer ->
         val items = List(500) { it }
         val seen = mutableSetOf<Int>()

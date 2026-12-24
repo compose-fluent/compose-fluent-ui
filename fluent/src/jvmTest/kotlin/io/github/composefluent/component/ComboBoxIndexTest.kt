@@ -2,8 +2,10 @@ package io.github.composefluent.component
 
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.InternalComposeUiApi
+import java.util.LinkedList
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
@@ -13,6 +15,121 @@ import kotlinx.coroutines.CoroutineDispatcher
 
 @OptIn(InternalComposeUiApi::class)
 class ComboBoxIndexTest {
+    @Test
+    fun sequentialSearchSeeksOncePerContiguousGapAndStopsAtTheFirstHit() {
+        val dispatcher = MatchDispatcher()
+        withScene(dispatcher) { scene, recomposer ->
+            val items = object : LinkedList<Int>(List(4097) { it }) {
+                val starts = mutableListOf<Int>()
+                override fun listIterator(index: Int): MutableListIterator<Int> {
+                    starts.add(index)
+                    return super.listIterator(index)
+                }
+            }
+            val query = mutableStateOf("0")
+            val prefix = mutableStateOf("")
+            var reads = 0
+            var match: Int? = null
+            val label: (Int, Int) -> String = { index, value ->
+                assertEquals(index, value)
+                reads++
+                if (value in 512..767 || value in 1024..1535) prefix.value + value else value.toString()
+            }
+            scene.setContent { match = rememberLazyComboBoxMatch(items, label, query.value) }
+            var frame = 0L
+            fun checkSearch(expected: Int?, expectedReads: Int, vararg starts: Int) {
+                repeat(6) {
+                    recomposer.performFrame(++frame * 16_000_000L)
+                    scene.measureAndLayout()
+                    dispatcher.flush { job ->
+                        val before = reads
+                        job.run()
+                        assertTrue(reads - before <= 256)
+                    }
+                }
+                assertEquals(expected, match)
+                assertEquals(expectedReads, reads)
+                assertEquals(starts.toList(), items.starts)
+                reads = 0
+                items.starts.clear()
+            }
+            checkSearch(0, 1, 0)
+            query.value = "missing"
+            checkSearch(null, items.size - 1, 1)
+            prefix.value = "v"
+            checkSearch(null, 768, 512, 1024)
+            query.value = "v1535"
+            checkSearch(1535, 0)
+            query.value = "4096"
+            checkSearch(4096, 0)
+        }
+    }
+
+    @Test
+    fun iteratorBackedByAnObservableListTracksEachBatch() {
+        val dispatcher = MatchDispatcher()
+        withScene(dispatcher) { scene, recomposer ->
+            val source = mutableStateOf(List(1025) { it })
+            val items = object : AbstractList<Int>() {
+                override val size = 1025
+                override fun get(index: Int) = source.value[index]
+                override fun listIterator(index: Int) = source.value.listIterator(index)
+            }
+            var match: Int? = null
+            val label: (Int, Int) -> String = { _, value -> value.toString() }
+            scene.setContent { match = rememberLazyComboBoxMatch(items, label, "768") }
+            var frame = 0L
+            fun settle() = repeat(6) {
+                recomposer.performFrame(++frame * 16_000_000L)
+                scene.measureAndLayout()
+                dispatcher.flush()
+            }
+            settle()
+            assertEquals(768, match)
+            source.value = List(items.size) { it - 1 }
+            settle()
+            assertEquals(769, match)
+        }
+    }
+
+    @Test
+    fun sameSizeStructuralEditBetweenBatchesDiscardsTheOldCursor() {
+        for (reversed in listOf(false, true)) {
+            val source = List(1025) { it }
+            val items: MutableList<Int> = if (reversed) {
+                source.asReversed().toMutableStateList().asReversed()
+            } else LinkedList(source)
+            var reads = 0
+            var edited = false
+            val published = mutableListOf<Int>()
+            val label: (Int, Int) -> String = { _, value -> reads++; value.toString() }
+            // Intercept the dispatch of the continuation itself. The first
+            // batch may run before the first queued job is drained.
+            val dispatcher = MatchDispatcher {
+                if (!edited && reads == 256) {
+                    edited = true
+                    items.add(items.removeAt(0))
+                    Snapshot.sendApplyNotifications()
+                }
+            }
+            withScene(dispatcher) { scene, recomposer ->
+                val query = mutableStateOf<String?>(null)
+                scene.setContent {
+                    val result = rememberLazyComboBoxMatch(items, label, query.value)
+                    SideEffect { if (result != null) published.add(result) }
+                }
+                repeat(10) { frame ->
+                    if (frame == 2) query.value = "256"
+                    recomposer.performFrame((frame + 1) * 16_000_000L)
+                    scene.measureAndLayout()
+                    dispatcher.flush()
+                }
+                assertTrue(edited, "reversed=$reversed, reads=$reads, published=$published")
+                assertEquals(listOf(255), published.distinct(), "reversed=$reversed")
+            }
+        }
+    }
+
     @Test
     fun staleLabelsUseTheSameBatchesAsColdLabelsAndStopAtFirstMatch() {
         val dispatcher = MatchDispatcher()
@@ -117,11 +234,12 @@ class ComboBoxIndexTest {
         }
     }
 
-    private class MatchDispatcher : CoroutineDispatcher() {
+    private class MatchDispatcher(private val onDispatch: () -> Unit = {}) : CoroutineDispatcher() {
         private val jobs = ConcurrentLinkedQueue<Runnable>()
 
         override fun dispatch(context: CoroutineContext, block: Runnable) {
             jobs.add(block)
+            onDispatch()
         }
 
         fun flush(run: (Runnable) -> Unit = { it.run() }) {

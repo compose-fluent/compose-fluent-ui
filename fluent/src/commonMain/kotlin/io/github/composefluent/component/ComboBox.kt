@@ -45,6 +45,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.snapshots.SnapshotStateObserver
 import androidx.compose.runtime.withFrameNanos
@@ -272,7 +273,7 @@ fun <T> ComboBox(
         colorScheme = colorScheme,
         lazyPopup = items.size > EagerPopupItemLimit,
         key = null,
-        contentType = { _, _ -> null },
+        contentType = DefaultComboBoxContentType,
         content = content
     )
 }
@@ -800,7 +801,7 @@ fun <T> LazyComboBox(
     interaction: MutableInteractionSource? = null,
     colorScheme: VisualStateScheme<ComboBoxColors> = ComboBoxDefaults.colors(),
     key: ((index: Int, item: T) -> Any)? = null,
-    contentType: (index: Int, item: T) -> Any? = { _, _ -> null },
+    contentType: (index: Int, item: T) -> Any? = DefaultComboBoxContentType,
     content: @Composable (index: Int, item: T) -> Unit
 ) {
     ComboBoxImpl(
@@ -990,6 +991,10 @@ internal fun <T> LazyComboBoxPopup(
     }
 }
 
+// LazyColumn may ask for a row's type repeatedly before composing it. With the
+// default type those queries should not fetch a virtual or sequential list item.
+private val DefaultComboBoxContentType: (Int, Any?) -> Any? = { _, _ -> null }
+
 @Composable
 private fun <T> LazyComboBoxItems(
     items: List<T>,
@@ -1011,7 +1016,11 @@ private fun <T> LazyComboBoxItems(
         items(
             count = items.size,
             key = key?.let { itemKey -> { index -> itemKey(index, items[index]) } },
-            contentType = { index -> contentType(index, items[index]) }
+            contentType = if (contentType === DefaultComboBoxContentType) {
+                { _ -> null }
+            } else {
+                { index -> contentType(index, items[index]) }
+            }
         ) { index ->
             val item = items[index]
             val itemContent: @Composable () -> Unit = {
@@ -1405,12 +1414,19 @@ private fun <T> labelBlock(
     val available = minOf(length, items.size - start)
     if (available <= 0) return emptyMap()
     val iterator = items.listIterator(start)
-    return buildMap(available) {
-        repeat(available) { offset ->
-            val index = start + offset
-            val label = itemText(index, iterator.next())
-            if (label !in this) put(label, index)
-        }
+    return buildLabelBlock(start, available, itemText) { iterator.next() }
+}
+
+private inline fun <T> buildLabelBlock(
+    start: Int,
+    length: Int,
+    itemText: (Int, T) -> String,
+    next: () -> T
+): Map<String, Int> = buildMap(length) {
+    repeat(length) { offset ->
+        val index = start + offset
+        val label = itemText(index, next())
+        if (label !in this) put(label, index)
     }
 }
 
@@ -1469,7 +1485,7 @@ fun <T> LazyEditableComboBox(
     matchDebounceMillis: Long = 1_200L,
     itemIndex: (suspend (text: String) -> Int?)? = null,
     key: ((index: Int, item: T) -> Any)? = null,
-    contentType: (index: Int, item: T) -> Any? = { _, _ -> null },
+    contentType: (index: Int, item: T) -> Any? = DefaultComboBoxContentType,
     content: @Composable (index: Int, item: T) -> Unit
 ) {
     require(matchDebounceMillis >= 0) { "matchDebounceMillis must not be negative." }
@@ -1605,6 +1621,10 @@ private class LazyLabelIndex<T>(
     }
 
     suspend fun search(text: String, fromBlock: Int, expectedRevision: Any) {
+        // Repeated listIterator(start) seeks on a linked list make a miss quadratic.
+        // Share the cursor only across consecutive misses within this search.
+        var cursor: ListIterator<T>? = null
+        var reusable = items !is RandomAccess
         for (i in fromBlock until size) {
             if (revision !== expectedRevision) return
             if (i == blocks.size) blocks.add(Block())
@@ -1614,9 +1634,36 @@ private class LazyLabelIndex<T>(
                 val from = start(i)
                 val until = if (i == size - 1) count else start(i + 1)
                 observer.observeReads(block, invalidate) {
-                    block.labels = labelBlock(items, itemText, from, until - from)
+                    // Observe live views in every batch, even when reusing a cursor.
+                    if (items.size != count) return@observeReads
+                    val previous = cursor
+                    // A live view may read its backing snapshot only when opening
+                    // the iterator. In that case every block needs its own read.
+                    val iterator = previous ?: if (reusable) {
+                        Snapshot.observe(readObserver = { reusable = false }) { items.listIterator(from) }
+                    } else items.listIterator(from)
+                    if (reusable) cursor = iterator
+                    block.labels = buildLabelBlock(from, until - from, itemText) {
+                        try {
+                            iterator.next()
+                        } catch (e: ConcurrentModificationException) {
+                            // A structural edit between yields can preserve the size.
+                            if (previous == null) throw e
+                            return@observeReads
+                        }
+                    }
                 }
-            }
+                if (block.labels == null) {
+                    // Never publish a mix of the old and new contents. A size
+                    // change will create a new index on the next composition.
+                    if (items.size == count && revision === expectedRevision) {
+                        observer.clear()
+                        blocks.clear()
+                        revision = Any()
+                    }
+                    return
+                }
+            } else cursor = null
             if (text in checkNotNull(block.labels) || i == size - 1) break
             // Even if the last part of the first 256 labels was cached, an
             // earlier part may have been rebuilt in this same dispatch.
@@ -1749,7 +1796,7 @@ private fun <T> EditableComboBoxItems(
             items = items,
             selectedIndex = selectedIndex,
             key = null,
-            contentType = { _, _ -> null },
+            contentType = DefaultComboBoxContentType,
             onItemSelected = onItemSelected,
             content = content
         )
