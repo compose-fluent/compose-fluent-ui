@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -37,9 +38,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.component.ScrollbarDefaults
-import io.github.composefluent.component.ScrollbarPosition
+import io.github.composefluent.component.ScrollbarStyle
 import io.github.composefluent.component.Text
 import io.github.composefluent.component.scrollbar
 import io.github.composefluent.gallery.annotation.Component
@@ -148,12 +150,12 @@ private fun HorizontalScrollbarSample() {
 }
 
 @Sample
+@OptIn(ExperimentalFluentApi::class)
 @Composable
 private fun FourScrollbarSample() {
     val vertical = rememberScrollState()
     val horizontal = rememberScrollState()
-    val sidePadding = PaddingValues(vertical = ScrollbarDefaults.cornerPadding)
-    val rowPadding = PaddingValues(horizontal = ScrollbarDefaults.cornerPadding)
+    val corner = ScrollbarDefaults.cornerPadding
     val gradient = remember {
         Brush.linearGradient(
             listOf(
@@ -167,10 +169,21 @@ private fun FourScrollbarSample() {
         Column(
             modifier = Modifier
                 .size(360.dp, 180.dp)
-                .scrollbar(vertical, ScrollbarPosition.Left, padding = sidePadding)
-                .scrollbar(vertical, ScrollbarPosition.Right, padding = sidePadding)
-                .scrollbar(horizontal, ScrollbarPosition.Top, padding = rowPadding)
-                .scrollbar(horizontal, ScrollbarPosition.Bottom, padding = rowPadding)
+                .scrollbar(vertical, Orientation.Vertical, style = ScrollbarStyle {
+                    alignment(AbsoluteAlignment.Left)
+                    padding(vertical = corner)
+                })
+                .scrollbar(vertical, Orientation.Vertical, style = ScrollbarStyle {
+                    alignment(AbsoluteAlignment.Right)
+                    padding(vertical = corner)
+                })
+                .scrollbar(horizontal, Orientation.Horizontal, style = ScrollbarStyle {
+                    alignment(Alignment.Top)
+                    padding(horizontal = corner)
+                })
+                .scrollbar(horizontal, Orientation.Horizontal, style = ScrollbarStyle {
+                    padding(horizontal = corner)
+                })
                 .verticalScroll(vertical)
                 .horizontalScroll(horizontal)
                 .background(gradient),

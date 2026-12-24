@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalFoundationStyleApi::class, ExperimentalFluentApi::class)
+
 package io.github.composefluent.component
 
 import androidx.compose.animation.core.Animatable
@@ -18,6 +20,9 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.style.ExperimentalFoundationStyleApi
+import androidx.compose.foundation.style.StyleResolver
+import androidx.compose.foundation.style.styleResolver
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -30,12 +35,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.GraphicsContext
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -43,7 +44,6 @@ import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.PointerEvent
@@ -56,7 +56,6 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.node.requireDensity
-import androidx.compose.ui.node.requireGraphicsContext
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -71,20 +70,15 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.roundToIntSize
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.util.fastFirstOrNull
+import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.LocalContentAlpha
 import io.github.composefluent.LocalContentColor
 import io.github.composefluent.animation.FluentDuration
 import io.github.composefluent.animation.FluentEasing
-import io.github.composefluent.background.Material
-import io.github.composefluent.background.MaterialDefaults
-import io.github.composefluent.background.MaterialLayers
-import io.github.composefluent.background.materialNoise
-import io.github.composefluent.background.supportMaterial
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -94,33 +88,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-/**
- * The edge of a scrollbar overlay. [Start] and [End] follow the layout direction, while
- * [Left] and [Right] stay on their physical edges. [Top] and [Bottom] are horizontal.
- * Choosing an edge does not change the scroll direction or reverse the content.
- */
-enum class ScrollbarPosition(val orientation: Orientation) {
-    Start(Orientation.Vertical),
-    End(Orientation.Vertical),
-    Left(Orientation.Vertical),
-    Right(Orientation.Vertical),
-    Top(Orientation.Horizontal),
-    Bottom(Orientation.Horizontal);
-
-    internal fun isLeftOrTop(direction: LayoutDirection): Boolean = when (this) {
-        Start -> direction == LayoutDirection.Ltr
-        End -> direction == LayoutDirection.Rtl
-        Left, Top -> true
-        Right, Bottom -> false
-    }
-}
-
-private val Orientation.defaultScrollbarPosition: ScrollbarPosition
-    get() = when (this) {
-        Orientation.Vertical -> ScrollbarPosition.End
-        Orientation.Horizontal -> ScrollbarPosition.Bottom
-    }
 
 /**
  * Draws a Fluent scrollbar as an overlay along the selected edge of this modifier's content.
@@ -138,9 +105,7 @@ private val Orientation.defaultScrollbarPosition: ScrollbarPosition
  * the correct direction for a horizontal RTL layout.
  *
  * Apply this modifier to the scrollable container, typically before `verticalScroll` or
- * `horizontalScroll`, so the node observes the container's viewport. On supported platforms
- * the expanded track uses [MaterialDefaults.acrylicDefault] over content drawn after this
- * modifier in the chain. A custom track color overrides the material.
+ * `horizontalScroll`, so the node observes the container's viewport.
  *
  * @param state state supplied by the scrollable container, or `null` to hide and disable the
  *   scrollbar.
@@ -153,8 +118,6 @@ private val Orientation.defaultScrollbarPosition: ScrollbarPosition
  * @param onTrackPress callback invoked for a track or end-indicator press, or `null` to disable
  *   those interactions. The fraction is the next absolute target in `0f..1f`.
  * @param colors colors used to draw the thumb and the highlighted track.
- * @param padding insets for the overlay only. Use [ScrollbarDefaults.cornerPadding] on the
- *   ends that meet another scrollbar.
  */
 @Composable
 fun Modifier.scrollbar(
@@ -164,30 +127,31 @@ fun Modifier.scrollbar(
     onTrackPress: ((positionFraction: Float) -> Unit)? = null,
     colors: ScrollbarColors = ScrollbarDefaults.colors(),
     reverseLayout: Boolean = false,
-    padding: PaddingValues = PaddingValues(0.dp),
 ): Modifier = scrollbar(
     state = state,
-    position = orientation.defaultScrollbarPosition,
+    orientation = orientation,
     onThumbDrag = onThumbDrag,
     onTrackPress = onTrackPress,
     colors = colors,
     reverseLayout = reverseLayout,
-    padding = padding,
+    style = ScrollbarStyle,
 )
 
 /**
- * Draws a scrollbar for [ScrollIndicatorState] on [position]. The edge determines the scroll axis
- * and must match the scrollable container. [padding] only affects the overlay.
+ * Draws a scrollbar for [ScrollIndicatorState] with a Foundation-backed [style].
+ * Alignment and padding apply to the overlay and its hit target only. Use
+ * [ScrollbarDefaults.cornerPadding] on ends that meet another scrollbar.
  */
+@ExperimentalFluentApi
 @Composable
 fun Modifier.scrollbar(
     state: ScrollIndicatorState?,
-    position: ScrollbarPosition,
+    orientation: Orientation,
     onThumbDrag: ((positionFraction: Float) -> Unit)? = null,
     onTrackPress: ((positionFraction: Float) -> Unit)? = null,
     colors: ScrollbarColors = ScrollbarDefaults.colors(),
     reverseLayout: Boolean = false,
-    padding: PaddingValues = PaddingValues(0.dp),
+    style: ScrollbarStyle,
 ): Modifier = scrollbarNode(
     state = state,
     onThumbDrag = onThumbDrag,
@@ -195,7 +159,8 @@ fun Modifier.scrollbar(
     onTrackPress = onTrackPress,
     colors = colors,
     reverseLayout = reverseLayout,
-    placement = ScrollbarPlacement(position, padding),
+    orientation = orientation,
+    style = style,
 )
 
 @Composable
@@ -206,9 +171,12 @@ private fun Modifier.scrollbarNode(
     onTrackPress: ((positionFraction: Float) -> Unit)?,
     colors: ScrollbarColors,
     reverseLayout: Boolean,
-    placement: ScrollbarPlacement,
+    orientation: Orientation,
+    style: ScrollbarStyle,
 ): Modifier {
-    val orientation = placement.position.orientation
+    val resolver = if (style === ScrollbarStyle) null else remember(style) {
+        StyleResolver(style.toCommonStyle())
+    }
     val fontIconFamily = LocalFontIconFontFamily.current
     val textMeasurer = rememberTextMeasurer()
     val layoutDirection = LocalLayoutDirection.current
@@ -227,17 +195,15 @@ private fun Modifier.scrollbarNode(
         isReversed -> FontIconPrimitive.CaretLeft
         else -> FontIconPrimitive.CaretRight
     }
-    return this then ScrollbarElement(
+    val modifier = if (resolver == null) this else styleResolver(resolver)
+    return modifier then ScrollbarElement(
         state = state,
         onThumbDrag = onThumbDrag,
         onThumbDragDelta = onThumbDragDelta,
         onTrackPress = onTrackPress,
         colors = colors,
-        trackMaterial = if (colors.backgroundColor == FluentTheme.colors.background.acrylic.default) {
-            MaterialDefaults.acrylicDefault()
-        } else null,
         reverseLayout = reverseLayout,
-        placement = placement,
+        layout = ScrollbarLayout(orientation, style, resolver),
         layoutDirection = layoutDirection,
         fontIconFamily = fontIconFamily,
         textMeasurer = textMeasurer,
@@ -255,7 +221,8 @@ private fun Modifier.scrollbarForState(
     coroutineScope: CoroutineScope,
     colors: ScrollbarColors,
     reverseLayout: Boolean,
-    placement: ScrollbarPlacement,
+    orientation: Orientation,
+    style: ScrollbarStyle,
 ): Modifier {
     val scrollMutex = remember(scrollableState) { Mutex() }
     return scrollbarNode(
@@ -285,7 +252,8 @@ private fun Modifier.scrollbarForState(
         },
         colors = colors,
         reverseLayout = reverseLayout,
-        placement = placement,
+        orientation = orientation,
+        style = style,
     )
 }
 
@@ -305,8 +273,6 @@ private fun Modifier.scrollbarForState(
  * @param coroutineScope scope used to launch scroll operations from thumb drags and track
  *   presses. Defaults to the composition's remembered scope.
  * @param colors colors used to draw the scrollbar.
- * @param padding insets for the overlay only. Use [ScrollbarDefaults.cornerPadding] on the
- *   ends that meet another scrollbar.
  */
 @Composable
 fun Modifier.scrollbar(
@@ -315,35 +281,37 @@ fun Modifier.scrollbar(
     coroutineScope: CoroutineScope = rememberCoroutineScope(),
     colors: ScrollbarColors = ScrollbarDefaults.colors(),
     reverseScrolling: Boolean = false,
-    padding: PaddingValues = PaddingValues(0.dp),
 ): Modifier = scrollbar(
     state = state,
-    position = orientation.defaultScrollbarPosition,
+    orientation = orientation,
     coroutineScope = coroutineScope,
     colors = colors,
     reverseScrolling = reverseScrolling,
-    padding = padding,
+    style = ScrollbarStyle,
 )
 
 /**
- * Draws a scrollbar for [ScrollState] on [position]. The edge determines the scroll axis
- * and must match the scrollable container. [padding] only affects the overlay.
+ * Draws a scrollbar for [ScrollState] with a Foundation-backed [style].
+ * Alignment and padding apply to the overlay and its hit target only. Use
+ * [ScrollbarDefaults.cornerPadding] on ends that meet another scrollbar.
  */
+@ExperimentalFluentApi
 @Composable
 fun Modifier.scrollbar(
     state: ScrollState,
-    position: ScrollbarPosition,
+    orientation: Orientation,
     coroutineScope: CoroutineScope = rememberCoroutineScope(),
     colors: ScrollbarColors = ScrollbarDefaults.colors(),
     reverseScrolling: Boolean = false,
-    padding: PaddingValues = PaddingValues(0.dp),
+    style: ScrollbarStyle,
 ): Modifier = scrollbarForState(
     state = state.scrollIndicatorState,
     scrollableState = state,
     coroutineScope = coroutineScope,
     colors = colors,
     reverseLayout = reverseScrolling,
-    placement = ScrollbarPlacement(position, padding),
+    orientation = orientation,
+    style = style,
 )
 
 /**
@@ -362,8 +330,6 @@ fun Modifier.scrollbar(
  * @param coroutineScope scope used to launch scroll operations from thumb drags and track
  *   presses. Defaults to the composition's remembered scope.
  * @param colors colors used to draw the scrollbar.
- * @param padding insets for the overlay only. Use [ScrollbarDefaults.cornerPadding] on the
- *   ends that meet another scrollbar.
  */
 @Composable
 fun Modifier.scrollbar(
@@ -372,35 +338,37 @@ fun Modifier.scrollbar(
     coroutineScope: CoroutineScope = rememberCoroutineScope(),
     colors: ScrollbarColors = ScrollbarDefaults.colors(),
     reverseLayout: Boolean = false,
-    padding: PaddingValues = PaddingValues(0.dp),
 ): Modifier = scrollbar(
     state = state,
-    position = orientation.defaultScrollbarPosition,
+    orientation = orientation,
     coroutineScope = coroutineScope,
     colors = colors,
     reverseLayout = reverseLayout,
-    padding = padding,
+    style = ScrollbarStyle,
 )
 
 /**
- * Draws a scrollbar for [LazyListState] on [position]. The edge determines the scroll axis
- * and must match the scrollable container. [padding] only affects the overlay.
+ * Draws a scrollbar for [LazyListState] with a Foundation-backed [style].
+ * Alignment and padding apply to the overlay and its hit target only. Use
+ * [ScrollbarDefaults.cornerPadding] on ends that meet another scrollbar.
  */
+@ExperimentalFluentApi
 @Composable
 fun Modifier.scrollbar(
     state: LazyListState,
-    position: ScrollbarPosition,
+    orientation: Orientation = remember(state) { derivedStateOf { state.layoutInfo.orientation } }.value,
     coroutineScope: CoroutineScope = rememberCoroutineScope(),
     colors: ScrollbarColors = ScrollbarDefaults.colors(),
     reverseLayout: Boolean = false,
-    padding: PaddingValues = PaddingValues(0.dp),
+    style: ScrollbarStyle,
 ): Modifier = scrollbarForState(
     state = state.scrollIndicatorState,
     scrollableState = state,
     coroutineScope = coroutineScope,
     colors = colors,
     reverseLayout = reverseLayout,
-    placement = ScrollbarPlacement(position, padding),
+    orientation = orientation,
+    style = style,
 )
 
 /**
@@ -419,8 +387,6 @@ fun Modifier.scrollbar(
  * @param coroutineScope scope used to launch scroll operations from thumb drags and track
  *   presses. Defaults to the composition's remembered scope.
  * @param colors colors used to draw the scrollbar.
- * @param padding insets for the overlay only. Use [ScrollbarDefaults.cornerPadding] on the
- *   ends that meet another scrollbar.
  */
 @Composable
 fun Modifier.scrollbar(
@@ -429,35 +395,37 @@ fun Modifier.scrollbar(
     coroutineScope: CoroutineScope = rememberCoroutineScope(),
     colors: ScrollbarColors = ScrollbarDefaults.colors(),
     reverseLayout: Boolean = false,
-    padding: PaddingValues = PaddingValues(0.dp),
 ): Modifier = scrollbar(
     state = state,
-    position = orientation.defaultScrollbarPosition,
+    orientation = orientation,
     coroutineScope = coroutineScope,
     colors = colors,
     reverseLayout = reverseLayout,
-    padding = padding,
+    style = ScrollbarStyle,
 )
 
 /**
- * Draws a scrollbar for [LazyGridState] on [position]. The edge determines the scroll axis
- * and must match the scrollable container. [padding] only affects the overlay.
+ * Draws a scrollbar for [LazyGridState] with a Foundation-backed [style].
+ * Alignment and padding apply to the overlay and its hit target only. Use
+ * [ScrollbarDefaults.cornerPadding] on ends that meet another scrollbar.
  */
+@ExperimentalFluentApi
 @Composable
 fun Modifier.scrollbar(
     state: LazyGridState,
-    position: ScrollbarPosition,
+    orientation: Orientation = remember(state) { derivedStateOf { state.layoutInfo.orientation } }.value,
     coroutineScope: CoroutineScope = rememberCoroutineScope(),
     colors: ScrollbarColors = ScrollbarDefaults.colors(),
     reverseLayout: Boolean = false,
-    padding: PaddingValues = PaddingValues(0.dp),
+    style: ScrollbarStyle,
 ): Modifier = scrollbarForState(
     state = state.scrollIndicatorState,
     scrollableState = state,
     coroutineScope = coroutineScope,
     colors = colors,
     reverseLayout = reverseLayout,
-    placement = ScrollbarPlacement(position, padding),
+    orientation = orientation,
+    style = style,
 )
 
 /**
@@ -476,8 +444,6 @@ fun Modifier.scrollbar(
  * @param coroutineScope scope used to launch scroll operations from thumb drags and track
  *   presses. Defaults to the composition's remembered scope.
  * @param colors colors used to draw the scrollbar.
- * @param padding insets for the overlay only. Use [ScrollbarDefaults.cornerPadding] on the
- *   ends that meet another scrollbar.
  */
 @Composable
 fun Modifier.scrollbar(
@@ -486,35 +452,37 @@ fun Modifier.scrollbar(
     coroutineScope: CoroutineScope = rememberCoroutineScope(),
     colors: ScrollbarColors = ScrollbarDefaults.colors(),
     reverseLayout: Boolean = false,
-    padding: PaddingValues = PaddingValues(0.dp),
 ): Modifier = scrollbar(
     state = state,
-    position = orientation.defaultScrollbarPosition,
+    orientation = orientation,
     coroutineScope = coroutineScope,
     colors = colors,
     reverseLayout = reverseLayout,
-    padding = padding,
+    style = ScrollbarStyle,
 )
 
 /**
- * Draws a scrollbar for [LazyStaggeredGridState] on [position]. The edge determines the scroll axis
- * and must match the scrollable container. [padding] only affects the overlay.
+ * Draws a scrollbar for [LazyStaggeredGridState] with a Foundation-backed [style].
+ * Alignment and padding apply to the overlay and its hit target only. Use
+ * [ScrollbarDefaults.cornerPadding] on ends that meet another scrollbar.
  */
+@ExperimentalFluentApi
 @Composable
 fun Modifier.scrollbar(
     state: LazyStaggeredGridState,
-    position: ScrollbarPosition,
+    orientation: Orientation = remember(state) { derivedStateOf { state.layoutInfo.orientation } }.value,
     coroutineScope: CoroutineScope = rememberCoroutineScope(),
     colors: ScrollbarColors = ScrollbarDefaults.colors(),
     reverseLayout: Boolean = false,
-    padding: PaddingValues = PaddingValues(0.dp),
+    style: ScrollbarStyle,
 ): Modifier = scrollbarForState(
     state = state.scrollIndicatorState,
     scrollableState = state,
     coroutineScope = coroutineScope,
     colors = colors,
     reverseLayout = reverseLayout,
-    placement = ScrollbarPlacement(position, padding),
+    orientation = orientation,
+    style = style,
 )
 
 @PublishedApi
@@ -573,8 +541,7 @@ private data class ScrollbarElement(
     val onThumbDragDelta: ((positionDeltaFraction: Float) -> Unit)?,
     val onTrackPress: ((positionFraction: Float) -> Unit)?,
     val colors: ScrollbarColors,
-    val trackMaterial: Material?,
-    val placement: ScrollbarPlacement,
+    val layout: ScrollbarLayout,
     val layoutDirection: LayoutDirection,
     val fontIconFamily: FontFamily?,
     val textMeasurer: TextMeasurer,
@@ -590,8 +557,7 @@ private data class ScrollbarElement(
         onThumbDragDelta = onThumbDragDelta,
         onTrackPress = onTrackPress,
         colors = colors,
-        trackMaterial = trackMaterial,
-        placement = placement,
+        layout = layout,
         layoutDirection = layoutDirection,
         fontIconFamily = fontIconFamily,
         textMeasurer = textMeasurer,
@@ -609,8 +575,7 @@ private data class ScrollbarElement(
             onThumbDragDelta = onThumbDragDelta,
             onTrackPress = onTrackPress,
             colors = colors,
-            trackMaterial = trackMaterial,
-            placement = placement,
+            layout = layout,
             layoutDirection = layoutDirection,
             fontIconFamily = fontIconFamily,
             textMeasurer = textMeasurer,
@@ -624,21 +589,36 @@ private data class ScrollbarElement(
     override fun InspectorInfo.inspectableProperties() {
         name = "scrollbar"
         properties["state"] = state
-        properties["orientation"] = placement.position.orientation
+        properties["orientation"] = layout.orientation
         properties["reverseLayout"] = reverseLayout
         properties["onThumbDrag"] = onThumbDrag
         properties["onThumbDragDelta"] = onThumbDragDelta
         properties["onTrackPress"] = onTrackPress
-        properties["position"] = placement.position
-        properties["padding"] = placement.padding
+        properties["style"] = layout.style
         properties["colors"] = colors
     }
 }
 
-internal data class ScrollbarPlacement(
-    val position: ScrollbarPosition,
-    val padding: PaddingValues,
-) {
+internal sealed class ScrollbarPlacement(val orientation: Orientation) {
+    abstract val padding: PaddingValues
+    abstract fun align(size: Int, space: Int, direction: LayoutDirection): Int
+
+    data class Vertical(
+        val alignment: Alignment.Horizontal,
+        override val padding: PaddingValues,
+    ) : ScrollbarPlacement(Orientation.Vertical) {
+        override fun align(size: Int, space: Int, direction: LayoutDirection) =
+            alignment.align(size, space, direction)
+    }
+
+    data class Horizontal(
+        val alignment: Alignment.Vertical,
+        override val padding: PaddingValues,
+    ) : ScrollbarPlacement(Orientation.Horizontal) {
+        override fun align(size: Int, space: Int, direction: LayoutDirection) =
+            alignment.align(size, space)
+    }
+
     fun bounds(size: Size, direction: LayoutDirection, density: Density): Rect =
         with(density) {
             val left = padding.calculateLeftPadding(direction).roundToPx()
@@ -648,13 +628,13 @@ internal data class ScrollbarPlacement(
             if (width <= 0 || height <= 0) return Rect.Zero
 
             val thickness = ScrollbarDefaults.containerThickness.roundToPx()
-            if (position.orientation == Orientation.Vertical) {
+            if (orientation == Orientation.Vertical) {
                 val barWidth = thickness.coerceAtMost(width)
-                val x = if (position.isLeftOrTop(direction)) left else left + width - barWidth
+                val x = left + align(barWidth, width, direction)
                 Rect(x.toFloat(), top.toFloat(), (x + barWidth).toFloat(), (top + height).toFloat())
             } else {
                 val barHeight = thickness.coerceAtMost(height)
-                val y = if (position.isLeftOrTop(direction)) top else top + height - barHeight
+                val y = top + align(barHeight, height, direction)
                 Rect(left.toFloat(), y.toFloat(), (left + width).toFloat(), (y + barHeight).toFloat())
             }
         }
@@ -667,8 +647,7 @@ private class ScrollbarNode(
     onThumbDragDelta: ((positionDeltaFraction: Float) -> Unit)?,
     onTrackPress: ((positionFraction: Float) -> Unit)?,
     colors: ScrollbarColors,
-    private var trackMaterial: Material?,
-    placement: ScrollbarPlacement,
+    layout: ScrollbarLayout,
     layoutDirection: LayoutDirection,
     fontIconFamily: FontFamily?,
     textMeasurer: TextMeasurer,
@@ -678,13 +657,13 @@ private class ScrollbarNode(
     endIndicatorPainter: Painter,
 ) : Modifier.Node(), DrawModifierNode, PointerInputModifierNode {
     private var state = state
-    private val orientation get() = placement.position.orientation
+    private val orientation get() = layout.orientation
     private var reverseLayout = reverseLayout
     private var onThumbDrag = onThumbDrag
     private var onThumbDragDelta = onThumbDragDelta
     private var onTrackPress = onTrackPress
     private var colors = colors
-    private var placement = placement
+    private var layout = layout
     private var layoutDirection = layoutDirection
     private var fontIconFamily = fontIconFamily
     private var textMeasurer = textMeasurer
@@ -706,7 +685,6 @@ private class ScrollbarNode(
     private var highlightJob: Job? = null
     private var indicatorScaleJob: Job? = null
     private var repeatPressJob: Job? = null
-    private var backdrop: ScrollbarBackdrop? = null
 
     fun update(
         state: ScrollIndicatorState?,
@@ -715,8 +693,7 @@ private class ScrollbarNode(
         onThumbDragDelta: ((positionDeltaFraction: Float) -> Unit)?,
         onTrackPress: ((positionFraction: Float) -> Unit)?,
         colors: ScrollbarColors,
-        trackMaterial: Material?,
-        placement: ScrollbarPlacement,
+        layout: ScrollbarLayout,
         layoutDirection: LayoutDirection,
         fontIconFamily: FontFamily?,
         textMeasurer: TextMeasurer,
@@ -727,7 +704,7 @@ private class ScrollbarNode(
     ) {
         val stateChanged = this.state !== state
         val placementChanged = this.reverseLayout != reverseLayout ||
-                this.placement != placement ||
+                this.layout != layout ||
                 this.layoutDirection != layoutDirection
         this.state = state
         this.reverseLayout = reverseLayout
@@ -735,8 +712,7 @@ private class ScrollbarNode(
         this.onThumbDragDelta = onThumbDragDelta
         this.onTrackPress = onTrackPress
         this.colors = colors
-        this.trackMaterial = trackMaterial
-        this.placement = placement
+        this.layout = layout
         this.layoutDirection = layoutDirection
         this.fontIconFamily = fontIconFamily
         this.textMeasurer = textMeasurer
@@ -763,7 +739,7 @@ private class ScrollbarNode(
     ) {
         if (pass != PointerEventPass.Main || state == null) return
         val change = pointerEvent.changes.firstOrNull() ?: return
-        val bar = placement.bounds(bounds.toSize(), layoutDirection, requireDensity())
+        val bar = layout.resolve().bounds(bounds.toSize(), layoutDirection, requireDensity())
         val position = change.position - bar.topLeft
         val isInScrollbar = change.position in bar
         if (pointerEvent.type == PointerEventType.Exit && pressedPart == ScrollbarPart.None) {
@@ -877,7 +853,6 @@ private class ScrollbarNode(
     }
 
     override fun onDetach() {
-        releaseBackdrop()
         pendingHighlight?.cancel()
         highlightJob?.cancel()
         indicatorScaleJob?.cancel()
@@ -1044,39 +1019,26 @@ private class ScrollbarNode(
     }
 
     override fun ContentDrawScope.draw() {
+        drawContent()
+        val indicator = state ?: return
+        val placement = layout.resolve()
         val bar = placement.bounds(size, layoutDirection, this)
-        val geometry = state?.let {
-            calculateGeometry(
-                state = it,
-                axisLength = bar.size.axisLength(),
-                minimumThumbLength = ScrollbarDefaults.minimumThumbLength.toPx(),
-            )
-        }
+        val geometry = calculateGeometry(
+            state = indicator,
+            axisLength = bar.size.axisLength(),
+            minimumThumbLength = ScrollbarDefaults.minimumThumbLength.toPx(),
+        ) ?: return
         val opacity = trackOpacity.value
-        val layers = trackMaterial?.layers
-        if (geometry != null && opacity > 0f && layers != null && supportMaterial()) {
-            val backdrop = backdrop ?: ScrollbarBackdrop(requireGraphicsContext()).also { backdrop = it }
-            backdrop.draw(this, bar, opacity, layers)
-        } else {
-            releaseBackdrop()
-            drawContent()
-        }
-        if (geometry == null) return
         val drawGeometry = if (pressedPart == ScrollbarPart.Thumb) {
             dragGeometry?.copy(thumbOffset = dragThumbOffset) ?: geometry
         } else {
             geometry
         }
         inset(bar.left, bar.top, size.width - bar.right, size.height - bar.bottom) {
-            if (backdrop == null) drawTrack(opacity)
-            drawThumb(drawGeometry, thumbExpansion.value)
+            drawTrack(opacity)
+            drawThumb(drawGeometry, thumbExpansion.value, placement)
             drawIndicators(opacity)
         }
-    }
-
-    private fun releaseBackdrop() {
-        backdrop?.release()
-        backdrop = null
     }
 
     private fun calculateGeometry(
@@ -1132,7 +1094,7 @@ private class ScrollbarNode(
 
     private fun DrawScope.drawTrack(highlightFraction: Float) {
         if (highlightFraction <= 0f) return
-        val background = trackMaterial?.fallbackColor ?: colors.backgroundColor
+        val background = colors.backgroundColor
         drawOutline(
             outline = ScrollbarDefaults.shape.createOutline(size, layoutDirection, this),
             color = background.copy(alpha = background.alpha * highlightFraction),
@@ -1142,6 +1104,7 @@ private class ScrollbarNode(
     private fun DrawScope.drawThumb(
         geometry: ScrollbarGeometry,
         highlightFraction: Float,
+        placement: ScrollbarPlacement,
     ) {
         val restingThickness = ScrollbarDefaults.thickness.toPx()
         val highlightedThickness = ScrollbarDefaults.thicknessHighlight.toPx()
@@ -1160,7 +1123,8 @@ private class ScrollbarNode(
         val slack = availableThickness - thickness
         val range = (highlightedThickness - thickness).coerceIn(0f, slack)
         val inset = (slack - range) / 2f
-        val crossOffset = if (placement.position.isLeftOrTop(layoutDirection)) inset else slack - inset
+        // Resolve the alignment before interpolation to keep fractional animation frames smooth.
+        val crossOffset = inset + range * placement.align(0, 2, layoutDirection) / 2f
         val thumbOffset = when (orientation) {
             Orientation.Vertical -> Offset(
                 x = crossOffset,
@@ -1274,47 +1238,6 @@ private class ScrollbarNode(
                 }
             }
         }
-    }
-}
-
-// Record the viewport once. Only the narrow strip surrounding the track needs an offscreen blur.
-private class ScrollbarBackdrop(private val context: GraphicsContext) {
-    private val content = context.createGraphicsLayer()
-    private val strip = context.createGraphicsLayer()
-    private val track = context.createGraphicsLayer().apply { clip = true }
-    private var radius = 0f
-
-    fun draw(scope: ContentDrawScope, bar: Rect, fraction: Float, layers: MaterialLayers) = with(scope) {
-        content.record { scope.drawContent() }
-        drawLayer(content)
-
-        val blurRadius = layers.blurRadius.toPx()
-        if (radius != blurRadius) {
-            radius = blurRadius
-            strip.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
-        }
-        // Include the blur kernel's neighborhood without allocating a viewport-sized effect.
-        val sample = bar.inflate(kotlin.math.ceil(radius * 3f)).intersect(Rect(Offset.Zero, size))
-        strip.record(size = sample.size.roundToIntSize()) {
-            // Fill gaps between glyphs so the sharp text cannot show through its blurred copy.
-            drawRect(layers.background)
-            translate(-sample.left, -sample.top) { drawLayer(content) }
-        }
-        track.setRoundRectOutline(size = bar.size, cornerRadius = bar.minDimension / 2f)
-        track.alpha = fraction
-        track.record(size = bar.size.roundToIntSize()) {
-            translate(sample.left - bar.left, sample.top - bar.top) { drawLayer(strip) }
-            drawRect(layers.luminosity, blendMode = BlendMode.Luminosity)
-            drawRect(layers.tint, blendMode = BlendMode.Color)
-            materialNoise?.let { drawRect(it.brush) }
-        }
-        translate(bar.left, bar.top) { drawLayer(track) }
-    }
-
-    fun release() {
-        context.releaseGraphicsLayer(track)
-        context.releaseGraphicsLayer(strip)
-        context.releaseGraphicsLayer(content)
     }
 }
 

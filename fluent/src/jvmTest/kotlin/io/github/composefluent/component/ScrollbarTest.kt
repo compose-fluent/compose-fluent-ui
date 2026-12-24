@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.AbsoluteAlignment
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -19,12 +21,13 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import io.github.composefluent.LocalColors
-import io.github.composefluent.darkColors
+import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.lightColors
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -32,6 +35,53 @@ import kotlin.test.assertTrue
 
 @OptIn(InternalComposeUiApi::class)
 class ScrollbarTest {
+    @Test
+    @OptIn(ExperimentalFluentApi::class)
+    fun changingStyleMovesDrawingAndHitTargetWithoutResizingContent() = withScene { scene, recomposer ->
+        val state = object : ScrollIndicatorState {
+            override val scrollOffset = 100
+            override val contentSize = 300
+            override val viewportSize = 100
+        }
+        val moved = mutableStateOf(false)
+        val style = ScrollbarStyle {
+            alignment(if (moved.value) Alignment.Start else Alignment.End)
+            padding(if (moved.value) 24.dp else 0.dp)
+        }
+        var contentSize = IntSize.Zero
+        var presses = 0
+        scene.setContent {
+            Box(
+                Modifier.fillMaxSize()
+                    .scrollbar(state, Orientation.Vertical, onTrackPress = { presses++ }, style = style)
+                    .onSizeChanged { contentSize = it },
+            )
+        }
+        fun render(time: Long): ImageBitmap {
+            recomposer.performFrame(time)
+            scene.measureAndLayout()
+            return ImageBitmap(300, 300).also { scene.draw(Canvas(it)) }
+        }
+        val before = render(1_000_000_000L).toPixelMap()
+        assertTrue(before[295, 150].alpha > 0f)
+        assertEquals(IntSize(300, 300), contentSize)
+        moved.value = true
+        val after = render(1_016_000_000L).toPixelMap()
+        assertEquals(0f, after[295, 150].alpha)
+        assertTrue(after[28, 150].alpha > 0f)
+        assertEquals(IntSize(300, 300), contentSize)
+        fun click(point: Offset) {
+            scene.sendPointerEvent(PointerEventType.Move, point)
+            scene.sendPointerEvent(PointerEventType.Press, point, button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Release, point, button = PointerButton.Primary)
+        }
+        click(Offset(295f, 32f))
+        click(Offset(28f, 10f))
+        assertEquals(0, presses)
+        click(Offset(28f, 32f))
+        assertEquals(1, presses)
+    }
+
     @Test
     fun trackFadesLinearlyBeforeThumbFinishesExpanding() = withScene { scene, recomposer ->
         val state = object : ScrollIndicatorState {
@@ -59,7 +109,7 @@ class ScrollbarTest {
             val image = ImageBitmap(300, 300)
             scene.draw(Canvas(image))
             val pixels = image.toPixelMap()
-            // The red thumb's coverage is independent of the neutral Acrylic underneath.
+            // The red thumb's coverage is independent of the neutral track underneath.
             val width = (288..299).sumOf { (pixels[it, 150].red - pixels[it, 150].green).toDouble() }
             return pixels[294, 48].red to width
         }
@@ -75,6 +125,7 @@ class ScrollbarTest {
         scene.sendPointerEvent(PointerEventType.Move, Offset(150f, 150f))
         val fullFade = frame(start + 83)
         val expanded = frame(start + 167)
+        assertEquals(lightColors().background.acrylic.default.red, expanded.first, 0.01f)
         assertEquals(expanded.first * 42f / 83f, halfFade.first, 0.02f)
         assertEquals(expanded.first, fullFade.first, 0.01f)
         assertTrue(halfFade.second in 4.6..4.9)
@@ -83,50 +134,37 @@ class ScrollbarTest {
     }
 
     @Test
-    fun expandedTrackBlursOnlyItsRoundedBounds() = withScene { scene, recomposer ->
+    @OptIn(ExperimentalFluentApi::class)
+    fun expandedTrackUsesItsColorWithinPaddedRoundedBounds() = withScene { scene, recomposer ->
         val state = object : ScrollIndicatorState {
             override val scrollOffset = 100
             override val contentSize = 300
             override val viewportSize = 100
         }
         val visible = mutableStateOf(true)
-        val sparse = mutableStateOf(false)
-        val theme = mutableStateOf(lightColors())
         scene.setContent {
-            CompositionLocalProvider(LocalColors provides theme.value) {
-                Box(
-                    Modifier.fillMaxSize()
-                        .scrollbar(
-                            state = state.takeIf { visible.value },
-                            orientation = Orientation.Vertical,
-                            onThumbDrag = {},
-                            padding = PaddingValues(vertical = ScrollbarDefaults.cornerPadding),
-                            colors = ScrollbarDefaults.colors(contentColorPressed = Color.Red),
-                        )
-                        .scrollbar(state, ScrollbarPosition.Top)
-                        .drawBehind {
-                            repeat(150) { i ->
-                                drawRect(
-                                    when {
-                                        i % 2 != 0 -> Color.White
-                                        sparse.value -> Color.Transparent
-                                        else -> Color.Black
-                                    },
-                                    Offset(0f, 2f * i), Size(size.width, 2f),
-                                )
-                            }
-                        },
-                )
-            }
+            Box(
+                Modifier.fillMaxSize()
+                    .scrollbar(
+                        state = state.takeIf { visible.value },
+                        orientation = Orientation.Vertical,
+                        onThumbDrag = {},
+                        style = ScrollbarStyle { padding(vertical = ScrollbarDefaults.cornerPadding) },
+                        colors = ScrollbarDefaults.colors(
+                            backgroundColor = Color.Blue,
+                            contentColorPressed = Color.Red,
+                        ),
+                    )
+                    .drawBehind { drawRect(Color.White) },
+            )
         }
-        lateinit var bitmap: ImageBitmap
+        val bitmap = ImageBitmap(300, 300)
         var time = 1_000_000_000L
         fun render() {
-            repeat(8) {
+            repeat(5) {
                 time += 60_000_000L
                 recomposer.performFrame(time)
                 scene.measureAndLayout()
-                bitmap = ImageBitmap(300, 300)
                 scene.draw(Canvas(bitmap))
             }
         }
@@ -138,22 +176,10 @@ class ScrollbarTest {
         render()
         val pixels = bitmap.toPixelMap()
         assertEquals(Color.Red, pixels[294, 150])
+        assertEquals(Color.Blue, pixels[294, 42])
         assertEquals(Color.White, pixels[287, 42])
         assertEquals(Color.White, pixels[288, 286])
         assertEquals(Color.White, pixels[294, 6])
-        assertTrue(pixels[294, 40].red in 0.82f..0.96f, pixels[294, 40].toString())
-        assertEquals(pixels[294, 40].red, pixels[294, 42].red, 0.03f)
-        theme.value = darkColors()
-        render()
-        val dark = bitmap.toPixelMap()
-        assertTrue(dark[294, 40].red in 0.14f..0.23f, dark[294, 40].toString())
-        assertEquals(dark[294, 40].red, dark[294, 42].red, 0.03f)
-        sparse.value = true
-        render()
-        val sparsePixels = bitmap.toPixelMap()
-        assertEquals(0f, sparsePixels[287, 40].alpha)
-        assertEquals(1f, sparsePixels[294, 40].alpha)
-        assertEquals(sparsePixels[294, 40].red, sparsePixels[294, 42].red, 0.03f)
         scene.sendPointerEvent(PointerEventType.Release, thumb, button = PointerButton.Primary)
         visible.value = false
         render()
@@ -163,38 +189,41 @@ class ScrollbarTest {
     @Test
     fun relativePaddingAndPlacementMirrorTogether() {
         val padding = PaddingValues(start = 3.dp, end = 5.dp)
-        fun bounds(position: ScrollbarPosition, direction: LayoutDirection) =
-            ScrollbarPlacement(position, padding).bounds(Size(200f, 100f), direction, Density(2f))
-
-        assertEquals(Rect(166f, 0f, 190f, 100f), bounds(ScrollbarPosition.End, LayoutDirection.Ltr))
-        assertEquals(Rect(10f, 0f, 34f, 100f), bounds(ScrollbarPosition.End, LayoutDirection.Rtl))
-        assertEquals(Rect(10f, 76f, 194f, 100f), bounds(ScrollbarPosition.Bottom, LayoutDirection.Rtl))
-        assertEquals(
-            Rect.Zero,
-            ScrollbarPlacement(ScrollbarPosition.End, padding)
-                .bounds(Size(12f, 100f), LayoutDirection.Rtl, Density(2f)),
-        )
+        val vertical = ScrollbarPlacement.Vertical(Alignment.End, padding)
+        val horizontal = ScrollbarPlacement.Horizontal(Alignment.Bottom, padding)
+        val size = Size(200f, 100f)
+        val density = Density(2f)
+        assertEquals(Rect(166f, 0f, 190f, 100f), vertical.bounds(size, LayoutDirection.Ltr, density))
+        assertEquals(Rect(10f, 0f, 34f, 100f), vertical.bounds(size, LayoutDirection.Rtl, density))
+        assertEquals(Rect(10f, 76f, 194f, 100f), horizontal.bounds(size, LayoutDirection.Rtl, density))
+        assertEquals(Rect.Zero, vertical.bounds(Size(12f, 100f), LayoutDirection.Rtl, density))
     }
 
     @Test
-    fun onlyStartAndEndMirrorInRtl() {
+    fun alignmentsUseTheCrossAxisAndRespectLayoutDirection() {
         val left = Rect(0f, 0f, 12f, 100f)
         val right = Rect(188f, 0f, 200f, 100f)
+        val padding = PaddingValues(0.dp)
         for (direction in LayoutDirection.entries) {
-            fun bounds(position: ScrollbarPosition) =
-                ScrollbarPlacement(position, PaddingValues(0.dp))
-                    .bounds(Size(200f, 100f), direction, Density(1f))
+            fun vertical(alignment: Alignment.Horizontal) =
+                ScrollbarPlacement.Vertical(alignment, padding).bounds(Size(200f, 100f), direction, Density(1f))
 
-            assertEquals(left, bounds(ScrollbarPosition.Left))
-            assertEquals(right, bounds(ScrollbarPosition.Right))
-            assertEquals(Rect(0f, 0f, 200f, 12f), bounds(ScrollbarPosition.Top))
-            assertEquals(Rect(0f, 88f, 200f, 100f), bounds(ScrollbarPosition.Bottom))
-            assertEquals(if (direction == LayoutDirection.Ltr) left else right, bounds(ScrollbarPosition.Start))
-            assertEquals(if (direction == LayoutDirection.Ltr) right else left, bounds(ScrollbarPosition.End))
+            fun horizontal(alignment: Alignment.Vertical) =
+                ScrollbarPlacement.Horizontal(alignment, padding).bounds(Size(200f, 100f), direction, Density(1f))
+
+            assertEquals(left, vertical(AbsoluteAlignment.Left))
+            assertEquals(right, vertical(AbsoluteAlignment.Right))
+            assertEquals(Rect(94f, 0f, 106f, 100f), vertical(Alignment.CenterHorizontally))
+            assertEquals(Rect(0f, 0f, 200f, 12f), horizontal(Alignment.Top))
+            assertEquals(Rect(0f, 44f, 200f, 56f), horizontal(Alignment.CenterVertically))
+            assertEquals(Rect(0f, 88f, 200f, 100f), horizontal(Alignment.Bottom))
+            assertEquals(if (direction == LayoutDirection.Ltr) left else right, vertical(Alignment.Start))
+            assertEquals(if (direction == LayoutDirection.Ltr) right else left, vertical(Alignment.End))
         }
     }
 
     @Test
+    @OptIn(ExperimentalFluentApi::class)
     fun fixedEdgesKeepTheirHitTargetsWhenLayoutDirectionChanges() = withScene { scene, recomposer ->
         val state = object : ScrollIndicatorState {
             override val scrollOffset = 100
@@ -202,13 +231,21 @@ class ScrollbarTest {
             override val viewportSize = 100
         }
         val direction = mutableStateOf(LayoutDirection.Ltr)
-        val hits = mutableListOf<ScrollbarPosition>()
+        val hits = mutableListOf<Alignment.Horizontal>()
         scene.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides direction.value) {
                 Box(
                     Modifier.fillMaxSize()
-                        .scrollbar(state, ScrollbarPosition.Left, onTrackPress = { hits += ScrollbarPosition.Left })
-                        .scrollbar(state, ScrollbarPosition.Right, onTrackPress = { hits += ScrollbarPosition.Right }),
+                        .scrollbar(
+                            state, Orientation.Vertical,
+                            onTrackPress = { hits += AbsoluteAlignment.Left },
+                            style = ScrollbarStyle { alignment(AbsoluteAlignment.Left) },
+                        )
+                        .scrollbar(
+                            state, Orientation.Vertical,
+                            onTrackPress = { hits += AbsoluteAlignment.Right },
+                            style = ScrollbarStyle { alignment(AbsoluteAlignment.Right) },
+                        ),
                 )
             }
         }
@@ -223,11 +260,12 @@ class ScrollbarTest {
                 scene.sendPointerEvent(PointerEventType.Press, point, button = PointerButton.Primary)
                 scene.sendPointerEvent(PointerEventType.Release, point, button = PointerButton.Primary)
             }
-            assertEquals(listOf(ScrollbarPosition.Left, ScrollbarPosition.Right), hits)
+            assertEquals(listOf(AbsoluteAlignment.Left, AbsoluteAlignment.Right), hits)
         }
     }
 
     @Test
+    @OptIn(ExperimentalFluentApi::class)
     fun fourRtlBarsHaveIndependentHitTargetsAndLeaveCornersFree() = withScene { scene, recomposer ->
         val state = object : ScrollIndicatorState {
             override val scrollOffset = 100
@@ -243,15 +281,24 @@ class ScrollbarTest {
                 Box(
                     Modifier.fillMaxSize()
                         .scrollbar(
-                            state, Orientation.Vertical, padding = sides,
+                            state, Orientation.Vertical,
+                            style = ScrollbarStyle { padding(sides) },
                             onTrackPress = { hits += "left" },
                         )
                         .scrollbar(
-                            state, ScrollbarPosition.Start, padding = sides,
+                            state, Orientation.Vertical,
+                            style = ScrollbarStyle {
+                                alignment(Alignment.Start)
+                                padding(sides)
+                            },
                             onTrackPress = { hits += "right" },
                         )
                         .scrollbar(
-                            state, ScrollbarPosition.Top, padding = rows,
+                            state, Orientation.Horizontal,
+                            style = ScrollbarStyle {
+                                alignment(Alignment.Top)
+                                padding(rows)
+                            },
                             onThumbDrag = { drag = it },
                             onTrackPress = {
                                 assertTrue(it > 0.5f)
@@ -259,7 +306,8 @@ class ScrollbarTest {
                             },
                         )
                         .scrollbar(
-                            state, Orientation.Horizontal, padding = rows,
+                            state, Orientation.Horizontal,
+                            style = ScrollbarStyle { padding(rows) },
                             reverseLayout = true,
                             onTrackPress = {
                                 assertTrue(it < 0.5f)
