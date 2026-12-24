@@ -1,6 +1,6 @@
 [versions]
 activityCompose = "1.12.2"
-haze = "2.0.1"
+haze = "2.3.0"
 kotlin = "2.5.0"
 ksp = "2.3.12"
 compose = "1.13.0"

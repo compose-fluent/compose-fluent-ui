@@ -31,7 +31,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.ExperimentalFluentApi
-import io.github.composefluent.lightColors
+import java.awt.Toolkit
+import javax.swing.Timer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -142,7 +143,106 @@ class ScrollbarTest {
     }
 
     @Test
-    fun trackFadesLinearlyBeforeThumbFinishesExpanding() = withScene { scene, recomposer ->
+    fun acrylicSamplesNearbyContentOnlyWhileExpanded() = withScene { scene, recomposer ->
+        val backdrop = mutableStateOf(Color.Black)
+        val length = mutableStateOf(300)
+        val state = object : ScrollIndicatorState {
+            override val scrollOffset = 100
+            override val contentSize get() = length.value
+            override val viewportSize = 100
+        }
+        scene.setContent {
+            Box(
+                Modifier.fillMaxSize()
+                    .scrollbar(state, Orientation.Vertical, onThumbDrag = {})
+                    .drawBehind {
+                        drawRect(backdrop.value)
+                        // The sampled pixel itself stays black. Only blur can pick up its neighbours.
+                        drawRect(Color.Black, Offset(293f, 0f), Size(3f, size.height))
+                    },
+            )
+        }
+        var time = 1_000_000_000L
+        fun render(frames: Int): Float {
+            val image = ImageBitmap(300, 300)
+            repeat(frames) {
+                time += 50_000_000L
+                recomposer.performFrame(time)
+                scene.measureAndLayout()
+                scene.draw(Canvas(image))
+            }
+            val pixels = image.toPixelMap()
+            assertEquals(backdrop.value, pixels[287, 48])
+            assertEquals(backdrop.value, pixels[288, 0])
+            return pixels[294, 48].red
+        }
+        assertEquals(0f, render(2))
+        val point = Offset(294f, 150f)
+        scene.sendPointerEvent(PointerEventType.Move, point)
+        scene.sendPointerEvent(PointerEventType.Press, point, button = PointerButton.Primary)
+        awaitHoverDelay()
+        val dark = render(6)
+        backdrop.value = Color.White
+        val light = render(3)
+        assertTrue(light > dark + 0.04f, "Expected blur to follow the backdrop ($dark -> $light)")
+        length.value = 100
+        assertEquals(0f, render(2))
+        length.value = 300
+        assertEquals(light, render(3), 0.02f)
+        scene.sendPointerEvent(PointerEventType.Release, point, button = PointerButton.Primary)
+        scene.sendPointerEvent(PointerEventType.Move, Offset(150f, 150f))
+        awaitHoverDelay()
+        assertEquals(0f, render(6))
+    }
+
+    private fun awaitHoverDelay() {
+        // The hover delay uses coroutine time, independent of the scene's frame clock.
+        val loop = Toolkit.getDefaultToolkit().systemEventQueue.createSecondaryLoop()
+        Timer(600) { loop.exit() }.apply { isRepeats = false }.start()
+        loop.enter()
+    }
+
+    @Test
+    fun horizontalModifierSamplesItsContentOnHover() = withScene { scene, recomposer ->
+        val backdrop = mutableStateOf(Color.Black)
+        val state = object : ScrollIndicatorState {
+            override val scrollOffset = 100
+            override val contentSize = 300
+            override val viewportSize = 100
+        }
+        scene.setContent {
+            Box(
+                Modifier.fillMaxSize()
+                    .scrollbar(state, Orientation.Horizontal)
+                    .drawBehind {
+                        drawRect(backdrop.value)
+                        drawRect(Color.Black, Offset(0f, 293f), Size(size.width, 3f))
+                    },
+            )
+        }
+        var time = 1_000_000_000L
+        fun render(): Float {
+            val image = ImageBitmap(300, 300)
+            repeat(8) {
+                time += 50_000_000L
+                recomposer.performFrame(time)
+                scene.measureAndLayout()
+                scene.draw(Canvas(image))
+            }
+            return image.toPixelMap()[48, 294].red
+        }
+        assertEquals(0f, render())
+        scene.sendPointerEvent(PointerEventType.Move, Offset(150f, 294f))
+        render()
+        awaitHoverDelay()
+        val dark = render()
+        backdrop.value = Color.White
+        val light = render()
+        assertTrue(light > dark + 0.04f, "Expected horizontal blur ($dark -> $light)")
+    }
+
+    @Test
+    fun pressKeepsHoverDelayAndReversalsHoldBothAnimations() = withScene { scene, recomposer ->
         val state = object : ScrollIndicatorState {
             override val scrollOffset = 100
             override val contentSize = 300
@@ -176,20 +276,46 @@ class ScrollbarTest {
         val point = Offset(295f, 150f)
         scene.sendPointerEvent(PointerEventType.Move, point)
         scene.sendPointerEvent(PointerEventType.Press, point, button = PointerButton.Primary)
-        val start = 16L
-        frame(start)
+        // Advancing the frame clock alone must not bypass the hover delay on press.
+        assertEquals(0f to 2.0, frame(16))
+        assertEquals(0f to 2.0, frame(200))
+        awaitHoverDelay()
+        val start = 600L
+        assertEquals(0f to 2.0, frame(start))
+        val firstFade = frame(start + 16)
         val halfFade = frame(start + 42)
-        // Leaving during expansion must not freeze either animation during the collapse delay.
-        scene.sendPointerEvent(PointerEventType.Release, point, button = PointerButton.Primary)
-        scene.sendPointerEvent(PointerEventType.Move, Offset(150f, 150f))
         val fullFade = frame(start + 83)
         val expanded = frame(start + 167)
-        assertEquals(lightColors().background.acrylic.default.red, expanded.first, 0.01f)
+        // Acrylic over black is lighter than the source but darker than the opaque theme tint.
+        assertTrue(expanded.first in 0.7f..0.95f)
+        assertEquals(expanded.first * 16f / 83f, firstFade.first, 0.01f)
         assertEquals(expanded.first * 42f / 83f, halfFade.first, 0.02f)
         assertEquals(expanded.first, fullFade.first, 0.01f)
         assertTrue(halfFade.second in 4.6..4.9)
         assertTrue(fullFade.second in 5.4..5.7)
         assertEquals(6.0, expanded.second, 0.02)
+
+        val outside = Offset(150f, 150f)
+        scene.sendPointerEvent(PointerEventType.Release, point, button = PointerButton.Primary)
+        scene.sendPointerEvent(PointerEventType.Move, outside)
+        awaitHoverDelay()
+        frame(1400)
+        val contracting = frame(1442)
+        assertTrue(contracting.second in 3.1..3.4)
+        assertEquals(expanded.first * 41f / 83f, contracting.first, 0.02f)
+        scene.sendPointerEvent(PointerEventType.Move, point)
+        assertEquals(contracting, frame(1650))
+
+        awaitHoverDelay()
+        frame(2050)
+        val expanding = frame(2092)
+        assertTrue(expanding.first > contracting.first && expanding.first < expanded.first)
+        assertTrue(expanding.second > contracting.second && expanding.second < expanded.second)
+        scene.sendPointerEvent(PointerEventType.Move, outside)
+        assertEquals(expanding, frame(2300))
+        awaitHoverDelay()
+        frame(2700)
+        assertEquals(0f to 2.0, frame(2867))
     }
 
     @Test
@@ -232,6 +358,7 @@ class ScrollbarTest {
         val thumb = Offset(294f, 150f)
         scene.sendPointerEvent(PointerEventType.Move, thumb)
         scene.sendPointerEvent(PointerEventType.Press, thumb, button = PointerButton.Primary)
+        awaitHoverDelay()
         render()
         val pixels = bitmap.toPixelMap()
         assertEquals(Color.Red, pixels[294, 150])
