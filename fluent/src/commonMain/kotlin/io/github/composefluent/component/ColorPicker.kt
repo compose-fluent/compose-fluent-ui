@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInParent
@@ -1004,6 +1005,7 @@ internal fun rememberAlphaGradient(color: Color): Brush {
     }
 }
 
+// Keep the checkerboard in the clip layer. Only the color or gradient above it changes on drag.
 private fun Modifier.alphaBackground(shape: Shape = RectangleShape, enabled: Boolean = true) =
     if (!enabled) this else clip(shape).drawWithCache {
         val strokeSize = 4.dp.toPx()
@@ -1037,7 +1039,7 @@ private fun Modifier.alphaBackground(shape: Shape = RectangleShape, enabled: Boo
                 pointMode = PointMode.Points
             )
         }
-    }
+    }.graphicsLayer()
 
 
 /**
