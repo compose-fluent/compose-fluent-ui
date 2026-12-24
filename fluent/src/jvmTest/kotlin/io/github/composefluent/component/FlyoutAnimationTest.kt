@@ -45,6 +45,7 @@ import io.github.composefluent.scheme.VisualStateScheme
 import java.awt.EventQueue
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -857,13 +858,16 @@ class FlyoutAnimationTest {
 }
 
 @OptIn(InternalComposeUiApi::class)
-internal fun withScene(block: (ComposeScene, FrameRecomposer) -> Unit) {
+internal fun withScene(
+    context: CoroutineContext = EmptyCoroutineContext,
+    block: (ComposeScene, FrameRecomposer) -> Unit
+) {
     EventQueue.invokeAndWait {
         registerSkikoComposeImplementation()
         val recomposer = FrameRecomposer(object : CoroutineDispatcher() {
             override fun isDispatchNeeded(context: CoroutineContext) = !EventQueue.isDispatchThread()
             override fun dispatch(context: CoroutineContext, block: Runnable) = EventQueue.invokeLater(block)
-        })
+        } + context)
         val scene = CanvasLayersComposeScene(recomposer, size = IntSize(300, 300))
         try {
             block(scene, recomposer)

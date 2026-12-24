@@ -1231,8 +1231,8 @@ private fun EditableComboBoxField(
  * Clicking the text field gives it focus and selects its text without opening the popup. Clicking
  * the drop-down button focuses the field, selects its text, and opens the popup. The first item
  * whose [itemText] exactly equals the current text is shown as selected.
- * Large lists build a first-match lookup once per popup. Supply the overload with
- * `itemIndex` to reuse an existing index and avoid building it on first open.
+ * Large lists index progressively up to the first matching block in each popup.
+ * Supply the overload with `itemIndex` to reuse an existing index.
  *
  * @param T Type of each item in [items].
  * @param state State that owns the editable text and selection.
@@ -1343,29 +1343,49 @@ internal fun <T> rememberComboBoxMatch(
     itemText: (Int, T) -> String,
     text: String?
 ): Int? {
-    if (items.size <= EagerPopupItemLimit) {
+    val count = items.size
+    if (count <= EagerPopupItemLimit) {
         if (text == null) return null
         return items.withIndex().firstOrNull { (i, item) -> itemText(i, item) == text }?.index
     }
-    val first by remember(items, itemText) {
-        derivedStateOf { if (items.isEmpty()) null else itemText(0, items.first()) }
-    }
-    val lookup by remember(items, itemText) {
-        derivedStateOf {
-            buildMap<String, Int>(items.size) {
-                items.forEachIndexed { index, item ->
-                    if (index != 0) {
-                        val label = itemText(index, item)
-                        if (label !in this) put(label, index)
-                    }
-                }
+    // Grow by powers of two. An early hit reads at most twice the required
+    // prefix, and a subsequent miss consults only logarithmically many maps.
+    val values = if (items is SnapshotStateList<T>) items.toList() else items
+    // A live List view (e.g. asReversed) can keep its identity when its size changes.
+    val blocks = remember(values, itemText, count) {
+        buildList {
+            var start = 0
+            while (start < count) {
+                val length = minOf(maxOf(start, 1), count - start)
+                add(labelBlock(values, itemText, start, length))
+                start += length
             }
         }
     }
-    return when (text) {
-        null -> null
-        first -> 0
-        else -> lookup[text]
+    if (text == null) return null
+    for (block in blocks) {
+        block.value[text]?.let { return it }
+    }
+    return null
+}
+
+private fun <T> labelBlock(
+    items: List<T>,
+    itemText: (Int, T) -> String,
+    start: Int,
+    length: Int
+): State<Map<String, Int>> = derivedStateOf {
+    // A previous block may be re-evaluated after a live view shrinks but before
+    // the popup has recomposed with the new block boundaries.
+    val available = minOf(length, items.size - start)
+    if (available <= 0) return@derivedStateOf emptyMap()
+    val iterator = items.listIterator(start)
+    buildMap(available) {
+        repeat(available) { offset ->
+            val index = start + offset
+            val label = itemText(index, iterator.next())
+            if (label !in this) put(label, index)
+        }
     }
 }
 
@@ -1375,7 +1395,8 @@ internal fun <T> rememberComboBoxMatch(
  * Matching begins after [matchDebounceMillis] without text changes. New input cancels the
  * previous suspending lookup. When [itemIndex] is omitted, lookup is deferred to the popup
  * and cached in batches. A custom lookup must also return the first exact match.
- * If the popup is open when matching completes, the matching item is scrolled into view.
+ * Matches scroll into view while the popup is open. Scrolling manually while waiting
+ * for the opening query preserves the user's position until the next query.
  *
  * @param T Type of each item in [items].
  * @param state State that owns the editable text and selection.
@@ -1460,6 +1481,7 @@ fun <T> LazyEditableComboBox(
         LazyEditableComboBoxItems(
             items = items,
             selectedIndex = match?.takeIf(items.indices::contains),
+            asyncField = if (itemIndex != null || query != null || items.size > LabelBatchSize) state else null,
             key = key,
             contentType = contentType,
             onItemSelected = onItemSelected,
@@ -1498,18 +1520,8 @@ internal fun <T> rememberLazyComboBoxMatch(
     val values = if (items is SnapshotStateList<T>) items.toList() else items
     val batches = remember(values, itemText, count) {
         List(1 + (count - 1) / LabelBatchSize) { batch ->
-            derivedStateOf {
-                val start = batch * LabelBatchSize
-                val length = minOf(LabelBatchSize, count - start)
-                val iterator = values.listIterator(start)
-                buildMap<String, Int>(length) {
-                    repeat(length) { offset ->
-                        val index = start + offset
-                        val label = itemText(index, iterator.next())
-                        if (label !in this) put(label, index)
-                    }
-                }
-            }
+            val start = batch * LabelBatchSize
+            labelBlock(values, itemText, start, minOf(LabelBatchSize, count - start))
         }
     }
     var ready by remember(batches) { mutableIntStateOf(0) }
@@ -1680,23 +1692,14 @@ private fun <T> EditableComboBoxItems(
 private fun <T> LazyEditableComboBoxItems(
     items: List<T>,
     selectedIndex: Int?,
+    asyncField: TextFieldState? = null,
     key: ((index: Int, item: T) -> Any)?,
     contentType: (index: Int, item: T) -> Any?,
     onItemSelected: (index: Int, item: T) -> Unit,
     content: @Composable (index: Int, item: T) -> Unit
 ) {
-    val initialIndex = selectedIndex ?: 0
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
-
-    LaunchedEffect(selectedIndex, listState) {
-        val index = selectedIndex ?: return@LaunchedEffect
-        val layoutInfo = listState.layoutInfo
-        val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
-        val isFullyVisible = itemInfo != null &&
-            itemInfo.offset >= layoutInfo.viewportStartOffset &&
-            itemInfo.offset + itemInfo.size <= layoutInfo.viewportEndOffset
-        if (!isFullyVisible) listState.animateScrollToItem(index)
-    }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex ?: 0)
+    PositionEditableSelection(listState, selectedIndex, asyncField)
 
     LazyComboBoxItems(
         items = items,
@@ -1708,6 +1711,47 @@ private fun <T> LazyEditableComboBoxItems(
         modifier = Modifier.fillMaxWidth(),
         content = content
     )
+}
+
+// A delayed first result should behave like an index known at popup creation.
+// Never pull the viewport back if the user scrolled while waiting for it.
+@Composable
+internal fun PositionEditableSelection(
+    listState: LazyListState,
+    selectedIndex: Int?,
+    asyncField: TextFieldState? = null
+) {
+    var openingQuery by remember(listState, asyncField) {
+        mutableStateOf(if (selectedIndex == null) asyncField?.text?.toString() else null)
+    }
+    LaunchedEffect(selectedIndex, listState, asyncField) {
+        val opening = openingQuery
+        if (selectedIndex == null) {
+            if (opening != null && asyncField != null) {
+                // Editing away and then back is a new request, even if the text matches.
+                snapshotFlow { asyncField.text.toString() }.first { it != opening }
+                openingQuery = null
+            }
+            return@LaunchedEffect
+        }
+        val index = selectedIndex
+        val initial = opening != null && opening == asyncField?.text?.toString()
+        openingQuery = null
+        if (initial && (listState.isScrollInProgress || listState.firstVisibleItemIndex != 0 ||
+                listState.firstVisibleItemScrollOffset != 0)
+        ) return@LaunchedEffect
+
+        val layout = listState.layoutInfo
+        val rows = layout.visibleItemsInfo
+        val row = rows.firstOrNull { it.index == index }
+        if (row != null && row.offset >= layout.viewportStartOffset &&
+            row.offset + row.size <= layout.viewportEndOffset
+        ) return@LaunchedEffect
+
+        val distance = kotlin.math.abs(index - listState.firstVisibleItemIndex)
+        if (initial || distance > rows.size * 2) listState.scrollToItem(index)
+        else listState.animateScrollToItem(index)
+    }
 }
 
 @Composable

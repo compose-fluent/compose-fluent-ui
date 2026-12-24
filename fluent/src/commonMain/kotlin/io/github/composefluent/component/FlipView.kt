@@ -9,7 +9,6 @@ import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -49,6 +48,7 @@ import io.github.composefluent.background.MaterialContainer
 import io.github.composefluent.background.MaterialContainerScope
 import io.github.composefluent.background.MaterialDefaults
 import io.github.composefluent.scheme.PentaVisualScheme
+import io.github.composefluent.scheme.VisualState
 import io.github.composefluent.scheme.VisualStateScheme
 import io.github.composefluent.scheme.collectVisualState
 import kotlinx.coroutines.launch
@@ -322,14 +322,20 @@ private fun FlipViewContainer(
     content: @Composable () -> Unit
 ) {
     MaterialContainer(modifier = modifier.clip(FluentTheme.shapes.overlay)) {
-        val interactionSource = remember { MutableInteractionSource() }
-        val isHovered = interactionSource.collectIsHoveredAsState()
+        val interactionSource = if (enabled && (nextPageVisible || previousPageVisible)) {
+            remember { MutableInteractionSource() }
+        } else null
+        // Keep the same content slot while pages are added or navigation is disabled.
         Box(
             propagateMinConstraints = true,
-            modifier = Modifier.behindMaterial()
-                .hoverable(interactionSource, enabled = enabled)
+            modifier = if (interactionSource != null) {
+                Modifier.behindMaterial().hoverable(interactionSource)
+            } else Modifier
         ) {
             content()
+        }
+        if (interactionSource == null || !interactionSource.collectIsHoveredAsState().value) {
+            return@MaterialContainer
         }
         if (isVertical) {
             PageButton(
@@ -337,7 +343,7 @@ private fun FlipViewContainer(
                 isVertical = true,
                 type = FontIconPrimitive.CaretDown,
                 onClick = onNextPageClick,
-                visible = nextPageVisible && isHovered.value,
+                visible = nextPageVisible,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 1.dp)
@@ -348,7 +354,7 @@ private fun FlipViewContainer(
                 isVertical = true,
                 type = FontIconPrimitive.CaretUp,
                 onClick = onPreviousPageClick,
-                visible = previousPageVisible && isHovered.value,
+                visible = previousPageVisible,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 1.dp)
@@ -360,7 +366,7 @@ private fun FlipViewContainer(
                 isVertical = false,
                 type = FontIconPrimitive.CaretRight,
                 onClick = onNextPageClick,
-                visible = nextPageVisible && isHovered.value,
+                visible = nextPageVisible,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .padding(end = 1.dp)
@@ -372,7 +378,7 @@ private fun FlipViewContainer(
                 isVertical = false,
                 type = FontIconPrimitive.CaretLeft,
                 onClick = onPreviousPageClick,
-                visible = previousPageVisible && isHovered.value,
+                visible = previousPageVisible,
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .padding(start = 1.dp)
@@ -394,7 +400,8 @@ private fun MaterialContainerScope.PageButton(
 ) {
     if (visible) {
         val interactionSource = remember { MutableInteractionSource() }
-        val currentColor = colors.schemeFor(interactionSource.collectVisualState(false))
+        val visualState = interactionSource.collectVisualState(false)
+        val currentColor = colors.schemeFor(visualState)
         Box(
             contentAlignment = Alignment.Center,
             modifier = modifier
@@ -412,9 +419,8 @@ private fun MaterialContainerScope.PageButton(
                 LocalContentAlpha provides currentColor.contentColor.alpha,
                 LocalTextStyle provides LocalTextStyle.current.copy(color = currentColor.contentColor)
             ) {
-                val isPressed = interactionSource.collectIsPressedAsState()
                 val scale = animateFloatAsState(
-                    targetValue = if (isPressed.value) { 7/8f } else 1f,
+                    targetValue = if (visualState == VisualState.Pressed) 7 / 8f else 1f,
                     animationSpec = tween(FluentDuration.ShortDuration, easing = FluentEasing.FastInvokeEasing)
                 )
                 FontIconSolid8(

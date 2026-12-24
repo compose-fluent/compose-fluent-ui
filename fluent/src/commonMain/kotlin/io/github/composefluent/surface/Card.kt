@@ -67,9 +67,23 @@ fun Card(
     interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
     content: @Composable () -> Unit
 ) {
-    val visualState = interactionSource.collectVisualState(disabled)
-    val colors = cardColors.schemeFor(visualState)
+    CardSurface(
+        onClick, modifier, shape, disabled,
+        cardColors.schemeFor(interactionSource.collectVisualState(disabled)),
+        interactionSource, content
+    )
+}
 
+@Composable
+internal fun CardSurface(
+    onClick: () -> Unit,
+    modifier: Modifier,
+    shape: Shape,
+    disabled: Boolean,
+    colors: CardColor,
+    interactionSource: MutableInteractionSource,
+    content: @Composable () -> Unit
+) {
     val fillColor = animateColorAsState(
         colors.fillColor,
         animationSpec = tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)

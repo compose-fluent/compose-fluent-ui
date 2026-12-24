@@ -4,14 +4,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -44,7 +42,7 @@ import io.github.composefluent.LocalContentColor
 import io.github.composefluent.ProvideTextStyle
 import io.github.composefluent.scheme.PentaVisualScheme
 import io.github.composefluent.scheme.VisualStateScheme
-import io.github.composefluent.scheme.collectVisualState
+import io.github.composefluent.scheme.collectVisualInteractions
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 
@@ -84,28 +82,25 @@ fun RatingControl(
     val valueRange = 0f..maxRating.toFloat()
     require(value in valueRange) { "value is invalid" }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val isHovered by interactionSource.collectIsHoveredAsState()
+    val itemPositions = remember(maxRating, rtl) { mutableStateListOf(*Array(maxRating) { Rect.Zero }) }
+    val hoveredX = remember(isReadOnly, disabled, interactionSource) { mutableStateOf<Float?>(null) }
+    val interactions = interactionSource.collectVisualInteractions { event ->
+        if (event is PressInteraction.Release && !disabled && !isReadOnly) {
+            val x = hoveredX.value ?: event.press.pressPosition.x
+            val target = getValueByOffset(stepValue, x, itemPositions, rtl)
+            onValueChanged(if (isClearEnabled && value == target) 0f else target)
+        }
+    }
+    val color = colors.schemeFor(interactions.visualState(disabled))
+    val isHovered = interactions.isHovered
     val displayPlaceholder = value == 0f && placeholderValue > 0f && !isHovered
     val displayedValue by rememberUpdatedState(if (displayPlaceholder) placeholderValue else value)
-    val itemPositions = remember(maxRating, rtl) { mutableStateListOf(*Array(maxRating) { Rect.Zero }) }
-    val color = colors.schemeFor(interactionSource.collectVisualState(disabled))
-    val hoveredX = remember(isReadOnly, disabled, interactionSource) { mutableStateOf<Float?>(null) }
     // Both clip layers use one hit test. Motion inside a discrete star keeps the same outline.
     val shapeFraction by remember(maxRating, rtl, stepValue, hoveredX) {
         derivedStateOf(structuralEqualityPolicy()) {
             val rating = hoveredX.value?.let { getValueByOffset(stepValue, it, itemPositions, rtl) }
                 ?: displayedValue
             parseValueToFraction(itemPositions, rating)
-        }
-    }
-    if (!disabled && !isReadOnly) {
-        val onRelease by rememberUpdatedState<(PressInteraction.Release) -> Unit> { event ->
-            val x = hoveredX.value ?: event.press.pressPosition.x
-            val target = getValueByOffset(stepValue, x, itemPositions, rtl)
-            onValueChanged(if (isClearEnabled && value == target) 0f else target)
-        }
-        LaunchedEffect(interactionSource) {
-            interactionSource.interactions.collect { if (it is PressInteraction.Release) onRelease(it) }
         }
     }
 
@@ -281,43 +276,41 @@ private fun drawStar(
     itemPositions: MutableList<Rect>? = null
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(ratingSpacing), modifier = modifier) {
-        val (icon, iconColor) = when {
-            selected -> FontIconPrimitive.FavoriteStarFull to when {
-                (!hasValue && isHovered) || displayPlaceholder -> color.placeholderColor
-                else -> color.selectedColor
-            }
-
-            else -> FontIconPrimitive.RatingStar to color.color
+        val icon = if (selected) FontIconPrimitive.FavoriteStarFull else FontIconPrimitive.RatingStar
+        val iconColor = when {
+            !selected -> color.color
+            (!hasValue && isHovered) || displayPlaceholder -> color.placeholderColor
+            else -> color.selectedColor
         }
         val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-        repeat(maxRating) { index ->
-            val position = if (itemPositions == null) Modifier else Modifier.onPlaced {
-                val x = it.positionInParent().x
-                val widthPx = it.size.width
-                val left = if (rtl) (it.parentLayoutCoordinates?.size?.width ?: 0) - x - widthPx else x
-                itemPositions[index] = Rect(left, 0f, left + widthPx, it.size.height.toFloat())
-            }
-            Box(modifier = position) {
-                CompositionLocalProvider(
-                    LocalContentColor provides iconColor,
-                    LocalContentAlpha provides iconColor.alpha
-                ) {
+        CompositionLocalProvider(
+            LocalContentColor provides iconColor,
+            LocalContentAlpha provides iconColor.alpha
+        ) {
+            repeat(maxRating) { index ->
+                val position = if (itemPositions == null) Modifier else Modifier.onPlaced {
+                    val x = it.positionInParent().x
+                    val widthPx = it.size.width
+                    val left = if (rtl) (it.parentLayoutCoordinates?.size?.width ?: 0) - x - widthPx else x
+                    itemPositions[index] = Rect(left, 0f, left + widthPx, it.size.height.toFloat())
+                }
+                Box(modifier = position) {
                     FontIcon(
                         type = icon,
                         contentDescription = null,
                         size = FontIconSize(width.value)
                     )
-                }
-                if (isHovered && !hasValue && selected) {
-                    CompositionLocalProvider(
-                        LocalContentColor provides color.color,
-                        LocalContentAlpha provides color.color.alpha
-                    ) {
-                        FontIcon(
-                            type = FontIconPrimitive.RatingStar,
-                            contentDescription = null,
-                            size = FontIconSize(width.value)
-                        )
+                    if (isHovered && !hasValue && selected) {
+                        CompositionLocalProvider(
+                            LocalContentColor provides color.color,
+                            LocalContentAlpha provides color.color.alpha
+                        ) {
+                            FontIcon(
+                                type = FontIconPrimitive.RatingStar,
+                                contentDescription = null,
+                                size = FontIconSize(width.value)
+                            )
+                        }
                     }
                 }
             }

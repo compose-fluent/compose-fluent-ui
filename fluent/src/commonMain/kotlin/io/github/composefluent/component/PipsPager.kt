@@ -19,8 +19,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -31,8 +31,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -248,9 +250,21 @@ private fun PipsPager(
     modifier: Modifier,
 ) {
     val size = PipsItemWidth * minOf(visibleCount, count)
-    val listState = rememberLazyListState()
+    val density = LocalDensity.current
+    val itemSize = with(density) { PipsItemWidth.roundToPx() }.coerceAtLeast(1)
+    // The caller's restored selection owns the position. Restoring an independent list
+    // offset could briefly show a different page, e.g. after saving mid-animation.
+    val listState = remember {
+        val initialIndex = if (selectedIndex in 0 until count) selectedIndex else 0
+        val center = ((with(density) { size.roundToPx() } - itemSize) / 2f).roundToInt()
+        val initialScroll = (initialIndex.toLong() * itemSize - center).coerceAtLeast(0L)
+        LazyListState(
+            firstVisibleItemIndex = (initialScroll / itemSize).toInt(),
+            firstVisibleItemScrollOffset = (initialScroll % itemSize).toInt()
+        )
+    }
     val bringIntoViewRequester = remember { BringIntoViewRequester() }
-    val itemSize = with(LocalDensity.current) { PipsItemWidth.roundToPx() }
+    var positioned by remember(listState) { mutableStateOf(false) }
     val viewportSize by remember(listState, isVertical) {
         derivedStateOf {
             val viewport = listState.layoutInfo.viewportSize
@@ -343,25 +357,26 @@ private fun PipsPager(
             )
         }
     }
-    // A scroll changes item offsets on every frame. Only a new target or size should restart it.
-    LaunchedEffect(listState, selectedIndex, count, viewportSize, itemSize) {
-        if (selectedIndex !in 0 until count || viewportSize <= 0) return@LaunchedEffect
-        val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == selectedIndex }
-        val centerOffset = (viewportSize - itemSize) / 2f
-        if (item == null) {
-            listState.animateScrollToItem(selectedIndex, scrollOffset = -centerOffset.roundToInt())
-        } else {
-            val scrollOffset = item.offset - centerOffset
-            if ((scrollOffset > 0 && listState.canScrollForward) ||
-                (scrollOffset < 0 && listState.canScrollBackward)
-            ) {
-                listState.animateScrollBy(scrollOffset, FlipViewDefaults.scrollAnimationSpec())
+    if (selectedIndex in 0 until count && viewportSize > 0) {
+        // Only a new target or size should restart positioning, never changing item offsets.
+        LaunchedEffect(listState, selectedIndex, count, viewportSize, itemSize) {
+            val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == selectedIndex }
+            val centerOffset = ((viewportSize - itemSize) / 2f).roundToInt()
+            val needsScroll = item == null ||
+                (item.offset > centerOffset && listState.canScrollForward) ||
+                (item.offset < centerOffset && listState.canScrollBackward)
+            if (!positioned) {
+                if (needsScroll) listState.scrollToItem(selectedIndex, scrollOffset = -centerOffset)
+                positioned = true
+            } else if (item == null) {
+                listState.animateScrollToItem(selectedIndex, scrollOffset = -centerOffset)
+            } else if (needsScroll) {
+                listState.animateScrollBy(
+                    (item.offset - centerOffset).toFloat(), FlipViewDefaults.scrollAnimationSpec()
+                )
             }
         }
-    }
-    // Relocate the parent only for a new selection. Resizing or appending pages
-    // should not pull a pager that the user scrolled past back into view.
-    if (selectedIndex in 0 until count && viewportSize > 0) {
+        // Relocate the parent on mount or selection, not when resizing or appending pages.
         LaunchedEffect(selectedIndex) { bringIntoViewRequester.bringIntoView() }
     }
 }

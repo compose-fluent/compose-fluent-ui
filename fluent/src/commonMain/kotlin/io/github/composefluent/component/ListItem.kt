@@ -5,8 +5,10 @@ import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.HoverInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +28,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -42,7 +47,8 @@ import io.github.composefluent.background.AnimatedFillLayer
 import io.github.composefluent.background.BackgroundSizing
 import io.github.composefluent.scheme.PentaVisualScheme
 import io.github.composefluent.scheme.VisualStateScheme
-import io.github.composefluent.scheme.collectVisualState
+import io.github.composefluent.scheme.collectVisualInteractions
+import kotlin.math.roundToInt
 
 /**
  * A composable function that represents a list item.
@@ -82,7 +88,7 @@ fun ListItem(
 ) {
     ListItem(
         indicator = if (selectionType == ListItemSelectionType.Standard) {
-            { ListItemDefaults.Indicator(selected, enabled) }
+            { ListItemIndicator(selected, enabled) }
         } else {
             null
         },
@@ -139,7 +145,27 @@ fun ListItem(
     enabled: Boolean = true,
     colors: VisualStateScheme<ListItemColor> = ListItemDefaults.defaultListItemColors(),
 ) {
-    ListItemSurface(modifier, onClick, indicator, interaction, enabled, colors) { rowModifier, color ->
+    ListItemWithHover(
+        onClick, text, modifier, selectionIcon, indicator, icon, trailing, interaction, enabled, colors,
+        onHoverEnter = null
+    )
+}
+
+@Composable
+internal fun ListItemWithHover(
+    onClick: () -> Unit,
+    text: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    selectionIcon: (@Composable () -> Unit)? = null,
+    indicator: (@Composable () -> Unit)? = null,
+    icon: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    interaction: MutableInteractionSource? = null,
+    enabled: Boolean = true,
+    colors: VisualStateScheme<ListItemColor> = ListItemDefaults.defaultListItemColors(),
+    onHoverEnter: (() -> Unit)?
+) {
+    ListItemSurface(modifier, onClick, indicator, interaction, enabled, colors, onHoverEnter) { rowModifier, color ->
         Row(
             modifier = rowModifier,
             horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.Start),
@@ -177,10 +203,16 @@ internal fun ListItemSurface(
     interaction: MutableInteractionSource?,
     enabled: Boolean,
     colors: VisualStateScheme<ListItemColor>,
+    onHoverEnter: (() -> Unit)? = null,
     content: @Composable (Modifier, ListItemColor) -> Unit
 ) {
     val actualInteraction = interaction ?: remember { MutableInteractionSource() }
-    val color = colors.schemeFor(actualInteraction.collectVisualState(!enabled))
+    val interactions = actualInteraction.collectVisualInteractions(
+        if (onHoverEnter == null) null else {
+            { event -> if (event is HoverInteraction.Enter) onHoverEnter() }
+        }
+    )
+    val color = colors.schemeFor(interactions.visualState(!enabled))
 
     val fillColor = animateColorAsState(
         color.fillColor,
@@ -364,10 +396,8 @@ object ListItemDefaults {
         color: Color = FluentTheme.colors.fillAccent.default,
         disabledColor: Color = FluentTheme.colors.fillAccent.disabled
     ) {
-        val height by updateTransition(visible).animateDp(transitionSpec = {
-            if (targetState) tween(FluentDuration.ShortDuration, easing = FluentEasing.FastInvokeEasing)
-            else tween(FluentDuration.QuickDuration, easing = FluentEasing.SoftDismissEasing)
-        }, targetValueByState = { if (it) 16.dp else 0.dp })
+        // A standalone indicator participates in layout and collapses when hidden.
+        val height by listItemIndicatorHeight(visible)
         Box(
             modifier = Modifier
                 .size(width = 3.dp, height = height)
@@ -454,6 +484,31 @@ object ListItemDefaults {
         pressed = pressed,
         disabled = disabled
     )
+}
+
+@Composable
+private fun listItemIndicatorHeight(visible: Boolean) =
+    updateTransition(visible).animateDp(transitionSpec = {
+        if (targetState) tween(FluentDuration.ShortDuration, easing = FluentEasing.FastInvokeEasing)
+        else tween(FluentDuration.QuickDuration, easing = FluentEasing.SoftDismissEasing)
+    }, targetValueByState = { if (it) 16.dp else 0.dp })
+
+// Standard list rows already reserve enough space. Animate only the painted segment.
+@Composable
+internal fun ListItemIndicator(visible: Boolean, enabled: Boolean) {
+    val color = if (enabled) FluentTheme.colors.fillAccent.default else FluentTheme.colors.fillAccent.disabled
+    val height by listItemIndicatorHeight(visible)
+    Canvas(Modifier.size(3.dp, 16.dp)) {
+        val span = height.roundToPx().toFloat().coerceIn(0f, size.height)
+        if (span > 0f) {
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(0f, ((size.height - span) / 2).roundToInt().toFloat()),
+                size = Size(size.width, span),
+                cornerRadius = CornerRadius(minOf(size.width, span) / 2)
+            )
+        }
+    }
 }
 
 /**

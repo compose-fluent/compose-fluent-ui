@@ -40,8 +40,8 @@ import io.github.composefluent.background.Layer
 import io.github.composefluent.scheme.PentaVisualScheme
 import io.github.composefluent.scheme.VisualStateScheme
 import io.github.composefluent.scheme.collectVisualState
-import io.github.composefluent.surface.Card
 import io.github.composefluent.surface.CardColor
+import io.github.composefluent.surface.CardSurface
 
 /**
  * An expander is a component that allows the user to show and hide a region of content.
@@ -200,12 +200,13 @@ fun CardExpanderItem(
     dropdown: (@Composable () -> Unit)? = null,
 ) {
     val targetInteractionSource = interactionSource ?: remember { MutableInteractionSource() }
-    val captionTextColor = captionColors.schemeFor(targetInteractionSource.collectVisualState(!enabled))
-    Card(
+    val visualState = targetInteractionSource.collectVisualState(!enabled)
+    val captionTextColor = captionColors.schemeFor(visualState)
+    CardSurface(
         onClick = onClick,
         modifier = modifier,
         disabled = !enabled,
-        cardColors = colors,
+        colors = colors.schemeFor(visualState),
         shape = shape,
         interactionSource = targetInteractionSource
     ) {

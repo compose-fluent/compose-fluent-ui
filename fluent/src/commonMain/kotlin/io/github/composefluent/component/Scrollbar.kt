@@ -11,10 +11,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -26,6 +25,7 @@ import androidx.compose.foundation.style.styleResolver
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -93,6 +93,8 @@ import io.github.composefluent.LocalContentColor
 import io.github.composefluent.animation.FluentDuration
 import io.github.composefluent.animation.FluentEasing
 import io.github.composefluent.background.MaterialDefaults
+import io.github.composefluent.scheme.VisualState
+import io.github.composefluent.scheme.collectVisualState
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -1632,21 +1634,37 @@ fun ScrollbarIndicator(
     enabled: Boolean = true,
     colors: ScrollbarColors = ScrollbarDefaults.colors(),
 ) {
-    val interaction = remember {
-        MutableInteractionSource()
-    }
-    val hovered by interaction.collectIsHoveredAsState()
-    val pressed by interaction.collectIsPressedAsState()
-    val scrollScope = rememberCoroutineScope()
-    val offset = with(LocalDensity.current) { ScrollbarDefaults.indicatorScrollOffset.toPx() }
-    val animationFraction by animateFloatAsState(
-        targetValue = if (visible) {
-            1f
-        } else {
-            0f
-        },
+    val opacity = animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
         animationSpec = tween(FluentDuration.ShortDuration, easing = FluentEasing.FastInvokeEasing)
     )
+    ScrollbarIndicatorSlot(adapter, isVertical, visible, opacity, forward, modifier, enabled, colors)
+}
+
+@Composable
+internal fun ScrollbarIndicatorSlot(
+    adapter: ScrollbarAdapter,
+    isVertical: Boolean,
+    visible: Boolean,
+    opacity: State<Float>,
+    forward: Boolean = false,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    colors: ScrollbarColors = ScrollbarDefaults.colors()
+) {
+    val slot = modifier.then(if (isVertical) Modifier.size(12.dp, 16.dp) else Modifier.size(16.dp, 12.dp))
+    // Preserve track geometry while dispensing with the icon and pointer input after fade-out.
+    val fading by remember(opacity) { derivedStateOf { opacity.value > 0f } }
+    if (!visible && !fading) {
+        Spacer(slot)
+        return
+    }
+    val interaction = remember { MutableInteractionSource() }
+    val state = interaction.collectVisualState(!enabled)
+    val pressed = state == VisualState.Pressed
+    val hovered = state == VisualState.Hovered
+    val scrollScope = rememberCoroutineScope()
+    val offset = with(LocalDensity.current) { ScrollbarDefaults.indicatorScrollOffset.toPx() }
     val targetScale by animateFloatAsState(
         if (pressed) {
             ScrollbarDefaults.indicatorPressedScale
@@ -1654,7 +1672,6 @@ fun ScrollbarIndicator(
             1f
         }
     )
-    val targetAlpha = animationFraction
     val tint = when {
         pressed -> colors.contentColorPressed
         hovered -> colors.contentColorHovered
@@ -1663,15 +1680,7 @@ fun ScrollbarIndicator(
     }
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .then(modifier)
-            .then(
-                if (isVertical) {
-                    Modifier.size(12.dp, 16.dp)
-                } else {
-                    Modifier.size(16.dp, 12.dp)
-                }
-            )
+        modifier = slot
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -1687,7 +1696,7 @@ fun ScrollbarIndicator(
             }.graphicsLayer {
                 scaleX = targetScale
                 scaleY = targetScale
-                alpha = targetAlpha
+                alpha = opacity.value
             }) {
         CompositionLocalProvider(
             LocalContentColor provides tint,

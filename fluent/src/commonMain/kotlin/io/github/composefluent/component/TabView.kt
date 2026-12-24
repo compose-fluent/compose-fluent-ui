@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SnapshotMutationPolicy
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
@@ -643,16 +644,16 @@ class TabItemEndDividerController(
 ) {
     private val hoverStates = mutableStateMapOf<Any, State<Boolean>>()
     // Only a change in visible key order can change adjacency. Scrolling also changes offsets.
-    private val visibleKeys by derivedStateOf(structuralEqualityPolicy()) {
-        state.layoutInfo.visibleItemsInfo.map { it.key }
+    private val visibleItems by derivedStateOf(TabOrderPolicy) {
+        state.layoutInfo.visibleItemsInfo
     }
     private val hideDividerItems by derivedStateOf(structuralEqualityPolicy()) {
-        val keys = visibleKeys
+        val items = visibleItems
         val selected = selectedKey()
         buildSet {
-            for (i in 1 until keys.size) {
-                val key = keys[i]
-                if (key == selected || hoverStates[key]?.value == true) add(keys[i - 1])
+            for (i in 1 until items.size) {
+                val key = items[i].key
+                if (key == selected || hoverStates[key]?.value == true) add(items[i - 1].key)
             }
         }
     }
@@ -674,6 +675,19 @@ class TabItemEndDividerController(
         return remember(this, key) {
             derivedStateOf { key !in hideDividerItems }
         }.value
+    }
+}
+
+// Compare keys directly on the layout snapshots. An unchanged visible range may still
+// have reordered tabs in its interior, and a pixel scroll need not allocate a key list.
+private object TabOrderPolicy : SnapshotMutationPolicy<List<LazyListItemInfo>> {
+    override fun equivalent(a: List<LazyListItemInfo>, b: List<LazyListItemInfo>): Boolean {
+        if (a === b) return true
+        if (a.size != b.size) return false
+        for (index in a.indices) {
+            if (a[index].key != b[index].key) return false
+        }
+        return true
     }
 }
 

@@ -1,5 +1,6 @@
 package io.github.composefluent.scheme
 
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.HoverInteraction
 import androidx.compose.foundation.interaction.Interaction
@@ -8,6 +9,7 @@ import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -24,14 +26,47 @@ import androidx.compose.runtime.setValue
  * @return The [VisualState] representing the current interaction state of the [InteractionSource].
  */
 @Composable
-fun InteractionSource.collectVisualState(disabled: Boolean, focusFirst: Boolean = false): VisualState {
-    var flags by remember(this) { mutableIntStateOf(0) }
-    LaunchedEffect(this) {
-        // A release ends its own press only. Multiple pointers and focus can overlap.
-        val active = mutableListOf<Interaction>()
-        interactions.collect { event ->
+fun InteractionSource.collectVisualState(disabled: Boolean, focusFirst: Boolean = false): VisualState =
+    collectVisualInteractions().visualState(disabled, focusFirst)
+
+/** Keep raw events and overlapping states available without another subscription. */
+@Composable
+internal fun InteractionSource.collectVisualInteractions(
+    onInteraction: ((Interaction) -> Unit)? = null
+): VisualInteractions {
+    val state = remember(this) { VisualInteractions(onInteraction) }
+    if (state.onInteraction !== onInteraction) {
+        SideEffect { state.onInteraction = onInteraction }
+    }
+    LaunchedEffect(this) { state.collectFrom(this@collectVisualInteractions) }
+    return state
+}
+
+internal class VisualInteractions(var onInteraction: ((Interaction) -> Unit)?) {
+    private var flags by mutableIntStateOf(0)
+    private var events: MutableList<Interaction>? = null
+    val isHovered get() = flags and HoveredFlag != 0
+    val isPressedOrFocusedOrDragged get() = flags and (PressedFlag or FocusedFlag or DraggedFlag) != 0
+
+    fun visualState(disabled: Boolean, focusFirst: Boolean = false): VisualState {
+        val state = flags
+        val pressed = state and PressedFlag != 0
+        val hovered = state and HoveredFlag != 0
+        val focused = state and FocusedFlag != 0
+        return if (focusFirst) VisualState.fromInteractionFocusFirst(pressed, hovered, disabled, focused)
+        else VisualState.fromInteraction(pressed, hovered, disabled, focused)
+    }
+
+    suspend fun collectFrom(source: InteractionSource) {
+        // A release ends its own press only. Allocate storage on the first interaction.
+        source.interactions.collect { event ->
+            onInteraction?.invoke(event)
+            val active = events ?: mutableListOf<Interaction>().also { events = it }
             when (event) {
-                is PressInteraction.Press, is HoverInteraction.Enter, is FocusInteraction.Focus -> active.add(event)
+                is PressInteraction.Press, is HoverInteraction.Enter, is FocusInteraction.Focus,
+                is DragInteraction.Start -> active.add(event)
+                is DragInteraction.Stop -> active.remove(event.start)
+                is DragInteraction.Cancel -> active.remove(event.start)
                 is PressInteraction.Release -> active.remove(event.press)
                 is PressInteraction.Cancel -> active.remove(event.press)
                 is HoverInteraction.Exit -> active.remove(event.enter)
@@ -43,23 +78,19 @@ fun InteractionSource.collectVisualState(disabled: Boolean, focusFirst: Boolean 
                 next = next or when (active[index]) {
                     is PressInteraction.Press -> PressedFlag
                     is HoverInteraction.Enter -> HoveredFlag
+                    is DragInteraction.Start -> DraggedFlag
                     else -> FocusedFlag
                 }
             }
             flags = next
         }
     }
-    val state = flags
-    val pressed = state and PressedFlag != 0
-    val hovered = state and HoveredFlag != 0
-    val focused = state and FocusedFlag != 0
-    return if (focusFirst) VisualState.fromInteractionFocusFirst(pressed, hovered, disabled, focused)
-    else VisualState.fromInteraction(pressed, hovered, disabled, focused)
 }
 
 private const val PressedFlag = 1
 private const val HoveredFlag = 2
 private const val FocusedFlag = 4
+private const val DraggedFlag = 8
 
 /**
  * Represents the visual state of a component.

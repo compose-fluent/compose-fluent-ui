@@ -274,9 +274,9 @@ fun MenuFlyoutScope.MenuFlyoutItem(
     }
 ) {
     val actualInteraction = interaction ?: remember { MutableInteractionSource() }
-    registerHoveredMenuItem(actualInteraction, noSubmenu)
     MenuRow(
         onClick = { onSelectedChanged(!selected) },
+        onHoverEnter = leafHoverHandler(actualInteraction),
         selected = selected,
         selectionType = selectionType,
         icon = icon,
@@ -313,9 +313,9 @@ fun MenuFlyoutScope.MenuFlyoutItem(
     colors: VisualStateScheme<ListItemColor> = ListItemDefaults.defaultListItemColors()
 ) {
     val actualInteraction = interaction ?: remember { MutableInteractionSource() }
-    registerHoveredMenuItem(actualInteraction, noSubmenu)
     MenuRow(
         onClick = onClick,
+        onHoverEnter = leafHoverHandler(actualInteraction),
         icon = icon,
         text = text,
         modifier = modifier,
@@ -393,6 +393,15 @@ fun MenuFlyoutScope.MenuFlyoutItem(
 
 internal interface MenuColumnOwner {
     val columns: MenuColumns?
+    val onLeafHover: (() -> Unit)?
+}
+
+@Composable
+private fun MenuFlyoutScope.leafHoverHandler(interaction: MutableInteractionSource): (() -> Unit)? {
+    val handler = (this as? MenuColumnOwner)?.onLeafHover
+    // Custom scopes own registration and may have additional hover behavior.
+    if (handler == null) registerHoveredMenuItem(interaction, noSubmenu)
+    return handler
 }
 
 @Composable
@@ -406,11 +415,12 @@ private fun MenuFlyoutScope.MenuRow(
     enabled: Boolean,
     colors: VisualStateScheme<ListItemColor>,
     selected: Boolean = false,
-    selectionType: ListItemSelectionType? = null
+    selectionType: ListItemSelectionType? = null,
+    onHoverEnter: (() -> Unit)? = null
 ) {
     val columns = (this as? MenuColumnOwner)?.columns
     val indicator: (@Composable () -> Unit)? = if (selectionType == ListItemSelectionType.Standard) {
-        { ListItemDefaults.Indicator(selected, enabled) }
+        { ListItemIndicator(selected, enabled) }
     } else null
     val selection: (@Composable () -> Unit)? = when (selectionType) {
         ListItemSelectionType.Check -> { { if (selected) ListItemDefaults.CheckIcon() } }
@@ -418,10 +428,14 @@ private fun MenuFlyoutScope.MenuRow(
         else -> null
     }
     if (columns == null) {
-        ListItem(onClick, text, modifier, selection, indicator, icon, trailing, interaction, enabled, colors)
+        ListItemWithHover(
+            onClick, text, modifier, selection, indicator, icon, trailing, interaction, enabled, colors, onHoverEnter
+        )
         return
     }
-    ListItemSurface(modifier.menuRowInset(), onClick, indicator, interaction, enabled, colors) { rowModifier, color ->
+    ListItemSurface(
+        modifier.menuRowInset(), onClick, indicator, interaction, enabled, colors, onHoverEnter
+    ) { rowModifier, color ->
         MenuItemRow(columns, rowModifier, selection, icon, text, trailing, color)
     }
 }
@@ -433,6 +447,10 @@ internal class MenuFlyoutScopeImpl(
 ) : MenuFlyoutScope, MenuColumnOwner {
     // Only the previous parent needs to react when the pointer enters another row.
     private var active: ((Boolean) -> Unit)? = null
+    override val onLeafHover: () -> Unit = {
+        active?.invoke(false)
+        active = null
+    }
 
     @Composable
     override fun registerHoveredMenuItem(
@@ -528,6 +546,7 @@ private class MenuFlyoutContainerScopeImpl(
 ) : MenuFlyoutContainerScope, FlyoutContainerScope by flyoutScope,
     MenuFlyoutScope by menuFlyoutScope, MenuColumnOwner {
     override val columns = (menuFlyoutScope as? MenuColumnOwner)?.columns
+    override val onLeafHover = (menuFlyoutScope as? MenuColumnOwner)?.onLeafHover
 }
 
 @Composable
