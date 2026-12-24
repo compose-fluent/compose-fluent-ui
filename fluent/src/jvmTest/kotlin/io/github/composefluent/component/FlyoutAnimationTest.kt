@@ -793,6 +793,24 @@ class FlyoutAnimationTest {
         assertEquals(IntOffset(190, 85), position(anchor, TooltipPlacement.Start, LayoutDirection.Rtl))
         assertEquals(IntOffset(220, 41), position(IntRect(290, 21, 290, 21), TooltipPlacement.Top))
         assertEquals(IntOffset(0, 140), position(IntRect(5, 190, 5, 190), TooltipPlacement.Bottom))
+        assertEquals(IntOffset(220, 85), position(IntRect(90, 10, 200, 190), TooltipPlacement.Auto))
+        assertEquals(IntOffset(110, 41), position(IntRect(90, 10, 210, 21), TooltipPlacement.End))
+
+        val crowded = IntRect(90, 10, 210, 190)
+        assertEquals(IntOffset(110, 0), position(crowded, TooltipPlacement.Auto))
+        assertEquals(IntOffset(110, 170), position(crowded, TooltipPlacement.Bottom))
+        assertEquals(IntOffset(220, 85), position(crowded, TooltipPlacement.Start, LayoutDirection.Rtl))
+        assertEquals(IntOffset(0, 85), position(crowded, TooltipPlacement.End, LayoutDirection.Rtl))
+    }
+
+    @Test
+    fun tooltipWithoutStateFollowsMovingAnchor() {
+        val provider = TooltipPopupPositionProvider(null, Density(1.5f), TooltipPlacement.Auto, 2.dp)
+        fun position(anchor: IntRect) = provider.calculatePosition(
+            anchor, IntSize(300, 200), LayoutDirection.Ltr, IntSize(80, 30)
+        )
+        assertEquals(IntOffset(110, 29), position(IntRect(130, 80, 170, 120)))
+        assertEquals(IntOffset(140, 71), position(IntRect(160, 10, 200, 50)))
     }
 
     @Test

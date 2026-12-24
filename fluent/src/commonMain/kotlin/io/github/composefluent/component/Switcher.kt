@@ -1,44 +1,83 @@
 package io.github.composefluent.component
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDp
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.DeferredTransitionState
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.rememberDeferredTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.updateTransition
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
+import io.github.composefluent.LocalContentColor
+import io.github.composefluent.LocalTextStyle
 import io.github.composefluent.animation.FluentDuration
 import io.github.composefluent.animation.FluentEasing
 import io.github.composefluent.scheme.PentaVisualScheme
+import io.github.composefluent.scheme.VisualState
 import io.github.composefluent.scheme.collectVisualState
+import kotlin.math.roundToInt
+
+private val KnobTravel = 20.dp
+private val PressedInset = 3.dp
+// WinUI's RepositionThemeAnimation moves the host independently of the 83 ms shape change.
+private val KnobReposition = tween<Float>(367, easing = CubicBezierEasing(0.1f, 0.9f, 0.2f, 1f))
+private val KnobResize = tween<Dp>(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
+private val SwitchFade = tween<Float>(FluentDuration.QuickDuration, easing = FluentEasing.FadeInFadeOutEasing)
 
 /**
  * A composable function that renders a Switcher UI element.
@@ -47,6 +86,11 @@ import io.github.composefluent.scheme.collectVisualState
  * @param onCheckStateChange A callback function invoked when the checked state changes.
  *   It receives the new checked state as a parameter.
  * @param text An optional text label to display alongside the Switcher.
+ * @param modifier Modifier applied to the entire switch, including its header and label.
+ * @param header Optional content above the switch.
+ * @param onContent Content next to the switch when on, replacing [text]. Both custom labels
+ * are measured for stable sizing. Hoist persistent state because hidden content leaves composition.
+ * @param offContent Content next to the switch when off, replacing [text].
  * @param textBefore Whether to display the text label before the Switcher (true) or after (false). Defaults to false.
  * @param enabled Whether the Switcher is enabled (true) or disabled (false). Defaults to true.
  * @param styles The visual styles to apply to the Switcher, defined by [SwitcherStyleScheme].
@@ -67,102 +111,260 @@ fun Switcher(
     } else {
         SwitcherDefaults.defaultSwitcherStyle()
     },
-    interactionSource: MutableInteractionSource = remember { MutableInteractionSource() }
+    interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
+    modifier: Modifier = Modifier,
+    header: (@Composable () -> Unit)? = null,
+    onContent: (@Composable () -> Unit)? = null,
+    offContent: (@Composable () -> Unit)? = null
 ) {
-    // TODO: Draggable
-    // TODO: Extract same logic
-    val transition = updateTransition(checked)
-    val style = styles.schemeFor(interactionSource.collectVisualState(!enabled))
-    Row(
-        modifier = Modifier.clickable(
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val currentOnChange by rememberUpdatedState(onCheckStateChange)
+    val motion = remember { SwitcherMotion(checked, styles) }
+    val visualState = interactionSource.collectVisualState(!enabled)
+    val state = if (motion.dragging) VisualState.Pressed else visualState
+    val restingFraction = if (checked) 1f else 0f
+    val hasLabel = onContent != null || offContent != null || text != null
+    val focus = rememberKeyboardFocus()
+    val input = Modifier
+        .keyboardFocusOutline(focus, horizontalGap = 6.dp, verticalGap = (-3).dp)
+        .onPreviewKeyEvent { enabled && (it.key == Key.Enter || it.key == Key.NumPadEnter) }
+        .toggleable(
+            value = checked,
             indication = null,
             interactionSource = interactionSource,
-            role = Role.Button,
-            enabled = enabled
-        ) {
-            onCheckStateChange(!checked)
-        },
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (textBefore) {
-            text?.let {
-                Text(
-                    modifier = Modifier.offset(y = (-1).dp),
-                    text = it,
-                    color = style.labelColor
+            role = Role.Switch,
+            enabled = enabled,
+            onValueChange = onCheckStateChange
+        )
+        .pointerInput(checked, enabled, rtl) {
+            if (!enabled) return@pointerInput
+            val travel = KnobTravel.toPx() * if (rtl) -1 else 1
+            var startX = 0f
+            try {
+                detectDragGestures(
+                    orientationLock = Orientation.Horizontal,
+                    onDragStart = { down, _, _ -> startX = down.position.x },
+                    onDrag = { change, _ ->
+                        val delta = (change.position.x - startX) / travel
+                        motion.dragTo(restingFraction + delta)
+                    },
+                    onDragCancel = { motion.release() },
+                    onDragEnd = {
+                        val release = motion.fraction
+                        val target = if (checked) release > 0.5f else release >= 0.5f
+                        motion.release()
+                        if (target != checked) currentOnChange(target)
+                    }
                 )
-                Spacer(Modifier.width(12.dp))
+            } finally {
+                motion.release()
             }
         }
+    CompositionLocalProvider(LocalContentColor provides styles.schemeFor(state).labelColor) {
+        Column(modifier = modifier) {
+            if (header != null) Box(Modifier.padding(bottom = 4.dp)) { header() }
+            Row(modifier = input.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (textBefore && hasLabel) {
+                    SwitcherLabel(checked, text, onContent, offContent)
+                    Spacer(Modifier.width(12.dp))
+                }
+                SwitcherTrack(checked, state, styles, motion, rtl)
+                if (!textBefore && hasLabel) {
+                    Spacer(Modifier.width(12.dp))
+                    SwitcherLabel(checked, text, onContent, offContent)
+                }
+            }
+        }
+    }
+}
 
-        val fillColor by animateColorAsState(
-            style.fillColor,
-            tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
+// Only the knob layer observes the continuously changing fraction. Gesture boundaries and
+// the controlled checked state determine when to interrupt or start the settle animation.
+@Stable
+private class SwitcherMotion(checked: Boolean, styles: SwitcherStyleScheme) {
+    // Keep both crossfades on one timeline. While a drag is pending the current
+    // scheme stays visible. Only the caller's checked state can commit a switch.
+    val layers = DeferredTransitionState(checked to styles)
+    var fraction by mutableFloatStateOf(if (checked) 1f else 0f)
+        private set
+    val dragging: Boolean get() = layers.pendingTargetState != null
+    var releaseCount by mutableIntStateOf(0)
+        private set
+
+    fun dragTo(position: Float) {
+        if (!dragging) {
+            val (checked, styles) = layers.targetState
+            layers.defer(!checked to styles)
+        }
+        fraction = position.coerceIn(0f, 1f)
+    }
+
+    fun release() {
+        if (dragging) {
+            layers.animateTo(layers.targetState)
+            // A short drag can start and end between two frames.
+            releaseCount++
+        }
+    }
+
+    suspend fun settle(checked: Boolean) {
+        val release = releaseCount
+        val target = if (checked) 1f else 0f
+        if (fraction != target) {
+            animate(fraction, target, animationSpec = KnobReposition) { value, _ ->
+                if (!dragging && release == releaseCount) fraction = value
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwitcherTrack(
+    checked: Boolean,
+    state: VisualState,
+    styles: SwitcherStyleScheme,
+    motion: SwitcherMotion,
+    rtl: Boolean
+) {
+    val style = styles.schemeFor(state)
+    if (!motion.dragging) {
+        motion.layers.animateTo(checked to styles)
+        LaunchedEffect(checked, motion.releaseCount) { motion.settle(checked) }
+    }
+    val layers = rememberDeferredTransition(motion.layers)
+    Box(Modifier.size(40.dp, 20.dp)) {
+        // Fade the whole track (including the stroke) separately from the moving knob.
+        layers.Crossfade(Modifier.matchParentSize(), animationSpec = SwitchFade) { (isOn, scheme) ->
+            val layer = scheme.schemeFor(state)
+            val animatedFill = if (isOn) null else animateColorAsState(
+                layer.fillColor,
+                if (state == VisualState.Default) snap()
+                else tween(FluentDuration.QuickDuration, easing = FluentEasing.FadeInFadeOutEasing)
+            )
+            Canvas(Modifier.fillMaxSize().border(1.dp, layer.borderBrush, CircleShape)) {
+                drawRoundRect(
+                    color = animatedFill?.value ?: layer.fillColor,
+                    cornerRadius = CornerRadius(size.minDimension / 2)
+                )
+            }
+        }
+        val height by animateDpAsState(style.controlSize.height, KnobResize)
+        val width by animateDpAsState(style.controlSize.width, KnobResize)
+
+        // WinUI translates a fixed 20 dp host. The pressed knob stretches
+        // towards the opposite end inside that host without reducing travel.
+        val freeSpace = KnobTravel - style.controlSize.width
+        val inset by animateDpAsState(
+            when {
+                state != VisualState.Pressed -> freeSpace / 2
+                checked -> freeSpace - PressedInset
+                else -> PressedInset
+            },
+            KnobResize
         )
 
-        Box(
-            modifier = Modifier.size(40.dp, 20.dp)
-                .border(1.dp, style.borderBrush, CircleShape)
-                .clip(CircleShape)
-                .background(fillColor)
-                .padding(horizontal = 4.dp),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            val height by animateDpAsState(
-                style.controlSize.height,
-                tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
-            )
+        fun Density.knobSize(size: Size) = Size(
+            width.roundToPx().toFloat().coerceIn(0f, size.width),
+            height.roundToPx().toFloat().coerceIn(0f, size.height)
+        )
 
-            val width by animateDpAsState(
-                style.controlSize.width,
-                tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
-            )
-
-            val density = LocalDensity.current
-            val offset by transition.animateDp(
-                transitionSpec = {
-                    tween(FluentDuration.QuickDuration, easing = FluentEasing.PointToPointEasing)
-                },
-                targetValueByState = {
-                    if (checked) 26.dp - (width / 2) else 0.dp
-                }
-            )
-
-            val offsetX by remember(density) {
-                derivedStateOf { with(density) { offset.toPx() } }
-            }
-
-            // Control
-            Box(
-                Modifier.size(width, height)
-                    .graphicsLayer {
-                        translationX = offsetX
-                        transformOrigin = TransformOrigin.Center
-                    }
-                    .clip(CircleShape)
-                    .background(
-                        if (checked) when {
-                            !enabled -> FluentTheme.colors.text.onAccent.disabled
-                            else -> FluentTheme.colors.text.onAccent.primary
-                        }
-                        else when {
-                            !enabled -> FluentTheme.colors.text.text.disabled
-                            else -> FluentTheme.colors.text.text.secondary
-                        }
-                    )
-            )
+        // Translate both layers together, keeping the pixel rounding of CenterStart and placeRelative.
+        val knob = Modifier.matchParentSize().graphicsLayer {
+            val bounds = knobSize(size)
+            val start = (inset + KnobTravel * motion.fraction).roundToPx().toFloat()
+            translationX = if (rtl) size.width - bounds.width - start else start
+            translationY = ((size.height - bounds.height) / 2).roundToInt().toFloat()
         }
-
-        if (!textBefore) {
-            text?.let {
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    modifier = Modifier.offset(y = (-1).dp),
-                    text = it,
-                    style = FluentTheme.typography.body,
-                    color = style.labelColor
-                )
+        layers.Crossfade(knob, animationSpec = SwitchFade) { (_, scheme) ->
+            val color = scheme.schemeFor(state).controlColor
+            Canvas(Modifier.fillMaxSize()) {
+                val bounds = knobSize(size)
+                drawRoundRect(color, size = bounds, cornerRadius = CornerRadius(bounds.minDimension / 2))
             }
+        }
+    }
+}
+
+@Composable
+private fun SwitcherLabel(
+    checked: Boolean,
+    text: String?,
+    onContent: (@Composable () -> Unit)?,
+    offContent: (@Composable () -> Unit)?
+) {
+    val fallback: @Composable () -> Unit = {
+        if (text != null) Text(text = text, modifier = Modifier.offset(y = (-1).dp))
+    }
+    if (onContent == null && offContent == null) {
+        fallback()
+        return
+    }
+    // Measure both labels once to reserve the larger bounds. Only the visible label
+    // needs to stay composed after the measurement, especially if it runs effects.
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    val textStyle = LocalTextStyle.current
+    val off = remember(offContent, text, density, direction, textStyle) { LabelSize() }
+    val on = remember(onContent, text, density, direction, textStyle) { LabelSize() }
+
+    Layout(content = {
+        SwitcherLabelSlot(!checked, off, offContent ?: fallback)
+        SwitcherLabelSlot(checked, on, onContent ?: fallback)
+    }) { measurables, constraints ->
+        val offLabel = measurables[0].measure(constraints)
+        val onLabel = measurables[1].measure(constraints)
+        val active = if (checked) onLabel else offLabel
+        val height = maxOf(offLabel.height, onLabel.height)
+        layout(maxOf(offLabel.width, onLabel.width), height) {
+            // Ignore intrinsic measurement passes and recheck wrapped labels after a resize.
+            off.update(constraints, offLabel, !checked)
+            on.update(constraints, onLabel, checked)
+            active.placeRelative(0, (height - active.height) / 2)
+        }
+    }
+}
+
+private class LabelSize {
+    private var measuredWith: Constraints? = null
+
+    var size by mutableStateOf<IntSize?>(null)
+        private set
+    var resizing by mutableStateOf(false)
+        private set
+
+    fun update(constraints: Constraints, label: Placeable, visible: Boolean) {
+        // A cached spacer can't tell us how the content would wrap under new constraints.
+        if (visible || resizing || size == null) {
+            size = IntSize(label.width, label.height)
+        }
+        if (visible) {
+            resizing = false
+        } else if (measuredWith != null && constraints != measuredWith) {
+            resizing = true
+        }
+        measuredWith = constraints
+    }
+
+    // Keep a single measurement composition during a continuous resize, then release its effects.
+    suspend fun finishResize() {
+        do {
+            val previous = measuredWith
+            withFrameNanos { }
+        } while (measuredWith != previous)
+        resizing = false
+    }
+}
+
+@Composable
+private fun SwitcherLabelSlot(visible: Boolean, measurement: LabelSize, content: @Composable () -> Unit) {
+    val resizing = !visible && measurement.resizing
+    if (resizing) LaunchedEffect(measurement) { measurement.finishResize() }
+    val cached = if (visible || resizing) null else measurement.size
+    if (cached == null) {
+        Box { content() }
+    } else {
+        with(LocalDensity.current) {
+            Spacer(Modifier.size(cached.width.toDp(), cached.height.toDp()))
         }
     }
 }
@@ -192,7 +394,7 @@ object SwitcherDefaults {
             labelColor = FluentTheme.colors.text.text.primary,
             controlColor = FluentTheme.colors.text.text.secondary,
             controlSize = DpSize(width = 12.dp, height = 12.dp),
-            borderBrush = SolidColor(FluentTheme.colors.controlStrong.default)
+            borderBrush = SolidColor(FluentTheme.colors.stroke.controlStrong.default)
         ),
         hovered: SwitcherStyle = default.copy(
             fillColor = FluentTheme.colors.controlAlt.tertiary,
@@ -204,7 +406,7 @@ object SwitcherDefaults {
         ),
         disabled: SwitcherStyle = default.copy(
             fillColor = FluentTheme.colors.controlAlt.disabled,
-            borderBrush = SolidColor(FluentTheme.colors.controlStrong.disabled),
+            borderBrush = SolidColor(FluentTheme.colors.stroke.controlStrong.disabled),
             controlColor = FluentTheme.colors.text.text.disabled,
             labelColor = FluentTheme.colors.text.text.disabled
         )
@@ -247,7 +449,6 @@ object SwitcherDefaults {
         ),
         disabled: SwitcherStyle = default.copy(
             fillColor = FluentTheme.colors.fillAccent.disabled,
-            borderBrush = SolidColor(FluentTheme.colors.fillAccent.disabled),
             controlColor = FluentTheme.colors.text.onAccent.disabled,
             labelColor = FluentTheme.colors.text.text.disabled
         )

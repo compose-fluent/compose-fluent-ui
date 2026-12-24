@@ -6,12 +6,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -45,14 +45,9 @@ fun ProgressRing(
     width: Dp = size * 3 / 32,
     color: Color = FluentTheme.colors.fillAccent.default
 ) {
-    ProgressRing(
-        modifier = modifier,
-        start = 0f,
-        length = progress * 360f,
-        width = width,
-        color = color,
-        size = size
-    )
+    ProgressRingCanvas(modifier, size, width) { stroke ->
+        drawArc(color, -90f, progress * 360f, useCenter = false, style = stroke)
+    }
 }
 
 /**
@@ -70,7 +65,8 @@ fun ProgressRing(
     width: Dp = size * 3 / 32,
     color: Color = FluentTheme.colors.fillAccent.default
 ) {
-    val length by rememberInfiniteTransition().animateFloat(
+    val transition = rememberInfiniteTransition()
+    val length by transition.animateFloat(
         initialValue = 0f,
         targetValue = 180f,
         infiniteRepeatable(
@@ -81,7 +77,7 @@ fun ProgressRing(
         )
     )
 
-    val progress by rememberInfiniteTransition().animateFloat(
+    val progress by transition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
         infiniteRepeatable(
@@ -92,43 +88,25 @@ fun ProgressRing(
         )
     )
 
-    val state by remember {
-        derivedStateOf {
-            (progress - length) to length
-        }
+    // Read both animated values during drawing so each frame only invalidates the canvas.
+    ProgressRingCanvas(modifier, size, width) { stroke ->
+        val sweep = length
+        drawArc(color, progress - sweep - 90f, sweep, useCenter = false, style = stroke)
     }
-
-    ProgressRing(
-        modifier = modifier,
-        start = state.first,
-        length = state.second,
-        width = width,
-        size = size,
-        color = color
-    )
 }
 
 @Composable
-private fun ProgressRing(
+private fun ProgressRingCanvas(
     modifier: Modifier,
-    start: Float,
-    length: Float,
-    width: Dp,
     size: Dp,
-    color: Color
+    width: Dp,
+    draw: DrawScope.(Stroke) -> Unit
 ) {
+    val density = LocalDensity.current
+    val stroke = remember(density, width) {
+        Stroke(with(density) { width.toPx() }, cap = StrokeCap.Round)
+    }
     Box(modifier.size(size)) {
-        val density = LocalDensity.current
-        val widthPx by remember(density) { derivedStateOf { with(density) { width.toPx() } } }
-        Canvas(Modifier.fillMaxSize()) {
-            drawArc(
-                color = color,
-                startAngle = start - 90f,
-                sweepAngle = length,
-                useCenter = false,
-                size = this.size,
-                style = Stroke(widthPx, cap = StrokeCap.Round)
-            )
-        }
+        Canvas(Modifier.fillMaxSize()) { draw(stroke) }
     }
 }
