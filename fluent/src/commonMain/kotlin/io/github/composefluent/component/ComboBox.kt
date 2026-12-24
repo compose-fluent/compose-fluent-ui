@@ -1518,29 +1518,55 @@ internal fun <T> rememberLazyComboBoxMatch(
     // A mutable snapshot list can shrink between yields. Bind this generation
     // to its immutable O(1) view so an old iterator never crosses a mutation.
     val values = if (items is SnapshotStateList<T>) items.toList() else items
-    val batches = remember(values, itemText, count) {
-        List(1 + (count - 1) / LabelBatchSize) { batch ->
-            val start = batch * LabelBatchSize
-            labelBlock(values, itemText, start, minOf(LabelBatchSize, count - start))
-        }
-    }
-    var ready by remember(batches) { mutableIntStateOf(0) }
+    val index = remember(values, itemText, count) { LazyLabelIndex(values, itemText, count) }
     if (text == null) return null
+    val ready = index.ready
     for (i in 0 until ready) {
-        batches[i].value[text]?.let { return it }
+        index.block(i).value[text]?.let { return it }
     }
-    if (ready < batches.size) {
-        LaunchedEffect(batches, text) {
-            var end = ready
-            while (end < batches.size) {
-                val hit = text in batches[end++].value
-                if (hit || end == batches.size) break
-                yield()
-            }
-            ready = end
-        }
+    if (ready < index.size) {
+        LaunchedEffect(index, text, ready) { index.search(text) }
     }
     return null
+}
+
+// Allocate states only for the prefix that has actually been searched. Split the first
+// 256 labels at 1 and 32 so common initial selections need only a small prefix.
+private class LazyLabelIndex<T>(
+    private val items: List<T>,
+    private val itemText: (Int, T) -> String,
+    private val count: Int
+) {
+    private val blocks = mutableListOf<State<Map<String, Int>>>()
+    val size = 3 + (count - 1) / LabelBatchSize
+    var ready by mutableIntStateOf(0)
+        private set
+
+    fun block(i: Int): State<Map<String, Int>> = blocks[i]
+
+    private fun start(i: Int) = when (i) {
+        0 -> 0
+        1 -> 1
+        2 -> EagerPopupItemLimit
+        else -> (i - 2) * LabelBatchSize
+    }
+
+    suspend fun search(text: String) {
+        var i = ready
+        while (i < size) {
+            if (i == blocks.size) {
+                val from = start(i)
+                val until = if (i == size - 1) count else start(i + 1)
+                blocks.add(labelBlock(items, itemText, from, until - from))
+            }
+            // Recheck any blocks built by a cancelled query before extending the index.
+            val hit = text in blocks[i++].value
+            if (hit || i == size) break
+            if (i >= 3) yield()
+        }
+        // Publish once so a long miss does not recompose the popup after every yield.
+        ready = i
+    }
 }
 
 @Composable
@@ -1755,19 +1781,13 @@ internal fun PositionEditableSelection(
 }
 
 @Composable
-private fun EditableComboBoxDropDownIcon(
+internal fun EditableComboBoxDropDownIcon(
     iconInteraction: MutableInteractionSource,
     enabled: Boolean,
     onClick: () -> Unit
 ) {
-    TextBoxButton(
-        enabled = enabled,
-        onClick = onClick,
-        interactionSource = iconInteraction
-    ) {
-        AnimatedDropDownIcon(
-            interaction = iconInteraction
-        )
+    TextBoxButtonWithInteractions(iconInteraction, enabled, onClick) {
+        AnimatedDropDownIcon(it.isPressed)
     }
 }
 

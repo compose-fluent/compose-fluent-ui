@@ -9,7 +9,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -786,7 +786,7 @@ private fun HexColorTextField(
         }
     }
 
-    ValueTextField(
+    ColorValueTextField(
         value = color,
         onValueChange = onValueChange,
         modifier = modifier,
@@ -903,7 +903,7 @@ private fun <T> ValueLabelTextField(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        ValueTextField(
+        ColorValueTextField(
             value = value,
             onValueChange = onValueChange,
             format = format,
@@ -921,20 +921,22 @@ private fun <T> ValueLabelTextField(
 }
 
 @Composable
-private fun <T> ValueTextField(
+internal fun <T> ColorValueTextField(
     value: T,
     onValueChange: (T) -> Unit,
     format: (T) -> String,
     parse: (String) -> T?,
     modifier: Modifier = Modifier,
     maxTextLength: Int = Int.MAX_VALUE,
-    outputTransformation: OutputTransformation? = null
+    outputTransformation: OutputTransformation? = null,
+    interactionSource: MutableInteractionSource = remember { MutableInteractionSource() }
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isFocused by interactionSource.collectIsFocusedAsState()
+    // Only the actual field focus should suspend formatted value updates. TextField
+    // already tracks its visual interactions, so a second flow collector is unnecessary.
+    var isFocused by remember { mutableStateOf(false) }
     TextField(
         state = rememberColorTextFieldState(value, format(value), !isFocused, parse, onValueChange),
-        modifier = modifier,
+        modifier = modifier.onFocusChanged { isFocused = it.isFocused },
         lineLimits = TextFieldLineLimits.SingleLine,
         inputTransformation = remember(maxTextLength) { InputTransformation.maxLengthReject(maxTextLength) },
         outputTransformation = outputTransformation,

@@ -210,13 +210,23 @@ fun TopNavItem(
         FlyoutAnchorScope {
             Box {
                 if (items != null) {
-                    MenuFlyout(
+                    val group = LocalTopMenuGroup.current
+                    MenuFlyoutSurface(
                         visible = flyoutVisible,
                         onDismissRequest = { onFlyoutVisibleChanged(false) },
-                        placement = FlyoutPlacement.Bottom,
-                        modifier = Modifier.flyoutSize()
+                        modifier = Modifier.flyoutSize(),
+                        shape = FluentTheme.shapes.overlay,
+                        positionProvider = rememberFlyoutPositionProvider(FlyoutPlacement.Bottom),
+                        isSubmenu = false,
+                        onKeyEvent = null,
+                        onPreviewKeyEvent = null
                     ) {
-                        items(rememberNavigationItemsFlyoutScope(flyoutVisible, onFlyoutVisibleChanged))
+                        val container = rememberNavigationItemsFlyoutScope(flyoutVisible, onFlyoutVisibleChanged)
+                        if (group != null && items === group.slot) {
+                            group.Content(container)
+                        } else {
+                            ScrollableMenuFlyoutColumn { items(container) }
+                        }
                     }
                 }
                 HorizontalIndicatorContentLayout(

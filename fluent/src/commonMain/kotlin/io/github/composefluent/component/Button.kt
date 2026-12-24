@@ -10,7 +10,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -59,9 +58,10 @@ import io.github.composefluent.background.AnimatedFillLayer
 import io.github.composefluent.background.BackgroundSizing
 import io.github.composefluent.background.Layer
 import io.github.composefluent.scheme.PentaVisualScheme
+import io.github.composefluent.scheme.VisualInteractions
 import io.github.composefluent.scheme.VisualState
 import io.github.composefluent.scheme.VisualStateScheme
-import io.github.composefluent.scheme.collectVisualState
+import io.github.composefluent.scheme.collectVisualInteractions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -487,9 +487,12 @@ fun DropDownButton(
     contentArrangement: Arrangement.Horizontal = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     content: @Composable RowScope.() -> Unit
 ) {
+    val interactions = interaction.collectVisualInteractions()
     Button(
         onClick = onClick,
         disabled = disabled,
+        accentButton = false,
+        interactions = interactions,
         buttonColors = buttonColors,
         interaction = interaction,
         iconOnly = iconOnly,
@@ -497,7 +500,7 @@ fun DropDownButton(
         contentArrangement = contentArrangement
     ) {
         content()
-        AnimatedDropDownIcon(interaction)
+        AnimatedDropDownIcon(interactions.isPressed)
     }
 }
 
@@ -638,10 +641,12 @@ fun SplitButton(
                 }
             }
             val dropDownInteraction = remember { MutableInteractionSource() }
+            val dropDownState = dropDownInteraction.collectVisualInteractions()
             ButtonLayer(
                 shape = RectangleShape,
                 buttonColors = buttonColors,
                 interaction = dropDownInteraction,
+                interactions = dropDownState,
                 disabled = disabled,
                 accentButton = false,
                 displayBorder = false,
@@ -658,7 +663,7 @@ fun SplitButton(
                     modifier = Modifier.fillMaxHeight().padding(start = 1.dp).size(32.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    AnimatedDropDownIcon(dropDownInteraction)
+                    AnimatedDropDownIcon(dropDownState.isPressed)
                 }
             }
         }
@@ -782,6 +787,7 @@ private fun Button(
     iconOnly: Boolean,
     contentArrangement: Arrangement.Horizontal,
     shape: Shape = FluentTheme.shapes.control,
+    interactions: VisualInteractions? = null,
     content: @Composable (RowScope.() -> Unit),
 ) {
     ButtonLayer(
@@ -789,6 +795,7 @@ private fun Button(
         displayBorder = true,
         buttonColors = buttonColors,
         interaction = interaction,
+        interactions = interactions,
         disabled = disabled,
         accentButton = accentButton,
         modifier = modifier.let {
@@ -835,9 +842,11 @@ internal fun ButtonLayer(
     accentButton: Boolean,
     displayBorder: Boolean,
     modifier: Modifier = Modifier,
+    interactions: VisualInteractions? = null,
     content: @Composable () -> Unit
 ) {
-    val buttonColor = buttonColors.schemeFor(interaction.collectVisualState(disabled))
+    val state = interactions ?: interaction.collectVisualInteractions()
+    val buttonColor = buttonColors.schemeFor(state.visualState(disabled))
 
     val fillColor = animateColorAsState(
         buttonColor.fillColor,
@@ -1103,13 +1112,10 @@ object ButtonDefaults {
 /**
  * Displays the shared drop-down chevron used by button-based selection controls.
  *
- * The chevron shifts down briefly while [interaction] is pressed.
- *
- * @param interaction Interaction source whose pressed state drives the animation.
+ * The chevron follows the pressed state already observed by its button.
  */
 @Composable
-internal fun AnimatedDropDownIcon(interaction: MutableInteractionSource) {
-    val isPressed by interaction.collectIsPressedAsState()
+internal fun AnimatedDropDownIcon(isPressed: Boolean) {
     val animatedOffset = animateDpAsState(
         targetValue = if (isPressed) 2.dp else 0.dp,
         animationSpec = tween(FluentDuration.ShortDuration, easing = FluentEasing.FastInvokeEasing)

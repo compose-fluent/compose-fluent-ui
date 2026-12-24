@@ -17,7 +17,6 @@ import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -78,6 +77,7 @@ import io.github.composefluent.FluentTheme
 import io.github.composefluent.animation.FluentEasing
 import io.github.composefluent.background.BackgroundSizing
 import io.github.composefluent.background.Layer
+import io.github.composefluent.scheme.collectVisualInteractions
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -781,8 +781,7 @@ object SliderDefaults {
         draggingColor: Color = FluentTheme.colors.fillAccent.tertiary,
         disabledColor: Color = FluentTheme.colors.fillAccent.disabled
     ) {
-        val hovered by interactionSource.collectIsHoveredAsState()
-        val pressed by interactionSource.collectIsPressedAsState()
+        val interactions = interactionSource.collectVisualInteractions()
 
         val vertical = LocalVerticalSlider.current
         val reversed = LocalSliderReversed.current
@@ -823,15 +822,16 @@ object SliderDefaults {
             backgroundSizing = BackgroundSizing.InnerBorderEdge
         ) {
             Box(contentAlignment = Alignment.Center) {
-                val active = enabled && (pressed || state.isDragging)
+                val active = enabled && (interactions.isPressed || state.isDragging)
+                val hovered = enabled && interactions.isHovered
                 val scale by animateFloatAsState(
                     targetValue = when {
                         active -> InnerThumbPressedSize / InnerThumbSize
-                        enabled && hovered -> InnerThumbHoverSize / InnerThumbSize
+                        hovered -> InnerThumbHoverSize / InnerThumbSize
                         else -> 1f
                     },
                     animationSpec = tween(
-                        durationMillis = if (active || (enabled && hovered)) 250 else 167,
+                        durationMillis = if (active || hovered) 250 else 167,
                         easing = FluentEasing.FastInvokeEasing
                     )
                 )

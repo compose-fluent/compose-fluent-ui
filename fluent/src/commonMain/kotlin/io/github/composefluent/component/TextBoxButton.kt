@@ -17,7 +17,9 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
+import io.github.composefluent.scheme.VisualInteractions
 import io.github.composefluent.scheme.VisualStateScheme
+import io.github.composefluent.scheme.collectVisualInteractions
 
 /**
  * A composable function that creates a text box button.
@@ -43,11 +45,29 @@ fun TextBoxButton(
     content: @Composable RowScope.() -> Unit
 ) {
     val interaction = interactionSource ?: remember { MutableInteractionSource() }
+    TextBoxButtonWithInteractions(interaction, enabled, onClick, modifier, colors, outsideBorder, focusable) {
+        content()
+    }
+}
+
+@Composable
+internal fun TextBoxButtonWithInteractions(
+    interaction: MutableInteractionSource,
+    enabled: Boolean,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    colors: VisualStateScheme<ButtonColor> = ButtonDefaults.subtleButtonColors(),
+    outsideBorder: Boolean = false,
+    focusable: Boolean = false,
+    content: @Composable RowScope.(VisualInteractions) -> Unit
+) {
+    val interactions = interaction.collectVisualInteractions()
     ButtonLayer(
         shape = FluentTheme.shapes.control,
         displayBorder = true,
         buttonColors = colors,
         interaction = interaction,
+        interactions = interactions,
         disabled = !enabled,
         accentButton = !outsideBorder,
         modifier = modifier.defaultMinSize(minWidth = 28.dp, minHeight = 24.dp)
@@ -70,7 +90,7 @@ fun TextBoxButton(
                 ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
-            content = content
+            content = { content(interactions) }
         )
     }
 }

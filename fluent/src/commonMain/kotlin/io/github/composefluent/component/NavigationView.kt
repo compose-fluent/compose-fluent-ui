@@ -229,7 +229,7 @@ fun NavigationView(
     border: BorderStroke? = BorderStroke(1.dp, FluentTheme.colors.stroke.card.default),
     pane: @Composable () -> Unit
 ) {
-    val footerItemIntervals = rememberNavigationMenuInterval(footerItems)
+    val footerItemIntervals = rememberNavigationMenuContent(footerItems).intervals
     when (displayMode) {
         NavigationDisplayMode.Top -> {
             TopLayout(
@@ -502,6 +502,41 @@ internal class SideMenuGroup(
 
 internal val LocalSideMenuGroup = compositionLocalOf<SideMenuGroup?> { null }
 
+// Only a directly forwarded child slot can be split into lazy rows. A custom header
+// may wrap this slot with extra content, or pass a different composable altogether.
+internal class TopMenuGroup(
+    val slot: @Composable MenuFlyoutContainerScope.() -> Unit,
+    private val owner: NavigationMenuItemScope,
+    private val children: NavigationMenuScope.() -> Unit
+) {
+    @Composable
+    fun Content(container: MenuFlyoutContainerScope) {
+        val rows = rememberNavigationMenuContent(children)
+        val nested = remember(owner, container) {
+            ValueNavigationMenuItemScope(NavigationDisplayMode.Left, isFooter = false) {
+                container.isFlyoutVisible = false
+                owner.flyoutDismissRequest()
+            }
+        }
+        if (rows.itemCount <= EagerPopupItemLimit) {
+            ScrollableMenuFlyoutColumn { rows.intervals.forEachItem { item(nested, it) } }
+        } else {
+            val registry = LocalSaveableStateRegistry.current
+            val keys = remember(registry) { SideMenuKeys(registry) }
+            keys.resize(rows.itemCount)
+            LazyPopupItems(
+                count = rows.itemCount,
+                key = { keys.resolve(rows.getKey(it)) },
+                contentType = rows::getContentType
+            ) { index ->
+                rows.withInterval(index) { localIndex, row -> row.item(nested, localIndex) }
+            }
+        }
+    }
+}
+
+internal val LocalTopMenuGroup = compositionLocalOf<TopMenuGroup?> { null }
+
 @Composable
 internal fun SideMenuGroup.CompactFlyout(visible: Boolean, dismiss: () -> Unit) {
     MenuFlyoutSurface(
@@ -546,7 +581,8 @@ internal fun SideMenuGroup.CompactFlyout(visible: Boolean, dismiss: () -> Unit) 
  * intervals join the same lazy list as their header. Each child is a separate scroll index.
  * Explicit keys (including group names) must be unique across the tree. A child with no key
  * uses its position within its group. Compact side panes use a separate lazy flyout.
- * Top menus and footers use the ordinary slot.
+ * Large top navigation groups load rows on demand when [header] passes the supplied
+ * slot directly to [MenuItem]. Wrapped slots and footer content retain their usual layout.
  * Existing arbitrary composable `items` slots remain a single layout and are not split.
  */
 @ExperimentalFluentApi
@@ -567,13 +603,19 @@ fun NavigationMenuScope.menuGroup(
     } else {
         item(key, contentType) {
             val owner = this
-            header {
-                val intervals = rememberNavigationMenuInterval(children)
+            val slot: @Composable MenuFlyoutContainerScope.() -> Unit = {
+                val intervals = rememberNavigationMenuContent(children).intervals
                 val nested = ValueNavigationMenuItemScope(NavigationDisplayMode.Left, isFooter = false) {
                     isFlyoutVisible = false
                     owner.flyoutDismissRequest()
                 }
                 intervals.forEachItem { item(nested, it) }
+            }
+            if (displayMode == NavigationDisplayMode.Top && !isFooter) {
+                val group = remember(slot, owner, children) { TopMenuGroup(slot, owner, children) }
+                CompositionLocalProvider(LocalTopMenuGroup provides group) { header(slot) }
+            } else {
+                header(slot)
             }
         }
     }
@@ -1952,13 +1994,13 @@ private inline fun <T> IntervalList<T>.forEachItem(action: T.(index: Int) -> Uni
 }
 
 @Composable
-private fun rememberNavigationMenuInterval(
+private fun rememberNavigationMenuContent(
     content: NavigationMenuScope.() -> Unit
-): IntervalList<NavigationViewMenuInterval> {
+): NavigationMenuScopeImpl {
     val contentState = rememberUpdatedState(content)
     return remember {
         derivedStateOf(referentialEqualityPolicy()) {
-            NavigationMenuScopeImpl(contentState.value).intervals
+            NavigationMenuScopeImpl(contentState.value)
         }
     }.value
 }

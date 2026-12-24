@@ -16,6 +16,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -31,6 +32,56 @@ import kotlin.test.assertTrue
 
 @OptIn(InternalComposeUiApi::class, ExperimentalFluentApi::class)
 class ProgressAndScrollbarTest {
+    @Test
+    fun transparentColorsAndExplicitPauseStopTheClockWithoutChangingSize() {
+        for (ring in listOf(true, false)) withScene { scene, recomposer ->
+            val transparent = mutableStateOf(false)
+            val active = mutableStateOf(false)
+            val canvas = Canvas(ImageBitmap(300, 300))
+            var size = IntSize.Zero
+            scene.setContent {
+                Box(Modifier.graphicsLayer { alpha = if (active.value) 1f else 0f }) {
+                    val color = if (transparent.value) Color.Transparent else Color.Red
+                    val modifier = Modifier.onSizeChanged { size = it }
+                    if (ring) ProgressRing(active = active.value, modifier = modifier, color = color)
+                    else ProgressBar(active = active.value, modifier = modifier, color = color)
+                }
+            }
+            var t = 0L
+            fun frames(count: Int): Int {
+                var drawn = 0
+                repeat(count) {
+                    recomposer.performFrame(++t * 16_000_000L)
+                    scene.measureAndLayout()
+                    if (scene.hasPendingDraw) {
+                        scene.draw(canvas)
+                        drawn++
+                    }
+                }
+                return drawn
+            }
+            frames(8)
+            val initialSize = size
+            assertTrue(initialSize.width > 0 && initialSize.height > 0)
+            fun check(running: Boolean) {
+                frames(8)
+                assertEquals(running, frames(12) > 0)
+                if (!running) assertFalse(recomposer.hasPendingWork())
+                assertEquals(initialSize, size)
+            }
+            check(false)
+            active.value = true
+            check(true)
+            transparent.value = true
+            check(false)
+            active.value = false
+            transparent.value = false
+            check(false)
+            active.value = true
+            check(true)
+        }
+    }
+
     @Test
     fun clippedProgressStopsRequestingFramesAndRestartsWhenPartlyVisible() {
         for (ring in listOf(true, false)) withScene { scene, recomposer ->
@@ -100,16 +151,23 @@ class ProgressAndScrollbarTest {
     fun zeroAnimationScaleStillShowsTheHalfRing() = withScene(object : MotionDurationScale {
         override val scaleFactor = 0f
     }) { scene, recomposer ->
-        scene.setContent { ProgressRing(size = 48.dp, width = 4.dp, color = Color.Red) }
-        repeat(12) { frame ->
-            recomposer.performFrame((frame + 1) * 16_000_000L)
-            scene.measureAndLayout()
+        val active = mutableStateOf(true)
+        scene.setContent {
+            ProgressRing(active = active.value, size = 48.dp, width = 4.dp, color = Color.Red)
         }
-        val image = ImageBitmap(300, 300)
-        scene.draw(Canvas(image))
-        val pixels = image.toPixelMap()
-        assertTrue(pixels[1, 24].alpha > 0.5f)
-        assertTrue(pixels[46, 24].alpha < 0.5f)
+        var time = 0L
+        for (running in listOf(true, false, true)) {
+            active.value = running
+            repeat(12) {
+                recomposer.performFrame(++time * 16_000_000L)
+                scene.measureAndLayout()
+            }
+            val image = ImageBitmap(300, 300)
+            scene.draw(Canvas(image))
+            val pixels = image.toPixelMap()
+            assertTrue(pixels[1, 24].alpha > 0.5f)
+            assertTrue(pixels[46, 24].alpha < 0.5f)
+        }
     }
 
     private class Adapter(override val contentSize: Double) : ScrollbarAdapter {

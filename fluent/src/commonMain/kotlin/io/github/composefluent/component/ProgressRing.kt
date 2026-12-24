@@ -64,10 +64,32 @@ fun ProgressRing(
     size: Dp = ProgressRingSize.Medium,
     width: Dp = size * 3 / 32,
     color: Color = FluentTheme.colors.fillAccent.default
+) = ProgressRing(active = true, modifier = modifier, size = size, width = width, color = color)
+
+/**
+ * An indeterminate [ProgressRing] whose animation can be paused without losing its position.
+ *
+ * @param active Whether the animation may run. Set this to false when an ancestor hides
+ * the indicator with alpha alone. Clipping and transparent [color] are handled automatically.
+ * @param modifier The modifier applied to the ring.
+ * @param size The diameter of the ring.
+ * @param width The width of the ring stroke.
+ * @param color The color of the ring.
+ */
+@Composable
+fun ProgressRing(
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    size: Dp = ProgressRingSize.Medium,
+    width: Dp = size * 3 / 32,
+    color: Color = FluentTheme.colors.fillAccent.default
 ) {
     val stroke = rememberRingStroke(width)
     Box(modifier.size(size)) {
-        IndeterminateProgressCanvas(Modifier.fillMaxSize()) { phase ->
+        IndeterminateProgressCanvas(
+            modifier = Modifier.fillMaxSize(),
+            active = active && color.alpha > 0f
+        ) { phase ->
             // The arc grows from 0 to 180 degrees and shrinks back over three turns.
             // Preserve the static half-ring when the system skips the animation.
             val sweep = if (phase == 1f) 180f else 180f * (1f - abs(2f * phase - 1f))

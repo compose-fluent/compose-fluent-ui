@@ -46,6 +46,7 @@ internal class VisualInteractions(var onInteraction: ((Interaction) -> Unit)?) {
     private var flags by mutableIntStateOf(0)
     private var events: MutableList<Interaction>? = null
     val isHovered get() = flags and HoveredFlag != 0
+    val isPressed get() = flags and PressedFlag != 0
     val isPressedOrFocusedOrDragged get() = flags and (PressedFlag or FocusedFlag or DraggedFlag) != 0
 
     fun visualState(disabled: Boolean, focusFirst: Boolean = false): VisualState {

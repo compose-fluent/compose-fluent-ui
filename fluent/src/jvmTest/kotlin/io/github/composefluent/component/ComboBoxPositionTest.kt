@@ -20,6 +20,68 @@ import kotlin.test.assertTrue
 @OptIn(InternalComposeUiApi::class)
 class ComboBoxPositionTest {
     @Test
+    fun lazyIndexAllocatesOnlyThePrefixItSearchesAndKeepsItThroughDebounce() = withScene { scene, recomposer ->
+        // The backing list is virtual. Creating one state for each possible batch would
+        // allocate over eight million states before the first query could run.
+        val values = object : AbstractList<Int>() {
+            override val size = Int.MAX_VALUE
+            override fun get(index: Int): Int {
+                check(index in 0..767)
+                return index
+            }
+        }
+        var reads = 0
+        var match: Int? = null
+        val query = mutableStateOf<String?>(null)
+        val label: (Int, Int) -> String = { _, value ->
+            reads++
+            value.toString()
+        }
+        scene.setContent { match = rememberLazyComboBoxMatch(values, label, query.value) }
+        var frame = 0L
+        fun search(target: Int?, expectedReads: Int) {
+            query.value = target?.toString()
+            repeat(6) {
+                recomposer.performFrame(++frame * 16_000_000L)
+                scene.measureAndLayout()
+            }
+            assertEquals(target, match)
+            assertEquals(expectedReads, reads)
+        }
+        search(null, 0)
+        search(0, 1)
+        search(1, 32)
+        search(31, 32)
+        search(32, 256)
+        search(256, 512)
+        search(null, 512)
+        search(511, 512)
+        search(512, 768)
+        search(0, 768)
+    }
+
+    @Test
+    fun lazyIndexChecksPartialFinalBatchesAndKeepsTheFirstMatch() = withScene { scene, recomposer ->
+        val values = List(513) { if (it == 511) 32 else it }
+        val query = mutableStateOf("missing")
+        val label: (Int, Int) -> String = { _, value -> value.toString() }
+        var match: Int? = null
+        scene.setContent { match = rememberLazyComboBoxMatch(values, label, query.value) }
+        var frame = 0L
+        fun check(text: String, expected: Int?) {
+            query.value = text
+            repeat(6) {
+                recomposer.performFrame(++frame * 16_000_000L)
+                scene.measureAndLayout()
+            }
+            assertEquals(expected, match)
+        }
+        check("missing", null)
+        check("512", 512)
+        check("32", 32)
+    }
+
+    @Test
     fun earlyMatchesReadAndReuseOnlyAPrefix() = withScene { scene, recomposer ->
         val values = List(10_000) { it % 100 }
         val query = mutableStateOf<String?>("0")

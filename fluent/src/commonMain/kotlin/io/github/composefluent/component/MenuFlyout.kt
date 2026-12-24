@@ -182,17 +182,21 @@ internal fun MenuFlyout(
                 { MenuFlyoutColumn(Modifier, content) }
             })
         } else {
-            val state = rememberScrollState()
-            MenuFlyoutColumn(
-                modifier = Modifier
-                    .scrollbar(state = state, orientation = Orientation.Vertical)
-                    .verticalScroll(state)
-            ) {
+            ScrollableMenuFlyoutColumn {
                 overflowItems?.run { repeat(overflowItemCount) { overflowItem(it) } }
                 content?.invoke(this)
             }
         }
     }
+}
+
+@Composable
+internal fun ScrollableMenuFlyoutColumn(content: @Composable MenuFlyoutScope.() -> Unit) {
+    val state = rememberScrollState()
+    MenuFlyoutColumn(
+        modifier = Modifier.scrollbar(state, orientation = Orientation.Vertical).verticalScroll(state),
+        content = content
+    )
 }
 
 @Composable

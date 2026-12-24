@@ -95,6 +95,21 @@ private val Easing = CubicBezierEasing(0.5f, 0f, 0.5f, 1.0f)
 fun ProgressBar(
     modifier: Modifier = Modifier,
     color: Color = FluentTheme.colors.fillAccent.default
+) = ProgressBar(active = true, modifier = modifier, color = color)
+
+/**
+ * An indeterminate [ProgressBar] whose animation can be paused without losing its position.
+ *
+ * @param active Whether the animation may run. Set this to false when an ancestor hides
+ * the indicator with alpha alone. Clipping and transparent [color] are handled automatically.
+ * @param modifier The modifier applied to the bar.
+ * @param color The color of the moving segments.
+ */
+@Composable
+fun ProgressBar(
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    color: Color = FluentTheme.colors.fillAccent.default
 ) {
     Box(
         modifier.defaultMinSize(minWidth = 130.dp, minHeight = 3.dp),
@@ -104,7 +119,10 @@ fun ProgressBar(
         // TODO: In Fluent Design Specification, the undetermined ProgressBar has a rail. But the rail does not present in WinUI3 Gallery
         // Rail()
         Box(Modifier.matchParentSize()) {
-            IndeterminateProgressCanvas(Modifier.fillMaxSize().clip(CircleShape)) { phase ->
+            IndeterminateProgressCanvas(
+                modifier = Modifier.fillMaxSize().clip(CircleShape),
+                active = active && color.alpha > 0f
+            ) { phase ->
                 val progress = Easing.transform(phase)
                 val trackWidth = TrackWidth.toPx()
                 val half = trackWidth / 2
@@ -150,16 +168,17 @@ fun ProgressBar(
 @Composable
 internal fun IndeterminateProgressCanvas(
     modifier: Modifier,
+    active: Boolean = true,
     draw: DrawScope.(phase: Float) -> Unit
 ) {
     val phase = remember { ProgressPhase() }
-    val tick = if (phase.visible) {
+    val tick = if (active && phase.visible) {
         val animation = rememberInfiniteTransition().animateFloat(
             0f, 1f,
             infiniteRepeatable(tween(FluentDuration.VeryLongDuration * 3, easing = LinearEasing))
         )
         DisposableEffect(animation) {
-            onDispose { phase.start = (phase.start + animation.value) % 1f }
+            onDispose { phase.start = phase.at(animation.value) }
         }
         animation
     } else null
@@ -167,13 +186,19 @@ internal fun IndeterminateProgressCanvas(
         // Include clipping by scrollable ancestors as well as the root window.
         phase.visible = !it.boundsInWindow(clipBounds = true).isEmpty
     }) {
-        val value = tick?.value ?: 0f
-        // InfiniteTransition snaps to the target when system animations are disabled.
-        draw(if (value == 1f) 1f else (phase.start + value) % 1f)
+        draw(phase.at(tick?.value))
     }
 }
 
 private class ProgressPhase {
     var visible by mutableStateOf(true)
     var start = 0f
+
+    fun at(tick: Float?): Float = when (tick) {
+        null -> start
+        // With system animations disabled, InfiniteTransition snaps to its target.
+        // Keep this value distinct from zero while an indicator is paused.
+        1f -> 1f
+        else -> (start + tick) % 1f
+    }
 }

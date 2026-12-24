@@ -43,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,8 +83,12 @@ import io.github.composefluent.LocalContentAlpha
 import io.github.composefluent.LocalContentColor
 import io.github.composefluent.LocalTextStyle
 import io.github.composefluent.scheme.PentaVisualScheme
+import io.github.composefluent.scheme.VisualInteractions
+import io.github.composefluent.scheme.VisualState
 import io.github.composefluent.scheme.VisualStateScheme
 import io.github.composefluent.scheme.collectVisualState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -171,17 +176,19 @@ fun TabRow(
                     modifier = Modifier.padding(end = 4.dp)
                 )
             }
-            LazyRow(
-                state = state,
-                content = content,
-                contentPadding = PaddingValues(horizontal = 4.dp),
-                modifier = Modifier
-                    .onGloballyPositioned { rowRect.value = it.boundsInParent() }
-                    .weight(1f)
-                    .wrapContentWidth(Alignment.Start)
-                    .height(TabViewHeight)
-                    .zIndex(1f)
-            )
+            ProvideTabInteractions(coroutineScope) {
+                LazyRow(
+                    state = state,
+                    content = content,
+                    contentPadding = PaddingValues(horizontal = 4.dp),
+                    modifier = Modifier
+                        .onGloballyPositioned { rowRect.value = it.boundsInParent() }
+                        .weight(1f)
+                        .wrapContentWidth(Alignment.Start)
+                        .height(TabViewHeight)
+                        .zIndex(1f)
+                )
+            }
             AnimatedVisibility(displayScrollController) {
                 TabScrollActionButton(
                     onClick = { coroutineScope.launch { state.animateScrollBy(state.layoutInfo.viewportSize.width / 3f) } },
@@ -287,7 +294,10 @@ fun TabItem(
     val targetInteractionSource = interactionSource ?: remember { MutableInteractionSource() }
 
     val direction = LocalLayoutDirection.current
-    val color = colors.schemeFor(targetInteractionSource.collectVisualState(false))
+    val shared = if (interactionSource == null) null else LocalTabInteractions.current
+    val visualState = if (shared == null) targetInteractionSource.collectVisualState(false)
+    else shared.observe(targetInteractionSource, VisualState.Default) { it.visualState(false) }.value
+    val color = colors.schemeFor(visualState)
     val density = LocalDensity.current
     val bottomRadius = FluentTheme.cornerRadius.control
     val topRadius = FluentTheme.cornerRadius.overlay
@@ -660,14 +670,16 @@ class TabItemEndDividerController(
 
     /**
      * Tracks the item's hover state while attached. A selected or hovered tab hides its
-     * predecessor's divider.
+     * predecessor's divider. [TabRow] shares this observation with [TabItem] when both
+     * use the same source. Wrap a custom row in [ProvideTabInteractions] to share it there.
      * @param key The unique key associated with the item.
      * @param interactionSource The [InteractionSource] that provides interaction state information (like hover).
      * @return `true` if the end divider should be visible for this item, `false` otherwise.
      */
     @Composable
     fun attach(key: Any, interactionSource: InteractionSource): Boolean {
-        val isHovered = interactionSource.collectIsHoveredAsState()
+        val isHovered = LocalTabInteractions.current?.observe(interactionSource, false) { it.isHovered }
+            ?: interactionSource.collectIsHoveredAsState()
         DisposableEffect(this, key, isHovered) {
             hoverStates[key] = isHovered
             onDispose { hoverStates.remove(key) }
@@ -675,6 +687,56 @@ class TabItemEndDividerController(
         return remember(this, key) {
             derivedStateOf { key !in hideDividerItems }
         }.value
+    }
+}
+
+/**
+ * Shares each tab's interaction observation with its divider in a custom tab layout.
+ * [TabRow] already provides this scope. For a custom [LazyRow], wrap the entire row,
+ * passing the same source to [TabItem] and [TabItemEndDividerController.attach].
+ */
+@ExperimentalFluentApi
+@Composable
+fun ProvideTabInteractions(content: @Composable () -> Unit) {
+    ProvideTabInteractions(rememberCoroutineScope(), content)
+}
+
+@Composable
+private fun ProvideTabInteractions(scope: CoroutineScope, content: @Composable () -> Unit) {
+    val interactions = remember(scope) { TabInteractions(scope) }
+    CompositionLocalProvider(LocalTabInteractions provides interactions, content = content)
+}
+
+// TabItem and attach() can be composed in either order. Only tabs in the same row
+// share a source, and removing either consumer must not interrupt the other.
+private val LocalTabInteractions = staticCompositionLocalOf<TabInteractions?> { null }
+
+private class TabInteractions(private val scope: CoroutineScope) {
+    private class Entry(val state: VisualInteractions, val job: Job, var users: Int = 0)
+    private val sources = mutableMapOf<InteractionSource, Entry>()
+
+    @Composable
+    fun <T> observe(source: InteractionSource, initial: T, read: (VisualInteractions) -> T): State<T> {
+        val binding = remember(this, source) { mutableStateOf<VisualInteractions?>(null) }
+        // Reserve entries only after composition succeeds, including for lazy precompositions.
+        DisposableEffect(this, source) {
+            val entry = sources.getOrPut(source) {
+                val state = VisualInteractions(null)
+                Entry(state, scope.launch { state.collectFrom(source) })
+            }
+            entry.users++
+            binding.value = entry.state
+            onDispose {
+                if (--entry.users == 0) {
+                    sources.remove(source)
+                    entry.job.cancel()
+                }
+            }
+        }
+        // Binding an idle source does not change the result or invalidate the tab.
+        return remember(binding, initial, read) {
+            derivedStateOf(structuralEqualityPolicy()) { binding.value?.let(read) ?: initial }
+        }
     }
 }
 
