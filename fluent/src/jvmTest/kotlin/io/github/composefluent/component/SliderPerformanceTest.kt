@@ -1,13 +1,21 @@
 package io.github.composefluent.component
 
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
@@ -29,6 +37,57 @@ import kotlin.test.assertSame
 
 @OptIn(InternalComposeUiApi::class)
 class SliderPerformanceTest {
+    @Test
+    fun keyboardTooltipChecksCurrentClipAfterIdleMovement() = withScene { scene, recomposer ->
+        val requester = FocusRequester()
+        val offset = mutableStateOf(0.dp)
+        val enabled = mutableStateOf(true)
+        val state = SliderState(valueRange = 0f..1f)
+        var openings = 0
+        scene.setContent {
+            Box(Modifier.offset(y = 100.dp).size(200.dp, 40.dp).clipToBounds()) {
+                Slider(
+                    state = state,
+                    modifier = Modifier.offset(y = offset.value).focusRequester(requester),
+                    enabled = enabled.value,
+                    tooltipContent = {
+                        DisposableEffect(Unit) {
+                            openings++
+                            onDispose {}
+                        }
+                        Box(Modifier.size(16.dp))
+                    }
+                )
+            }
+        }
+        var time = 1_000_000_000L
+        fun render() {
+            repeat(4) {
+                recomposer.performFrame(time)
+                time += 16_000_000L
+                scene.measureAndLayout()
+                scene.draw(Canvas(ImageBitmap(300, 300)))
+            }
+        }
+        render()
+        offset.value = (-60).dp
+        render()
+        requester.requestFocus()
+        render()
+        assertEquals(0, openings)
+
+        enabled.value = false
+        render()
+        offset.value = 0.dp
+        render()
+        assertEquals(0, openings)
+        enabled.value = true
+        render()
+        requester.requestFocus()
+        render()
+        assertEquals(1, openings)
+    }
+
     @Test
     fun trackFollowsPointerAndSnapsWithoutRemeasuring() = withScene { scene, recomposer ->
         val state = SliderState(steps = 3, valueRange = 0f..100f)

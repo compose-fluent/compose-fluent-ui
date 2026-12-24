@@ -116,6 +116,47 @@ class SwitcherInteractionTest {
     }
 
     @Test
+    fun continuousResizeMeasuresHiddenLabelWithoutRestartingItsEffectsEveryFrame() = withScene { scene, recomposer ->
+        val width = mutableStateOf(180.dp)
+        var starts = 0
+        var stops = 0
+        var measured = IntSize.Zero
+        scene.setContent {
+            Box(Modifier.width(width.value)) {
+                Switcher(
+                    false, {},
+                    modifier = Modifier.onSizeChanged { measured = it },
+                    onContent = {
+                        DisposableEffect(Unit) {
+                            starts++
+                            onDispose { stops++ }
+                        }
+                        Box(Modifier.size(150.dp, 20.dp))
+                    },
+                    offContent = { Box(Modifier.size(20.dp)) }
+                )
+            }
+        }
+        var time = 1_000_000_000L
+        fun frame() {
+            recomposer.performFrame(time)
+            time += 16_000_000L
+            scene.measureAndLayout()
+        }
+        repeat(5) { frame() }
+        assertEquals(1, starts)
+        assertEquals(starts, stops)
+        repeat(80) {
+            width.value = (181 + it).dp
+            frame()
+        }
+        repeat(5) { frame() }
+        assertEquals(IntSize(202, 40), measured)
+        assertEquals(2, starts)
+        assertEquals(starts, stops)
+    }
+
+    @Test
     fun spaceTogglesOnReleaseAndEnterDoesNotToggle() = withScene { scene, recomposer ->
         val requester = FocusRequester()
         val changes = mutableListOf<Boolean>()

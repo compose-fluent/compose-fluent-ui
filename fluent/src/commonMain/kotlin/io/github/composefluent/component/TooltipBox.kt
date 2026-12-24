@@ -329,33 +329,33 @@ internal class TooltipPopupPositionProvider(
     private val anchorPadding: Dp,
 ) : PopupPositionProvider {
     // Pointer exit clears the hover coordinates before the popup finishes fading.
-    private var lastPosition: IntOffset? = null
+    private var lastPosition = IntOffset.Zero
+    private var hasLastPosition = false
 
     override fun calculatePosition(
         anchorBounds: IntRect,
         windowSize: IntSize,
         layoutDirection: LayoutDirection,
         popupContentSize: IntSize
-    ): IntOffset = Snapshot.withoutReadObservation {
-        if (state != null && !state.isVisible) {
-            lastPosition?.let { return@withoutReadObservation it }
-        }
-        with(density) {
-            val pointer = state?.pointerPosition
-            val touch = state?.pointerType == PointerType.Touch
-            val gap = when {
-                pointer == null -> 12.dp
-                touch -> 44.dp
-                else -> 20.dp
-            }
-            val anchor = if (pointer == null) anchorBounds else {
+    ): IntOffset = with(density) {
+        fun position(anchor: IntRect, gap: Dp) = tooltipPosition(
+            anchor, windowSize, popupContentSize, layoutDirection, placement, (gap + anchorPadding).roundToPx()
+        )
+
+        if (state == null) return@with position(anchorBounds, 12.dp)
+        Snapshot.withoutReadObservation {
+            if (hasLastPosition && !state.isVisible) return@withoutReadObservation lastPosition
+            val pointer = state.pointerPosition
+            lastPosition = if (pointer == null) {
+                position(anchorBounds, 12.dp)
+            } else {
+                val touch = state.pointerType == PointerType.Touch
                 val x = anchorBounds.left + pointer.x.roundToInt()
                 val y = anchorBounds.top + pointer.y.roundToInt() - if (touch) 5.dp.roundToPx() else 0
-                IntRect(x, y, x, y)
+                position(IntRect(x, y, x, y), if (touch) 44.dp else 20.dp)
             }
-            tooltipPosition(
-                anchor, windowSize, popupContentSize, layoutDirection, placement, (gap + anchorPadding).roundToPx()
-            ).also { lastPosition = it }
+            hasLastPosition = true
+            lastPosition
         }
     }
 }
@@ -379,15 +379,23 @@ internal fun tooltipPosition(
     val right = IntOffset(anchor.right + gap, centerY)
     val start = if (direction == LayoutDirection.Ltr) left else right
     val end = if (direction == LayoutDirection.Ltr) right else left
-    val candidates = when (placement) {
-        // WinUI tries above the pointer first when no side is specified.
-        TooltipPlacement.Auto, TooltipPlacement.Top -> listOf(top, bottom, left, right)
-        TooltipPlacement.Bottom -> listOf(bottom, top, left, right)
-        TooltipPlacement.Start -> listOf(start, end, top, bottom)
-        TooltipPlacement.End -> listOf(end, start, top, bottom)
+
+    fun fits(offset: IntOffset) = offset.x in 0..maxX && offset.y in 0..maxY
+    fun firstFit(first: IntOffset, second: IntOffset, third: IntOffset, fourth: IntOffset): IntOffset = when {
+        fits(first) -> first
+        fits(second) -> second
+        fits(third) -> third
+        fits(fourth) -> fourth
+        else -> IntOffset(first.x.coerceIn(0, maxX), first.y.coerceIn(0, maxY))
     }
-    return candidates.firstOrNull { it.x in 0..maxX && it.y in 0..maxY }
-        ?: candidates.first().let { IntOffset(it.x.coerceIn(0, maxX), it.y.coerceIn(0, maxY)) }
+
+    return when (placement) {
+        // WinUI tries above the pointer first when no side is specified.
+        TooltipPlacement.Auto, TooltipPlacement.Top -> firstFit(top, bottom, left, right)
+        TooltipPlacement.Bottom -> firstFit(bottom, top, left, right)
+        TooltipPlacement.Start -> firstFit(start, end, top, bottom)
+        TooltipPlacement.End -> firstFit(end, start, top, bottom)
+    }
 }
 
 // WinUI uses twice the system mouse hover time (400 ms by default).

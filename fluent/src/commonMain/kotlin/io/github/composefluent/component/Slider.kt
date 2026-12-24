@@ -58,6 +58,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -786,7 +787,11 @@ object SliderDefaults {
         val vertical = LocalVerticalSlider.current
         val reversed = LocalSliderReversed.current
         val keyboardFocus = LocalSliderKeyboardFocus.current
-        var thumbVisible by remember { mutableStateOf(false) }
+        val anchor = remember { SliderTooltipAnchor() }
+        // Focus can change without a new placement. Check the latest coordinates as the tooltip opens.
+        val tooltipVisible = if (enabled && (state.isDragging || keyboardFocus)) {
+            remember { mutableStateOf(anchor.isVisible) }
+        } else null
         Layer(
             modifier = modifier
                 .layout { measurable, constraints ->
@@ -807,7 +812,10 @@ object SliderDefaults {
                     }
                 }
                 .requiredSize(ThumbSizeWithBorder)
-                .onGloballyPositioned { thumbVisible = !it.boundsInRoot().isEmpty }
+                .onGloballyPositioned {
+                    anchor.coordinates = it
+                    tooltipVisible?.value = anchor.isVisible
+                }
                 .hoverable(interactionSource, enabled),
             shape = shape,
             color = ringColor,
@@ -841,7 +849,7 @@ object SliderDefaults {
                         .background(fill, shape)
                 )
             }
-            if (enabled && thumbVisible && (state.isDragging || keyboardFocus)) {
+            if (tooltipVisible?.value == true) {
                 Popup(
                     properties = PopupProperties(focusable = false),
                     popupPositionProvider = rememberTooltipPositionProvider(
@@ -869,6 +877,13 @@ object SliderDefaults {
     fun Tooltip(state: SliderState, snap: Boolean = state.snap) {
         Text(state.tooltipText(snap))
     }
+}
+
+private class SliderTooltipAnchor {
+    // Remember the latest location without publishing scroll updates to composition.
+    var coordinates: LayoutCoordinates? = null
+    val isVisible: Boolean
+        get() = coordinates?.let { it.isAttached && !it.boundsInRoot().isEmpty } == true
 }
 
 internal fun SliderState.tooltipText(snap: Boolean = this.snap): String {
