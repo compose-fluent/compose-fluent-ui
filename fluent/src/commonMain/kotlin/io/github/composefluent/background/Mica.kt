@@ -64,7 +64,7 @@ fun Mica(
             modifier = Modifier.fillMaxSize().hazeBlur(
                 input = remember(hazeState) { HazeInput.Sources(hazeState) },
                 style = MaterialDefaults.mica().style
-            )
+            ).then(rememberMaterialNoise())
         ) {
             CompositionLocalProvider(
                 LocalContentColor provides FluentTheme.colors.text.text.primary
