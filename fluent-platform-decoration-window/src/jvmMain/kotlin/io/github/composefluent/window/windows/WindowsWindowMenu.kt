@@ -80,7 +80,7 @@ internal class WindowMenuLayout(
     }
 
     fun reveal(item: WindowMenuItem) {
-        val top = tops[items.indexOf(item)]
+        val top = tops[item.index]
         scroll = maxOf(top + row + pad - height, minOf(scroll, top - pad)).coerceIn(0, fullHeight - height)
     }
 }
@@ -125,7 +125,7 @@ internal class WindowMenuState(val items: List<WindowMenuItem>, keyboard: Boolea
     }
 
     fun next(current: WindowMenuItem?, step: Int): WindowMenuItem? {
-        val start = current?.let(items::indexOf) ?: if (step > 0) -1 else 0
+        val start = current?.index ?: if (step > 0) -1 else 0
         for (i in 1..items.size) {
             val candidate = items[(start + step * i + items.size) % items.size]
             if (candidate.enabled) return candidate
@@ -288,7 +288,7 @@ internal fun WindowsWindowMenu(
                     }
                     menu.updateReveal(progress < 1f, position.top(visible) - position.y)
                     val selected = menu.selected
-                    val index = if (selected == null) -1 else entries.indexOf(selected)
+                    val index = selected?.index ?: -1
                     val refresh = scroll != lastScroll
                     if (refresh) {
                         // Cache just the viewport, even for an arbitrarily long custom menu.
