@@ -1,6 +1,7 @@
 package io.github.composefluent.gallery.screen.scrolling
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -27,11 +28,17 @@ import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridS
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
+import io.github.composefluent.component.ScrollbarDefaults
 import io.github.composefluent.component.Text
 import io.github.composefluent.component.scrollbar
 import io.github.composefluent.gallery.annotation.Component
@@ -60,6 +67,11 @@ fun ScrollbarScreen() {
             title = "Horizontal scrollbar",
             sourceCode = sourceCodeOfHorizontalScrollbarSample,
             content = { HorizontalScrollbarSample() }
+        )
+        Section(
+            title = "Four scrollbars in a right-to-left layout · Hover an edge to expand",
+            sourceCode = sourceCodeOfFourScrollbarSample,
+            content = { FourScrollbarSample() }
         )
         Section(
             title = "LazyList scrollbar",
@@ -129,6 +141,50 @@ private fun HorizontalScrollbarSample() {
                 contentAlignment = Alignment.Center,
             ) {
                 Text("${index + 1}")
+            }
+        }
+    }
+}
+
+@Sample
+@Composable
+private fun FourScrollbarSample() {
+    val vertical = rememberScrollState()
+    val horizontal = rememberScrollState()
+    val sidePadding = PaddingValues(vertical = ScrollbarDefaults.cornerPadding)
+    val rowPadding = PaddingValues(horizontal = ScrollbarDefaults.cornerPadding)
+    val gradient = remember {
+        Brush.linearGradient(
+            listOf(
+                Color(0xFF153B77), Color(0xFF007979), Color(0xFF3454BE),
+                Color(0xFF962D73), Color(0xFF6338AD), Color(0xFF007979),
+            )
+        )
+    }
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        Column(
+            modifier = Modifier
+                .size(360.dp, 180.dp)
+                .scrollbar(vertical, Orientation.Vertical, horizontalAlignment = Alignment.Start, padding = sidePadding)
+                .scrollbar(vertical, Orientation.Vertical, padding = sidePadding)
+                .scrollbar(horizontal, Orientation.Horizontal, verticalAlignment = Alignment.Top, padding = rowPadding)
+                .scrollbar(horizontal, Orientation.Horizontal, padding = rowPadding)
+                .verticalScroll(vertical)
+                .horizontalScroll(horizontal)
+                .background(gradient),
+        ) {
+            repeat(10) { row ->
+                Row {
+                    repeat(12) { column ->
+                        Box(
+                            modifier = Modifier.size(60.dp).border(0.5.dp, Color.White.copy(alpha = 0.45f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("${'A' + column}${row + 1}", color = Color.White)
+                        }
+                    }
+                }
             }
         }
     }

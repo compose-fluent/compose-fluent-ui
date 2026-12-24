@@ -191,6 +191,14 @@ interface MaterialContainerScope : BoxScope {
 
 }
 
+// HazeBlurStyle is opaque. Keep the resolved inputs for drawing a material inside a draw node.
+internal class MaterialLayers(
+    val blurRadius: Dp,
+    val background: Color,
+    val luminosity: Color,
+    val tint: Color,
+)
+
 /**
  * A blur [style] and its [fallbackColor], used when the material effect is disabled or unavailable.
  *
@@ -204,6 +212,8 @@ data class Material(
     // Optional fast path. A copy with a caller-supplied style always uses that style.
     internal var opaqueTint: Color = Color.Unspecified
         private set
+    internal var layers: MaterialLayers? = null
+        private set
 
     // A custom material can be remembered before the web resource finishes loading.
     private var pendingStyle: State<HazeBlurStyle>? = null
@@ -213,9 +223,11 @@ data class Material(
         style: HazeBlurStyle,
         fallback: Color,
         tint: Color,
+        layers: MaterialLayers,
         pendingStyle: State<HazeBlurStyle>?
     ) : this(style, fallback) {
         opaqueTint = tint
+        this.layers = layers
         this.pendingStyle = pendingStyle
     }
 }
@@ -547,22 +559,27 @@ object MaterialDefaults {
         val tintColor = containerColor.copy(alpha = containerColor.alpha * tintOpacity)
         // WinUI uses the tint directly when fully opaque, irrespective of luminosity.
         val opaque = tintColor.alpha == 1f
+        val layers = MaterialLayers(
+            blurRadius = if (opaque) 0.dp else blurRadius,
+            background = backgroundColor,
+            luminosity = containerColor.copy(alpha = if (isDark) darkLuminosityOpacity else lightLuminosityOpacity),
+            tint = tintColor,
+        )
         val noise = materialNoise
         fun styleWith(grain: MaterialNoise?): HazeBlurStyle {
             val effects = buildList {
                 if (opaque) {
                     add(HazeColorEffect.tint(tintColor, BlendMode.SrcOver))
                 } else {
-                    val luminosity = if (isDark) darkLuminosityOpacity else lightLuminosityOpacity
-                    add(HazeColorEffect.tint(containerColor.copy(alpha = luminosity), BlendMode.Luminosity))
-                    add(HazeColorEffect.tint(tintColor, BlendMode.Color))
+                    add(HazeColorEffect.tint(layers.luminosity, BlendMode.Luminosity))
+                    add(HazeColorEffect.tint(layers.tint, BlendMode.Color))
                 }
                 grain?.let { add(it.effect) }
             }
             return HazeBlurStyle {
-                blurRadius(if (opaque) 0.dp else blurRadius)
+                blurRadius(layers.blurRadius)
                 noiseFactor(0f)
-                backgroundColor(backgroundColor)
+                backgroundColor(layers.background)
                 colorEffects(effects)
                 fallbackColorEffect(HazeColorEffect.tint(fallbackColor))
             }
@@ -572,6 +589,7 @@ object MaterialDefaults {
             style = style,
             fallback = fallbackColor,
             tint = if (opaque) tintColor else Color.Unspecified,
+            layers = layers,
             pendingStyle = if (noise == null && !opaque) {
                 derivedStateOf { materialNoise?.let(::styleWith) ?: style }
             } else null
