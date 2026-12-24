@@ -91,6 +91,8 @@ import kotlin.math.roundToInt
 
 /**
  * Draws a Fluent scrollbar as an overlay along the selected edge of this modifier's content.
+ * Vertical scrollbars default to [Alignment.End] (right in LTR, left in RTL).
+ * Horizontal scrollbars default to [Alignment.Bottom].
  *
  * Geometry is read from Compose Foundation's [ScrollIndicatorState]. This modifier does not
  * reserve layout space. If [state] is `null`, does not contain a known scroll range yet, or the
@@ -1627,7 +1629,8 @@ fun ScrollbarContainer(
  *
  * This function uses a custom [Layout] to position the scrollbar and content.
  * It allows you to provide a custom [scrollbar] composable and [content] composable.
- * The scrollbar is positioned on the right side if [isVertical] is true, or on the bottom side if false.
+ * Vertical scrollbars follow the end edge (right in LTR, left in RTL).
+ * Horizontal scrollbars stay at the bottom.
  *
  * @param modifier The modifier to be applied to the layout.
  * @param isVertical Determines if the scrollbar is vertical (true) or horizontal (false). Defaults to true.
@@ -1668,7 +1671,7 @@ fun ScrollbarContainer(
         layout(contentPlaceable.width, contentPlaceable.height) {
             contentPlaceable.place(0, 0)
             if (isVertical) {
-                scrollbarPlaceable.place(contentPlaceable.width - scrollbarPlaceable.width, 0)
+                scrollbarPlaceable.placeRelative(contentPlaceable.width - scrollbarPlaceable.width, 0)
             } else {
                 scrollbarPlaceable.place(0, contentPlaceable.height - scrollbarPlaceable.height)
             }

@@ -5,6 +5,7 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.AbsoluteAlignment
@@ -21,7 +22,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
@@ -35,6 +38,62 @@ import kotlin.test.assertTrue
 
 @OptIn(InternalComposeUiApi::class)
 class ScrollbarTest {
+    @Test
+    fun verticalContainerFollowsLayoutEnd() = withScene { scene, recomposer ->
+        val direction = mutableStateOf(LayoutDirection.Ltr)
+        var x = Float.NaN
+        scene.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides direction.value) {
+                ScrollbarContainer(scrollbar = {
+                    Box(Modifier.width(12.dp).onGloballyPositioned { x = it.positionInRoot().x })
+                }) { Box(Modifier.fillMaxSize()) }
+            }
+        }
+        recomposer.performFrame(1_000_000_000L)
+        scene.measureAndLayout()
+        assertEquals(288f, x)
+        direction.value = LayoutDirection.Rtl
+        recomposer.performFrame(1_016_000_000L)
+        scene.measureAndLayout()
+        assertEquals(0f, x)
+    }
+
+    @Test
+    fun defaultVerticalModifierDrawsAndReceivesPressesAtLayoutEnd() = withScene { scene, recomposer ->
+        val state = object : ScrollIndicatorState {
+            override val scrollOffset = 100
+            override val contentSize = 300
+            override val viewportSize = 100
+        }
+        val direction = mutableStateOf(LayoutDirection.Ltr)
+        var presses = 0
+        scene.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides direction.value) {
+                Box(Modifier.fillMaxSize().scrollbar(state, Orientation.Vertical, onTrackPress = { presses++ }))
+            }
+        }
+        for ((index, layout) in LayoutDirection.entries.withIndex()) {
+            direction.value = layout
+            recomposer.performFrame(1_000_000_000L + index * 16_000_000L)
+            scene.measureAndLayout()
+            val bitmap = ImageBitmap(300, 300)
+            scene.draw(Canvas(bitmap))
+            val pixels = bitmap.toPixelMap()
+            val end = if (layout == LayoutDirection.Ltr) 295 else 4
+            val start = 299 - end
+            assertTrue(pixels[end, 150].alpha > 0f)
+            assertEquals(0f, pixels[start, 150].alpha)
+            presses = 0
+            for (x in listOf(start, end)) {
+                val point = Offset(x.toFloat(), 10f)
+                scene.sendPointerEvent(PointerEventType.Move, point)
+                scene.sendPointerEvent(PointerEventType.Press, point, button = PointerButton.Primary)
+                scene.sendPointerEvent(PointerEventType.Release, point, button = PointerButton.Primary)
+                assertEquals(if (x == end) 1 else 0, presses)
+            }
+        }
+    }
+
     @Test
     @OptIn(ExperimentalFluentApi::class)
     fun changingStyleMovesDrawingAndHitTargetWithoutResizingContent() = withScene { scene, recomposer ->
