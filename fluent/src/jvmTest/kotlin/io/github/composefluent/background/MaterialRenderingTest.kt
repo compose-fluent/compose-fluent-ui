@@ -16,8 +16,12 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazePerformanceMode
+import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.LocalHazePerformanceMode
+import dev.chrisbanes.haze.blur.hazeBlur
+import dev.chrisbanes.haze.hazeSource
 import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.component.withScene
 import kotlin.test.Test
@@ -26,6 +30,33 @@ import kotlin.test.assertTrue
 
 @OptIn(InternalComposeUiApi::class, ExperimentalFluentApi::class)
 class MaterialRenderingTest {
+    @Test
+    fun acrylicStyleIncludesGrainWithoutMaterialOverlay() = withScene { scene, recomposer ->
+        val style = MaterialDefaults.customAcrylic(
+            tint = Color.Gray,
+            lightTintOpacity = 0f,
+            lightLuminosityOpacity = 1f
+        ).style
+        val state = HazeState()
+        scene.setContent {
+            CompositionLocalProvider(LocalHazePerformanceMode provides HazePerformanceMode.Quality) {
+                Box(Modifier.fillMaxSize().hazeSource(state).background(Color.Gray))
+                Box(Modifier.fillMaxSize().hazeBlur(input = HazeInput.Sources(state), style = style))
+            }
+        }
+        val image = ImageBitmap(300, 300)
+        repeat(3) {
+            recomposer.performFrame(1_000_000_000L + it * 16_000_000L)
+            scene.draw(Canvas(image))
+        }
+        val pixels = image.toPixelMap()
+        val samples = (0..43).map { x ->
+            assertEquals(pixels[x, 150], pixels[x + 256, 150])
+            pixels[x, 150].red
+        }
+        assertTrue(samples.distinct().size > 1)
+    }
+
     @Test
     fun zeroOpacitiesKeepBackdropEdgesNeutralDespiteSkyBlueFallback() = withScene { scene, recomposer ->
         val surface = Color(0xFFF3F3F3)

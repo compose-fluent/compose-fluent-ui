@@ -6,15 +6,14 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageShader
-import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -26,10 +25,7 @@ import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.hazeSource
 import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.FluentTheme
-import io.github.composefluent.resources.Res
-import io.github.composefluent.resources.material_noise
 import kotlin.concurrent.Volatile
-import org.jetbrains.compose.resources.imageResource
 
 /**
  * Applies a [Material] effect to the content.
@@ -85,14 +81,13 @@ fun MaterialContainer(
     content: @Composable MaterialContainerScope.() -> Unit
 ) {
     Box(modifier) {
-        val noise = rememberMaterialNoise()
-        val scope = remember(this, noise) { MaterialContainerScopeImpl(this, noise) }
+        val scope = remember(this) { MaterialContainerScopeImpl(this) }
         scope.content()
     }
 }
 
 @OptIn(ExperimentalFluentApi::class)
-private class MaterialContainerScopeImpl(boxScope: BoxScope, private val noise: Modifier) : MaterialContainerScope,
+private class MaterialContainerScopeImpl(boxScope: BoxScope) : MaterialContainerScope,
     BoxScope by boxScope {
     private val hazeState = HazeState()
     private val input = HazeInput.Sources(hazeState)
@@ -102,13 +97,17 @@ private class MaterialContainerScopeImpl(boxScope: BoxScope, private val noise: 
     }
 
     override fun Modifier.materialOverlay(material: Material, enabled: () -> Boolean): Modifier {
-        if (!enabled()) return this
-        val overlay = if (material.opaqueTint != Color.Unspecified) {
-            drawBehind { drawRect(material.opaqueTint) }
-        } else {
-            hazeBlur(input = input, style = material.style)
+        return when {
+            !enabled() -> this
+            material.opaqueTint != Color.Unspecified -> drawBehind {
+                drawRect(material.opaqueTint)
+                materialNoise?.let { drawRect(it.brush) }
+            }
+            else -> hazeBlur(
+                input = input,
+                style = material.overlayStyle
+            )
         }
-        return if (material.hasNoise) overlay.then(noise) else overlay
     }
 }
 
@@ -206,12 +205,18 @@ data class Material(
     internal var opaqueTint: Color = Color.Unspecified
         private set
 
-    internal var hasNoise: Boolean = false
-        private set
+    // A custom material can be remembered before the web resource finishes loading.
+    private var pendingStyle: State<HazeBlurStyle>? = null
+    internal val overlayStyle: HazeBlurStyle get() = pendingStyle?.value ?: style
 
-    internal constructor(style: HazeBlurStyle, fallback: Color, tint: Color) : this(style, fallback) {
+    internal constructor(
+        style: HazeBlurStyle,
+        fallback: Color,
+        tint: Color,
+        pendingStyle: State<HazeBlurStyle>?
+    ) : this(style, fallback) {
         opaqueTint = tint
-        hasNoise = true
+        this.pendingStyle = pendingStyle
     }
 }
 
@@ -542,40 +547,39 @@ object MaterialDefaults {
         val tintColor = containerColor.copy(alpha = containerColor.alpha * tintOpacity)
         // WinUI uses the tint directly when fully opaque, irrespective of luminosity.
         val opaque = tintColor.alpha == 1f
-        val effects = if (opaque) {
-            listOf(HazeColorEffect.tint(tintColor, BlendMode.SrcOver))
-        } else {
-            val luminosity = if (isDark) darkLuminosityOpacity else lightLuminosityOpacity
-            listOf(
-                HazeColorEffect.tint(containerColor.copy(alpha = luminosity), BlendMode.Luminosity),
-                HazeColorEffect.tint(tintColor, BlendMode.Color),
-            )
-        }
-        return Material(
-            style = HazeBlurStyle {
+        val noise = materialNoise
+        fun styleWith(grain: MaterialNoise?): HazeBlurStyle {
+            val effects = buildList {
+                if (opaque) {
+                    add(HazeColorEffect.tint(tintColor, BlendMode.SrcOver))
+                } else {
+                    val luminosity = if (isDark) darkLuminosityOpacity else lightLuminosityOpacity
+                    add(HazeColorEffect.tint(containerColor.copy(alpha = luminosity), BlendMode.Luminosity))
+                    add(HazeColorEffect.tint(tintColor, BlendMode.Color))
+                }
+                grain?.let { add(it.effect) }
+            }
+            return HazeBlurStyle {
                 blurRadius(if (opaque) 0.dp else blurRadius)
                 noiseFactor(0f)
                 backgroundColor(backgroundColor)
                 colorEffects(effects)
                 fallbackColorEffect(HazeColorEffect.tint(fallbackColor))
-            },
+            }
+        }
+        val style = styleWith(noise)
+        return Material(
+            style = style,
             fallback = fallbackColor,
             tint = if (opaque) tintColor else Color.Unspecified,
-        ).also { preset?.store(containerColor, isDark, it) }
+            pendingStyle = if (noise == null && !opaque) {
+                derivedStateOf { materialNoise?.let(::styleWith) ?: style }
+            } else null
+        ).also { if (noise != null) preset?.store(containerColor, isDark, it) }
     }
 
     private fun Color(color: Int, alpha: Float): Color {
         return Color(color).copy(alpha = alpha)
-    }
-}
-
-// Apply the original tile at full resolution after the blur and tint passes.
-@Composable
-internal fun rememberMaterialNoise(): Modifier {
-    val image = imageResource(Res.drawable.material_noise)
-    return remember(image) {
-        val brush = ShaderBrush(ImageShader(image, TileMode.Repeated, TileMode.Repeated))
-        Modifier.drawBehind { drawRect(brush, alpha = 0.02f) }
     }
 }
 
