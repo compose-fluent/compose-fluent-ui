@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.component.ScrollbarDefaults
+import io.github.composefluent.component.ScrollbarPosition
 import io.github.composefluent.component.Text
 import io.github.composefluent.component.scrollbar
 import io.github.composefluent.gallery.annotation.Component
@@ -166,10 +167,10 @@ private fun FourScrollbarSample() {
         Column(
             modifier = Modifier
                 .size(360.dp, 180.dp)
-                .scrollbar(vertical, Orientation.Vertical, horizontalAlignment = Alignment.Start, padding = sidePadding)
-                .scrollbar(vertical, Orientation.Vertical, padding = sidePadding)
-                .scrollbar(horizontal, Orientation.Horizontal, verticalAlignment = Alignment.Top, padding = rowPadding)
-                .scrollbar(horizontal, Orientation.Horizontal, padding = rowPadding)
+                .scrollbar(vertical, ScrollbarPosition.Left, padding = sidePadding)
+                .scrollbar(vertical, ScrollbarPosition.Right, padding = sidePadding)
+                .scrollbar(horizontal, ScrollbarPosition.Top, padding = rowPadding)
+                .scrollbar(horizontal, ScrollbarPosition.Bottom, padding = rowPadding)
                 .verticalScroll(vertical)
                 .horizontalScroll(horizontal)
                 .background(gradient),
