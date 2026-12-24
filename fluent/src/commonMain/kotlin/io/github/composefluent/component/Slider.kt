@@ -44,6 +44,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -174,7 +176,7 @@ fun Slider(
  * @param enabled Controls whether the slider is enabled or disabled.
  * @param valueRange The range of values the slider can represent.
  * @param steps The number of discrete steps in the slider's value range. A value of 0 means continuous range.
- * @param snap Whether the slider should snap to the nearest step value when released.
+ * @param snap Whether the slider should snap to the nearest step value during interaction.
  * @param onValueChangeFinished Callback that is triggered when the user finishes interacting with the slider.
  * @param interactionSource The [MutableInteractionSource] representing the stream of interactions for the slider.
  * @param rail Composable function to draw the slider's rail.
@@ -197,7 +199,7 @@ fun BasicSlider(
     thumb: @Composable (SliderState) -> Unit,
 ) {
     val state =
-        remember(steps, valueRange) { SliderState(value, steps, snap, onValueChangeFinished, valueRange) }
+        remember(steps, valueRange, snap) { SliderState(value, steps, snap, onValueChangeFinished, valueRange) }
     state.value = value
     state.onValueChangeFinished = onValueChangeFinished
     state.onValueChange = onValueChange
@@ -265,6 +267,7 @@ private fun SliderImpl(
     var widthPx by remember { mutableStateOf(0) }
     val density by rememberUpdatedState(LocalDensity.current)
 
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val focusRequester = remember { FocusRequester() }
 
     Box(
@@ -300,7 +303,7 @@ private fun SliderImpl(
                 enabled = enabled,
                 interactionSource = interactionSource
             )
-            .pointerInput(enabled, state.onValueChange) {
+            .pointerInput(enabled, state, interactionSource, rtl) {
                 if (enabled) awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
@@ -310,31 +313,29 @@ private fun SliderImpl(
                     val press = PressInteraction.Press(down.position)
                     interactionSource.tryEmit(press)
 
-                    // Fluent  Behavior: Press will immediately change the value
-                    state.startDragging(down.position, widthPx, density)
-
-                    var change: PointerInputChange? = down
-
-                    // We don't need touch slop
-                    /*var change = awaitHorizontalTouchSlopOrCancellation(down.id) { change, overslop ->
-                        val delta = change.positionChange()
-                        change.consume()
-                        println("Slop: ${delta} $overslop")
-                        offset = Offset(x = offset.x + delta.x + overslop, y = offset.y)
-                        currentOnFractionChange(calcFraction(offset))
-                    }*/
-
-                    while (change != null && change.pressed) {
-                        change = awaitHorizontalDragOrCancellation(down.id)
-                        if (change != null) {
+                    var released = false
+                    try {
+                        val position = down.position
+                        state.startDragging(
+                            if (rtl) position.copy(x = widthPx - position.x) else position,
+                            widthPx, density
+                        )
+                        var change: PointerInputChange = down
+                        while (change.pressed) {
+                            change = awaitHorizontalDragOrCancellation(change.id) ?: break
                             val delta = change.positionChange()
                             change.consume()
-                            state.updateDelta(delta, widthPx, density)
+                            if (delta.x != 0f) {
+                                state.updateDelta(if (rtl) -delta else delta, widthPx, density)
+                            }
                         }
+                        released = !change.pressed
+                    } finally {
+                        interactionSource.tryEmit(
+                            if (released) PressInteraction.Release(press) else PressInteraction.Cancel(press)
+                        )
+                        state.stopDragging(released)
                     }
-                    // Notify change finished
-                    interactionSource.tryEmit(PressInteraction.Release(press))
-                    state.stopDragging(widthPx, density)
                 }
             }
     )
@@ -345,7 +346,7 @@ private fun SliderImpl(
  *
  * @param value The initial value of the slider.
  * @param steps The number of discrete steps in the slider. If 0, the slider is continuous.
- * @param snap Whether the slider should snap to the nearest step when released. Defaults to `true` if `steps > 0`, `false` otherwise.
+ * @param snap Whether the slider should snap to the nearest step during interaction. Defaults to `true` if `steps > 0`, `false` otherwise.
  * @param onValueChangeFinished A callback to be invoked when the user finishes interacting with the slider.
  *   The callback receives the final value of the slider.
  * @param valueRange The range of values that the slider can represent.
@@ -364,7 +365,7 @@ class SliderState(
      */
     val stepFractions = getStepFractions(steps)
 
-    private var valueState by mutableFloatStateOf(value)
+    private var valueState by mutableFloatStateOf(value.coerceIn(valueRange))
     internal var onValueChange: ((Float) -> Unit)? = null
 
     /**
@@ -376,14 +377,6 @@ class SliderState(
     var value: Float
         set(newVal) {
             val coercedValue = newVal.coerceIn(valueRange.start, valueRange.endInclusive)
-            // We snap value at dragging ending instead of each dragging delta
-            /*val snappedValue =
-                snapValueToTick(
-                    coercedValue,
-                    tickFractions,
-                    valueRange.start,
-                    valueRange.endInclusive
-                )*/
             valueState = coercedValue
 
             // When the value is updated externally (not by user dragging), synchronize
@@ -412,62 +405,48 @@ class SliderState(
      * the component's size. This is a value between 0.0 and 1.0, representing the relative
      * position of the thumb along the track, regardless of the track's actual length.
      */
-    var rawFraction by mutableStateOf(valueToFraction(value, valueRange))
+    var rawFraction by mutableStateOf(valueToFraction(valueState, valueRange))
         private set
 
-    private fun setRawOffset(offset: Offset, width: Int, density: Density) {
-        this.rawOffset = offset
-        this.rawFraction = offsetToFraction(offset, width, density)
-    }
-
-    private fun setRawFraction(fraction: Float, width: Int, density: Density) {
-        this.rawFraction = fraction
-        this.rawOffset =
-            Offset(x = fractionToOffset(fraction, width, density), y = this.rawOffset.y)
-    }
-
     internal fun startDragging(downOffset: Offset, width: Int, density: Density) {
-        setRawOffset(downOffset, width, density)
-
-        this.isDragging = true
-
-        val fraction = offsetToFraction(downOffset, width, density)
-        this.value = scaleToUserValue(fraction, this.valueRange)
-        this.onValueChange?.invoke(this.value)
+        isDragging = true
+        val center = fractionToOffset(rawFraction, width, density)
+        // Keep the grab point when pressing the thumb. Track presses seek immediately.
+        if (abs(downOffset.x - center) <= with(density) { ThumbRadius.toPx() }) {
+            rawOffset = downOffset.copy(x = center)
+        } else {
+            rawOffset = downOffset
+            updateValue(width, density)
+        }
     }
 
     internal fun updateDelta(delta: Offset, width: Int, density: Density) {
-        setRawOffset(Offset(x = this.rawOffset.x + delta.x, y = this.rawOffset.y), width, density)
-
-        val fraction = offsetToFraction(this.rawOffset, width, density)
-        this.value = scaleToUserValue(fraction, this.valueRange)
-        this.onValueChange?.invoke(this.value)
+        rawOffset = rawOffset.copy(x = rawOffset.x + delta.x)
+        updateValue(width, density)
     }
 
-    internal fun stopDragging(width: Int, density: Density) {
-        if (this.steps > 0) {
-            // Snap
-            // TODO: Add snap animation, maybe we should use anchoredDraggable?
-            val currentValue = this.value
-            if (this.snap) {
-                val nearestValue = snapToNearestTickValue(currentValue)
-                val fraction = valueToFraction(nearestValue, this.valueRange)
-                this.value = nearestValue
-                setRawFraction(fraction, width, density)
-            } else {
-                val fraction = valueToFraction(currentValue, this.valueRange)
-                setRawFraction(fraction, width, density)
-            }
+    private fun updateValue(width: Int, density: Density) {
+        // Accumulate pointer motion independently of the snapped thumb.
+        val fraction = offsetToFraction(rawOffset, width, density)
+        rawFraction = if (snap && steps > 0) {
+            stepFractions[(fraction * stepFractions.lastIndex).roundToInt()]
+        } else fraction
+        val next = lerp(valueRange.start, valueRange.endInclusive, rawFraction)
+        if (next != value) {
+            value = next
+            onValueChange?.invoke(value)
         }
+    }
 
-        this.onValueChangeFinished?.invoke(this.value)
-        this.isDragging = false
+    internal fun stopDragging(released: Boolean) {
+        isDragging = false
+        rawFraction = valueToFraction(value, valueRange)
+        if (released) onValueChangeFinished?.invoke(value)
     }
 
     internal fun snapToNearestTickValue(value: Float): Float {
-        return this.stepFractions
-            .map { lerp(this.valueRange.start, this.valueRange.endInclusive, it) }
-            .minBy { abs(it - value) }
+        val index = (valueToFraction(value, valueRange) * stepFractions.lastIndex).roundToInt()
+        return lerp(valueRange.start, valueRange.endInclusive, stepFractions[index])
     }
 
     /**
@@ -479,11 +458,7 @@ class SliderState(
      *
      * @return The nearest value to the current [value] based on the defined step fractions.
      */
-    fun nearestValue(): Float {
-        return this.stepFractions
-            .map { lerp(this.valueRange.start, this.valueRange.endInclusive, it) }
-            .minBy { abs(it - value) }
-    }
+    fun nearestValue(): Float = snapToNearestTickValue(value)
 }
 
 private fun getStepFractions(steps: Int): FloatArray {
@@ -493,31 +468,23 @@ private fun getStepFractions(steps: Int): FloatArray {
 }
 
 private fun fractionToOffset(fraction: Float, width: Int, density: Density): Float {
-    val thumbRadius = with(density) { (ThumbSizeWithBorder / 2).toPx() }
+    val thumbRadius = with(density) { ThumbRadius.toPx() }
     return lerp(thumbRadius, width - thumbRadius, fraction)
 }
 
 @Stable
 private fun offsetToFraction(offset: Offset, width: Int, density: Density): Float {
-    val thumbRadius = with(density) { (ThumbSizeWithBorder / 2).toPx() }
+    val thumbRadius = with(density) { ThumbRadius.toPx() }
 
     return valueToFraction(offset.x, thumbRadius..(width - thumbRadius)).coerceIn(0f, 1f)
 }
 
 @Stable
-private fun scaleToUserValue(fraction: Float, range: ClosedFloatingPointRange<Float>): Float =
-    (range.endInclusive - range.start) * fraction + range.start
-
-@Stable
 private fun valueToFraction(
     value: Float, valueRange: ClosedFloatingPointRange<Float>
-): Float = (value - valueRange.start) / (valueRange.endInclusive - valueRange.start)
-
-@Stable
-private fun calcThumbOffset(
-    maxWidth: Int, thumbSize: Float, padding: Float, fraction: Float
 ): Float {
-    return (maxWidth - thumbSize) * fraction - padding
+    val span = valueRange.endInclusive - valueRange.start
+    return if (span > 0f) ((value - valueRange.start) / span).coerceIn(0f, 1f) else 0f
 }
 
 /**
@@ -549,7 +516,7 @@ object SliderDefaults {
                 .layout { measurable, constraints ->
                     val placeable = if (constraints.hasBoundedWidth) {
                         val maxWidth =
-                            (ThumbRadiusWithBorder.toPx() + (state.rawFraction * (constraints.maxWidth - ThumbSizeWithBorder.toPx())))
+                            (ThumbRadius.toPx() + (state.rawFraction * (constraints.maxWidth - ThumbSize.toPx())))
                                 .roundToInt()
                                 .coerceIn(0, constraints.maxWidth)
                         val newConstraints = constraints.copy(
@@ -723,14 +690,10 @@ object SliderDefaults {
                                 space = IntSize(width, height),
                                 layoutDirection = layoutDirection
                             )
-                            placeable.place(
-                                x = offset.x + calcThumbOffset(
-                                    maxWidth = width,
-                                    thumbSize = ThumbSize.toPx(),
-                                    padding = 1.dp.toPx(),
-                                    fraction = state.rawFraction
-                                ).roundToInt(),
-                                y = offset.y + 0
+                            placeable.placeRelative(
+                                x = (fractionToOffset(state.rawFraction, width, this@layout) -
+                                    placeable.width / 2f).roundToInt(),
+                                y = offset.y
                             )
                         }
                     }
@@ -800,7 +763,7 @@ object SliderDefaults {
 
 private val ThumbSize = 20.dp
 private val ThumbSizeWithBorder = ThumbSize + 2.dp
-private val ThumbRadiusWithBorder = ThumbSizeWithBorder / 2
+private val ThumbRadius = ThumbSize / 2
 private val InnerThumbSize = 12.dp
 private val InnerThumbHoverSize = 14.dp
 private val InnerThumbPressedSize = 10.dp
