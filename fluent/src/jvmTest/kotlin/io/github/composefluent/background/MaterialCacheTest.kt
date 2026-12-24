@@ -65,7 +65,7 @@ class MaterialCacheTest {
     }
 
     @Test
-    fun staticMicaTracksBrushAndKeepsForegroundLive() = withScene { scene, recomposer ->
+    fun micaTracksBrushAndKeepsForegroundLive() = withScene { scene, recomposer ->
         val background = mutableStateOf(Color.Red)
         val foreground = mutableStateOf(Color.Green)
         scene.setContent {
