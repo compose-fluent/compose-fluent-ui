@@ -3,12 +3,15 @@ package io.github.composefluent.component
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -143,6 +146,44 @@ class SliderSwitcherTest {
         recomposer.performFrame(1_016_000_000L)
         scene.measureAndLayout()
         scene.draw(Canvas(ImageBitmap(300, 300)))
+    }
+
+    @Test
+    fun keyboardTooltipFollowsThumbVisibilityInsideClippedParent() = withScene { scene, recomposer ->
+        val requester = FocusRequester()
+        val offset = mutableStateOf(0.dp)
+        val state = SliderState(valueRange = 0f..1f)
+        var visible = false
+        scene.setContent {
+            Box(Modifier.offset(y = 100.dp).size(200.dp, 40.dp).clipToBounds()) {
+                Slider(state, Modifier.offset(y = offset.value).focusRequester(requester), tooltipContent = {
+                    DisposableEffect(Unit) {
+                        visible = true
+                        onDispose { visible = false }
+                    }
+                    Box(Modifier.size(16.dp))
+                })
+            }
+        }
+        var time = 1_000_000_000L
+        fun render() {
+            repeat(4) {
+                recomposer.performFrame(time)
+                time += 16_000_000L
+                scene.measureAndLayout()
+                scene.draw(Canvas(ImageBitmap(300, 300)))
+            }
+        }
+        render()
+        requester.requestFocus()
+        render()
+        assertEquals(true, visible)
+        offset.value = (-60).dp
+        render()
+        assertFalse(visible)
+        offset.value = 0.dp
+        render()
+        assertEquals(true, visible)
     }
 
     @Test

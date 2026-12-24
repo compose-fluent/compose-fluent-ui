@@ -53,7 +53,9 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.disabled
@@ -739,6 +741,7 @@ object SliderDefaults {
 
         val vertical = LocalVerticalSlider.current
         val keyboardFocus = LocalSliderKeyboardFocus.current
+        var thumbVisible by remember { mutableStateOf(false) }
         FlyoutAnchorScope {
             Layer(
                 modifier = modifier
@@ -760,6 +763,7 @@ object SliderDefaults {
                         }
                     }
                     .requiredSize(ThumbSizeWithBorder)
+                    .onGloballyPositioned { thumbVisible = !it.boundsInRoot().isEmpty }
                     .hoverable(interactionSource, enabled),
                 shape = shape,
                 color = ringColor,
@@ -790,7 +794,7 @@ object SliderDefaults {
                         )
                     )
                 }
-                if (enabled && (state.isDragging || keyboardFocus)) {
+                if (enabled && thumbVisible && (state.isDragging || keyboardFocus)) {
                     Popup(
                         properties = PopupProperties(focusable = false),
                         popupPositionProvider = rememberTooltipPositionProvider(
