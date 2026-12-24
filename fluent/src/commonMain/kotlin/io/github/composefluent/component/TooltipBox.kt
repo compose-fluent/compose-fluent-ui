@@ -56,8 +56,8 @@ import kotlin.math.roundToInt
  * @param modifier The modifier to be applied to the tooltip's container.
  * @param positionProvider The provider for the tooltip's position relative to the content. Defaults
  * to a remembered [PopupPositionProvider] using [rememberTooltipPositionProvider].
- * @param enabled Whether the tooltip is enabled. If false, the tooltip will not be shown. Defaults
- * to true.
+ * @param enabled Whether hover and long press can show the tooltip. [TooltipState.show] can still
+ * be called directly when user input is disabled.
  * @param content The composable content that triggers the tooltip.
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -71,13 +71,64 @@ fun TooltipBox(
     enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
+    TooltipAnchor(tooltip, state, modifier, positionProvider, rememberTooltipVisibility(state)) {
+        Box(Modifier.gestureHandle(if (enabled) state else null)) { content() }
+    }
+}
+
+// Navigation owns the state, so an item that never accepts gestures needs no tooltip.
+// Keep the item at the same call site when the pane opens or closes, including during a fade.
+@OptIn(ExperimentalFoundationApi::class, ExperimentalFluentApi::class)
+@Composable
+internal fun NavigationTooltipBox(
+    tooltip: @Composable () -> Unit,
+    enabled: Boolean,
+    content: @Composable () -> Unit,
+) {
+    val state = remember { lazy(LazyThreadSafetyMode.NONE) { TooltipState() } }
+    Box(Modifier.gestureHandle(if (enabled) state.value else null)) {
+        if (state.isInitialized()) {
+            val visibility = rememberTooltipVisibility(state.value)
+            if (visibility.hasPopup) {
+                TooltipAnchor(
+                    tooltip = tooltip,
+                    state = state.value,
+                    modifier = Modifier.matchParentSize(),
+                    positionProvider = rememberTooltipPositionProvider(state.value),
+                    visibility = visibility
+                ) {}
+            }
+        }
+        content()
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun rememberTooltipVisibility(state: TooltipState): MutableTransitionState<Boolean> {
     val visibility = remember(state) { MutableTransitionState(false) }
     visibility.targetState = state.isVisible
+    return visibility
+}
+
+private val MutableTransitionState<Boolean>.hasPopup: Boolean
+    get() = targetState || currentState || !isIdle
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalFluentApi::class)
+@Composable
+private fun TooltipAnchor(
+    tooltip: @Composable () -> Unit,
+    state: TooltipState,
+    modifier: Modifier,
+    positionProvider: PopupPositionProvider,
+    visibility: MutableTransitionState<Boolean>,
+    content: @Composable () -> Unit
+) {
     // BasicTooltipBox removes its Popup as soon as isVisible becomes false.
     val popupState = remember(state) {
         object : BasicTooltipState by state {
             override val isVisible: Boolean
-                get() = visibility.targetState || visibility.currentState || !visibility.isIdle
+                get() = visibility.hasPopup
         }
     }
     BasicTooltipBox(
@@ -87,10 +138,9 @@ fun TooltipBox(
         tooltip = {
             TooltipBoxDefaults.Tooltip(visibleState = visibility, content = tooltip)
         },
-        modifier = modifier
-    ) {
-        Box(Modifier.gestureHandle(enabled, state)) { content() }
-    }
+        modifier = modifier,
+        content = content
+    )
 }
 
 /**
@@ -115,11 +165,8 @@ fun rememberTooltipState(
 }
 
 @OptIn(ExperimentalFoundationApi::class)
-private fun Modifier.gestureHandle(
-    enabled: Boolean,
-    state: TooltipState
-): Modifier {
-    return if (enabled) {
+private fun Modifier.gestureHandle(state: TooltipState?): Modifier {
+    return if (state != null) {
 
         then(Modifier.pointerInput(state) {
             coroutineScope {

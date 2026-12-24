@@ -1123,7 +1123,7 @@ fun NavigationMenuItemScope.MenuItem(
 
     if (displayMode == NavigationDisplayMode.Top) {
         var flyoutVisible by remember { mutableStateOf(false) }
-        TooltipBox(
+        NavigationTooltipBox(
             tooltip = text,
             enabled = isFooter
         ) {
@@ -1577,7 +1577,7 @@ object NavigationDefaults {
         expanded: Boolean = LocalNavigationExpand.current,
         icon: @Composable (() -> Unit) = { FontIconDefaults.NavigationIcon(interaction) },
     ) {
-        TooltipBox(
+        NavigationTooltipBox(
             tooltip = {
                 Text(
                     text = if (expanded) "Close Navigation" else "Open Navigation"
@@ -1661,7 +1661,7 @@ object NavigationDefaults {
         interaction: MutableInteractionSource = remember { MutableInteractionSource() },
         icon: @Composable (() -> Unit) = { FontIconDefaults.BackIcon(interaction, size = FontIconSize.Small) },
     ) {
-        TooltipBox(
+        NavigationTooltipBox(
             tooltip = {
                 Text(text = "Back")
             },

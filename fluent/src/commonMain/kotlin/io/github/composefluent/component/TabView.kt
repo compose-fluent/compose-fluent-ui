@@ -1,6 +1,7 @@
 package io.github.composefluent.component
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyListItemInfo
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -62,6 +65,7 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.node.DelegatingNode
@@ -76,6 +80,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.zIndex
 import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.FluentTheme
@@ -123,6 +128,7 @@ fun TabRow(
 ) {
     val rowRect = remember { mutableStateOf(Rect.Zero) }
     val containerWidth = remember { mutableIntStateOf(0) }
+    val overflow = remember(state) { TabOverflow() }
     Box(
         contentAlignment = Alignment.BottomStart
     ) {
@@ -136,16 +142,10 @@ fun TabRow(
         ) {
 
             val selection by rememberUpdatedState(selectedKey)
-            val selectedItem = remember(state) {
+            val selectedIndex by remember(state) {
                 derivedStateOf {
                     val currentKey = selection()
-                    state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == currentKey }
-                }
-            }
-            val selectedItemScrollOffset = remember(selectedItem, state) {
-                derivedStateOf {
-                    val selectedItem = selectedItem.value ?: return@derivedStateOf 0
-                    selectedItem.offset + state.firstVisibleItemScrollOffset - state.firstVisibleItemScrollOffset
+                    state.layoutInfo.visibleItemsInfo.indexOfFirst { it.key == currentKey }
                 }
             }
             Box(modifier = Modifier
@@ -156,53 +156,104 @@ fun TabRow(
                     borderColor = borderColor,
                     containerWidth = { containerWidth.value },
                     rowRect = { rowRect.value },
-                    selectedItem = { selectedItem.value },
-                    selectedItemScrollOffset = { selectedItemScrollOffset.value }
+                    // Scrolling can update an item's offset without replacing the item itself.
+                    selectedItem = { state.layoutInfo.visibleItemsInfo.getOrNull(selectedIndex) },
+                    buttonInset = { overflow.inset.intValue }
                 )
             )
             Box(modifier = Modifier.widthIn(padding)) {
                 header()
             }
-            val displayScrollController by remember(state) {
-                derivedStateOf { state.canScrollForward || state.canScrollBackward }
-            }
             val coroutineScope = rememberCoroutineScope()
-            AnimatedVisibility(displayScrollController) {
-                TabScrollActionButton(
-                    onClick = { coroutineScope.launch { state.animateScrollBy(-state.layoutInfo.viewportSize.width / 3f) } },
-                    icon = FontIconPrimitive.CaretLeft,
-                    enabled = state.canScrollBackward,
-                    colors = scrollActionButtonColors,
-                    modifier = Modifier.padding(end = 4.dp)
-                )
-            }
-            ProvideTabInteractions(coroutineScope) {
-                LazyRow(
-                    state = state,
-                    content = content,
-                    contentPadding = PaddingValues(horizontal = 4.dp),
-                    modifier = Modifier
-                        .onGloballyPositioned { rowRect.value = it.boundsInParent() }
-                        .weight(1f)
-                        .wrapContentWidth(Alignment.Start)
-                        .height(TabViewHeight)
-                        .zIndex(1f)
-                )
-            }
-            AnimatedVisibility(displayScrollController) {
-                TabScrollActionButton(
-                    onClick = { coroutineScope.launch { state.animateScrollBy(state.layoutInfo.viewportSize.width / 3f) } },
-                    icon = FontIconPrimitive.CaretRight,
-                    enabled = state.canScrollForward,
-                    colors = scrollActionButtonColors,
-                    modifier = Modifier.padding(start = 4.dp)
-                )
+            Box(Modifier.weight(1f).onGloballyPositioned { rowRect.value = it.boundsInParent() }) {
+                ProvideTabInteractions(coroutineScope) {
+                    LazyRow(
+                        state = state,
+                        content = content,
+                        contentPadding = PaddingValues(horizontal = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tabViewport(state, overflow)
+                            .wrapContentWidth(Alignment.Start)
+                            .height(TabViewHeight)
+                    )
+                }
+                val showButtons = overflow.inset.intValue > 0
+                val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+                androidx.compose.animation.AnimatedVisibility(
+                    showButtons, Modifier.align(Alignment.BottomStart), enter = fadeIn(), exit = fadeOut()
+                ) {
+                    TabScrollActionButton(
+                        onClick = { coroutineScope.launch { state.animateScrollBy(-state.layoutInfo.viewportSize.width / 3f) } },
+                        icon = if (rtl) FontIconPrimitive.CaretRight else FontIconPrimitive.CaretLeft,
+                        enabled = showButtons && state.canScrollBackward,
+                        colors = scrollActionButtonColors
+                    )
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    showButtons, Modifier.align(Alignment.BottomEnd), enter = fadeIn(), exit = fadeOut()
+                ) {
+                    TabScrollActionButton(
+                        onClick = { coroutineScope.launch { state.animateScrollBy(state.layoutInfo.viewportSize.width / 3f) } },
+                        icon = if (rtl) FontIconPrimitive.CaretLeft else FontIconPrimitive.CaretRight,
+                        enabled = showButtons && state.canScrollForward,
+                        colors = scrollActionButtonColors
+                    )
+                }
             }
             Box(modifier = Modifier.widthIn(padding)) {
                 footer()
             }
         }
     }
+}
+
+private class TabOverflow {
+    val inset = mutableIntStateOf(0)
+    val requiredWidth = mutableIntStateOf(0)
+    var previous: LazyListLayoutInfo? = null
+}
+
+// Measure against the space between the header and footer, independently of arrow animation.
+// A full viewport gives a lower bound on the total width without composing any extra tabs.
+private fun Modifier.tabViewport(state: LazyListState, overflow: TabOverflow) = layout { measurable, constraints ->
+    val width = constraints.maxWidth
+    val button = TabButtonSize.width.roundToPx() + 4.dp.roundToPx()
+    // On a very narrow strip, leave the list scrollable instead of covering it with buttons.
+    val reserve = width < overflow.requiredWidth.intValue && width > 2 * (button + 4.dp.roundToPx())
+    val inset = if (reserve) button else 0
+    val row = measurable.measure(constraints.offset(horizontal = -2 * inset))
+    Snapshot.withoutReadObservation {
+        val info = state.layoutInfo
+        val previous = overflow.previous
+        overflow.previous = info
+        val items = info.visibleItemsInfo
+        // An item can size itself relative to its parent. Don't invalidate the full-width
+        // measurement simply because reserving space for the buttons made such a tab smaller.
+        if (!reserve || previous == null || info.totalItemsCount != previous.totalItemsCount ||
+            (overflow.inset.intValue != 0 && info.hasNarrowerTabsThan(previous))
+        ) {
+            // When only part of the list is visible, a shrink can invalidate the bound.
+            // Let the next measure use the full viewport if the remaining tabs might fit.
+            val measured = items.sumOf { it.size } + info.beforeContentPadding + info.afterContentPadding
+            overflow.requiredWidth.intValue = when {
+                !reserve && (state.canScrollForward || state.canScrollBackward) -> maxOf(width + 1, measured)
+                else -> measured
+            }
+        }
+        overflow.inset.intValue = inset
+    }
+    layout(row.width + 2 * inset, row.height) { row.placeRelative(inset, 0) }
+}
+
+private fun LazyListLayoutInfo.hasNarrowerTabsThan(previous: LazyListLayoutInfo): Boolean {
+    val old = previous.visibleItemsInfo
+    val first = old.firstOrNull()?.index ?: return false
+    for (item in visibleItemsInfo) {
+        val before = old.getOrNull(item.index - first) ?: continue
+        if (before.key != item.key || before.size > item.size) return true
+    }
+    return false
 }
 
 /**
@@ -851,7 +902,7 @@ private fun Modifier.drawTabRowBorder(
     containerWidth: () -> Int,
     rowRect: () -> Rect,
     selectedItem: () -> LazyListItemInfo?,
-    selectedItemScrollOffset: () -> Int,
+    buttonInset: () -> Int,
 ) = drawWithCache {
     val path = Path()
     val strokeSizePx = StrokeSize.toPx()
@@ -859,37 +910,29 @@ private fun Modifier.drawTabRowBorder(
     onDrawWithContent {
         path.rewind()
         path.apply {
-            moveTo(strokeSizePx / 2, size.height - strokeSizePx)
+            // This zero-width border is placed at the logical start of the outer Row.
+            val width = containerWidth().toFloat()
+            val rtl = layoutDirection == LayoutDirection.Rtl
+            val origin = if (rtl) -width else 0f
+            moveTo(origin + strokeSizePx / 2, size.height - strokeSizePx)
             val currentItem = selectedItem()
-            val itemPadding = bottomRadius.toPx()
             if (currentItem != null) {
                 val rowRectValue = rowRect()
-                val currentItemOffset = (rowRectValue.left + selectedItemScrollOffset())
+                val inset = buttonInset()
+                val left = rowRectValue.left + inset
+                val right = maxOf(left, rowRectValue.right - inset)
+                val gap = currentItem.size + 2 * bottomRadius.toPx()
+                val itemLeft = if (rtl) right - currentItem.offset - gap else left + currentItem.offset
                 lineTo(
-                    (currentItemOffset).coerceIn(
-                        rowRectValue.left,
-                        rowRectValue.right
-                    ),
+                    origin + itemLeft.coerceIn(left, right),
                     size.height - strokeSizePx / 2
                 )
                 moveTo(
-                    (currentItemOffset + currentItem.size + 2 * itemPadding).coerceIn(
-                        rowRectValue.left,
-                        rowRectValue.right
-                    ),
-                    size.height - strokeSizePx / 2
-                )
-                lineTo(
-                    containerWidth() - strokeSizePx / 2,
-                    size.height - strokeSizePx / 2
-                )
-
-            } else {
-                lineTo(
-                    containerWidth() - strokeSizePx / 2,
+                    origin + (itemLeft + gap).coerceIn(left, right),
                     size.height - strokeSizePx / 2
                 )
             }
+            lineTo(origin + width - strokeSizePx / 2, size.height - strokeSizePx / 2)
         }
         drawPath(
             path = path,

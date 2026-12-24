@@ -32,6 +32,7 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
@@ -40,10 +41,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.snapshots.SnapshotStateObserver
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,9 +87,11 @@ import io.github.composefluent.scheme.VisualStateScheme
 import io.github.composefluent.scheme.collectVisualState
 import io.github.composefluent.scheme.map
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 
 /**
@@ -1335,6 +1340,27 @@ fun <T> EditableComboBox(
     }
 }
 
+// SnapshotStateList.toList() keeps the same immutable instance until the next edit.
+// Using the list itself as a remember key compares every element up to that edit.
+private class SnapshotListKey(private val values: List<*>) {
+    override fun equals(other: Any?) = other is SnapshotListKey && values === other.values
+    override fun hashCode() = values.size
+}
+
+@Composable
+private fun <T, R> rememberLabelIndex(
+    items: List<T>,
+    itemText: (Int, T) -> String,
+    count: Int,
+    create: (List<T>) -> R
+): R {
+    // Keep an immutable view across yields, but preserve ordinary list semantics.
+    // A live view such as asReversed() can change size without changing identity.
+    val values = if (items is SnapshotStateList<T>) items.toList() else items
+    val key = if (values === items) items else SnapshotListKey(values)
+    return remember(key, itemText, count) { create(values) }
+}
+
 // Keep the index scoped to a mounted popup. A derived state tracks snapshot list
 // mutations and label dependencies (including locale) independently of the query.
 @Composable
@@ -1350,15 +1376,14 @@ internal fun <T> rememberComboBoxMatch(
     }
     // Grow by powers of two. An early hit reads at most twice the required
     // prefix, and a subsequent miss consults only logarithmically many maps.
-    val values = if (items is SnapshotStateList<T>) items.toList() else items
-    // A live List view (e.g. asReversed) can keep its identity when its size changes.
-    val blocks = remember(values, itemText, count) {
+    val blocks = rememberLabelIndex(items, itemText, count) { values ->
         buildList {
             var start = 0
             while (start < count) {
-                val length = minOf(maxOf(start, 1), count - start)
-                add(labelBlock(values, itemText, start, length))
-                start += length
+                val from = start
+                val length = minOf(maxOf(from, 1), count - from)
+                add(derivedStateOf { labelBlock(values, itemText, from, length) })
+                start = from + length
             }
         }
     }
@@ -1374,13 +1399,13 @@ private fun <T> labelBlock(
     itemText: (Int, T) -> String,
     start: Int,
     length: Int
-): State<Map<String, Int>> = derivedStateOf {
+): Map<String, Int> {
     // A previous block may be re-evaluated after a live view shrinks but before
     // the popup has recomposed with the new block boundaries.
     val available = minOf(length, items.size - start)
-    if (available <= 0) return@derivedStateOf emptyMap()
+    if (available <= 0) return emptyMap()
     val iterator = items.listIterator(start)
-    buildMap(available) {
+    return buildMap(available) {
         repeat(available) { offset ->
             val index = start + offset
             val label = itemText(index, iterator.next())
@@ -1515,17 +1540,26 @@ internal fun <T> rememberLazyComboBoxMatch(
 ): Int? {
     val count = items.size
     if (count <= LabelBatchSize) return rememberComboBoxMatch(items, itemText, text)
-    // A mutable snapshot list can shrink between yields. Bind this generation
-    // to its immutable O(1) view so an old iterator never crosses a mutation.
-    val values = if (items is SnapshotStateList<T>) items.toList() else items
-    val index = remember(values, itemText, count) { LazyLabelIndex(values, itemText, count) }
-    if (text == null) return null
-    val ready = index.ready
-    for (i in 0 until ready) {
-        index.block(i).value[text]?.let { return it }
+    val scope = rememberCoroutineScope()
+    val index = rememberLabelIndex(items, itemText, count) { values ->
+        LazyLabelIndex(values, itemText, count, scope)
     }
-    if (ready < index.size) {
-        LaunchedEffect(index, text, ready) { index.search(text) }
+    DisposableEffect(index) {
+        index.observer.start()
+        onDispose {
+            index.observer.stop()
+            index.observer.clear()
+        }
+    }
+    if (text == null) return null
+    val revision = index.revision ?: return null
+    for (i in 0 until index.size) {
+        val labels = index.cached(i)
+        if (labels == null) {
+            LaunchedEffect(index, text, revision) { index.search(text, i, revision) }
+            return null
+        }
+        labels[text]?.let { return it }
     }
     return null
 }
@@ -1535,14 +1569,33 @@ internal fun <T> rememberLazyComboBoxMatch(
 private class LazyLabelIndex<T>(
     private val items: List<T>,
     private val itemText: (Int, T) -> String,
-    private val count: Int
+    private val count: Int,
+    scope: CoroutineScope
 ) {
-    private val blocks = mutableListOf<State<Map<String, Int>>>()
+    private class Block {
+        var labels: Map<String, Int>? = null
+    }
+
+    private val blocks = mutableListOf<Block>()
     val size = 3 + (count - 1) / LabelBatchSize
-    var ready by mutableIntStateOf(0)
+    var revision by mutableStateOf<Any?>(Any())
         private set
 
-    fun block(i: Int): State<Map<String, Int>> = blocks[i]
+    // Observing derived label maps in composition would rebuild every stale block
+    // synchronously on e.g. a locale change. Mark only affected blocks as missing
+    // and let the same cancellable search handle both cold and invalidated labels.
+    private val invalidate: (Block) -> Unit = { it.labels = null }
+    val observer = SnapshotStateObserver { notify ->
+        // The apply notification may arrive off the UI dispatcher. Suppress
+        // cached hits until that dispatcher has invalidated the affected maps.
+        revision = null
+        scope.launch {
+            notify()
+            revision = Any()
+        }
+    }
+
+    fun cached(i: Int): Map<String, Int>? = blocks.getOrNull(i)?.labels
 
     private fun start(i: Int) = when (i) {
         0 -> 0
@@ -1551,21 +1604,26 @@ private class LazyLabelIndex<T>(
         else -> (i - 2) * LabelBatchSize
     }
 
-    suspend fun search(text: String) {
-        var i = ready
-        while (i < size) {
-            if (i == blocks.size) {
+    suspend fun search(text: String, fromBlock: Int, expectedRevision: Any) {
+        for (i in fromBlock until size) {
+            if (revision !== expectedRevision) return
+            if (i == blocks.size) blocks.add(Block())
+            val block = blocks[i]
+            val missing = block.labels == null
+            if (missing) {
                 val from = start(i)
                 val until = if (i == size - 1) count else start(i + 1)
-                blocks.add(labelBlock(items, itemText, from, until - from))
+                observer.observeReads(block, invalidate) {
+                    block.labels = labelBlock(items, itemText, from, until - from)
+                }
             }
-            // Recheck any blocks built by a cancelled query before extending the index.
-            val hit = text in blocks[i++].value
-            if (hit || i == size) break
-            if (i >= 3) yield()
+            if (text in checkNotNull(block.labels) || i == size - 1) break
+            // Even if the last part of the first 256 labels was cached, an
+            // earlier part may have been rebuilt in this same dispatch.
+            if (i == 2 || (i > 2 && missing)) yield()
         }
         // Publish once so a long miss does not recompose the popup after every yield.
-        ready = i
+        if (revision === expectedRevision) revision = Any()
     }
 }
 

@@ -374,7 +374,7 @@ fun SideNavItem(
     val color = colors.schemeFor(interaction.collectVisualState(!enabled))
     val group = LocalSideMenuGroup.current
 
-    TooltipBox(
+    NavigationTooltipBox(
         tooltip = {
             Row(content = text)
         },
