@@ -52,10 +52,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
@@ -93,7 +96,6 @@ import io.github.composefluent.background.shadowOutsets
 import io.github.composefluent.background.Layer
 import io.github.composefluent.background.MaterialContainer
 import io.github.composefluent.background.MaterialDefaults
-import io.github.composefluent.layout.overflow.OverflowRowScope
 import io.github.composefluent.scheme.PentaVisualScheme
 import io.github.composefluent.scheme.collectVisualState
 import kotlin.math.roundToInt
@@ -318,9 +320,19 @@ private fun TopLayout(
     Column(
         content = {
             val expandedState = remember { mutableStateOf(false) }
-            TopNav(
+            val menu = rememberNavigationMenuContent(menuItems)
+            val top = remember { ValueNavigationMenuItemScope(NavigationDisplayMode.Top, isFooter = false) }
+            val overflow = remember {
+                ValueNavigationMenuItemScope(NavigationDisplayMode.Left, isFooter = false) {
+                    expandedState.value = false
+                }
+            }
+            TopNavLayout(
                 expanded = expandedState.value,
                 onExpandedChanged = { expandedState.value = it },
+                overflowMenu = if (menu.hasGroups) {
+                    { first -> TopMenuRows(menuItems, overflow, first) }
+                } else null,
                 autoSuggestBox = autoSuggestBox,
                 indicatorState = state.indicatorState,
                 footer = if (footerItemIntervals.size > 0) {
@@ -336,10 +348,10 @@ private fun TopLayout(
                     null
                 }
             ) {
-                TopNavigationMenuScope(
-                    overflowRowScope = this,
-                    onFlyoutDismissRequest = { expandedState.value = false }
-                ).menuItems()
+                items(menu.itemCount, key = menu::getKey, contentType = menu::getContentType) { index ->
+                    val scope = if (isOverflow) overflow else top
+                    menu.withInterval(index) { local, row -> row.item(scope, local) }
+                }
             }
             Layer(
                 modifier = Modifier.weight(1f).padding(contentPadding),
@@ -511,31 +523,75 @@ internal class TopMenuGroup(
 ) {
     @Composable
     fun Content(container: MenuFlyoutContainerScope) {
-        val rows = rememberNavigationMenuContent(children)
         val nested = remember(owner, container) {
             ValueNavigationMenuItemScope(NavigationDisplayMode.Left, isFooter = false) {
                 container.isFlyoutVisible = false
                 owner.flyoutDismissRequest()
             }
         }
-        if (rows.itemCount <= EagerPopupItemLimit) {
-            ScrollableMenuFlyoutColumn { rows.intervals.forEachItem { item(nested, it) } }
-        } else {
-            val registry = LocalSaveableStateRegistry.current
-            val keys = remember(registry) { SideMenuKeys(registry) }
-            keys.resize(rows.itemCount)
-            LazyPopupItems(
-                count = rows.itemCount,
-                key = { keys.resolve(rows.getKey(it)) },
-                contentType = rows::getContentType
-            ) { index ->
-                rows.withInterval(index) { localIndex, row -> row.item(nested, localIndex) }
+        TopMenuRows(children, nested)
+    }
+}
+
+@Composable
+private fun TopMenuRows(
+    content: NavigationMenuScope.() -> Unit,
+    scope: NavigationMenuItemScope,
+    first: Int = 0
+) {
+    // Only flatten slots that the header forwards directly. Keep this decision when
+    // the header scrolls out of view. The More menu starts after the visible prefix.
+    val direct = remember { mutableStateMapOf<String, Boolean>() }
+    val rows = rememberNavigationMenuContent(content, direct, first)
+    val count = (rows.itemCount - first).coerceAtLeast(0)
+    if (count <= EagerPopupItemLimit) {
+        ScrollableMenuFlyoutColumn {
+            repeat(count) { index ->
+                rows.withInterval(first + index) { local, row -> row.item(scope, local) }
             }
+        }
+    } else {
+        val registry = LocalSaveableStateRegistry.current
+        val keys = remember(registry) { SideMenuKeys(registry) }
+        keys.resize(count)
+        LazyPopupItems(
+            count = count,
+            key = { keys.resolve(rows.getKey(first + it)) },
+            contentType = { rows.getContentType(first + it) }
+        ) { index ->
+            rows.withInterval(first + index) { local, row -> row.item(scope, local) }
         }
     }
 }
 
 internal val LocalTopMenuGroup = compositionLocalOf<TopMenuGroup?> { null }
+
+private class PopupHeaderScope(
+    owner: NavigationMenuItemScope,
+    val slot: @Composable MenuFlyoutContainerScope.() -> Unit,
+    val directSlot: @Composable MenuFlyoutContainerScope.() -> Unit
+) : NavigationMenuItemScope by owner
+
+@Composable
+private fun MenuFlyoutContainerScope.PopupGroupItems(
+    owner: NavigationMenuItemScope,
+    children: NavigationMenuScope.() -> Unit,
+    split: MutableState<Boolean>? = null
+) {
+    val rows = rememberNavigationMenuContent(children)
+    if (split != null && (rows.itemCount > EagerPopupItemLimit || rows.hasGroups)) {
+        DisposableEffect(split) {
+            split.value = true
+            onDispose { split.value = false }
+        }
+    } else {
+        val nested = ValueNavigationMenuItemScope(NavigationDisplayMode.Left, isFooter = false) {
+            isFlyoutVisible = false
+            owner.flyoutDismissRequest()
+        }
+        rows.intervals.forEachItem { item(nested, it) }
+    }
+}
 
 @Composable
 internal fun SideMenuGroup.CompactFlyout(visible: Boolean, dismiss: () -> Unit) {
@@ -582,7 +638,8 @@ internal fun SideMenuGroup.CompactFlyout(visible: Boolean, dismiss: () -> Unit) 
  * Explicit keys (including group names) must be unique across the tree. A child with no key
  * uses its position within its group. Compact side panes use a separate lazy flyout.
  * Large top navigation groups load rows on demand when [header] passes the supplied
- * slot directly to [MenuItem]. Wrapped slots and footer content retain their usual layout.
+ * slot directly to [MenuItem]. Large nested groups share the same scrollable popup.
+ * Wrapped slots and footer content retain their usual layout.
  * Existing arbitrary composable `items` slots remain a single layout and are not split.
  */
 @ExperimentalFluentApi
@@ -601,23 +658,30 @@ fun NavigationMenuScope.menuGroup(
         }
         if (side.expanded && expanded) side.addChildren(key, children)
     } else {
+        val popup = this as? NavigationMenuScopeImpl
+        if (popup != null) popup.hasGroups = true
+        val direct = popup?.directGroups
         item(key, contentType) {
             val owner = this
             val slot: @Composable MenuFlyoutContainerScope.() -> Unit = {
-                val intervals = rememberNavigationMenuContent(children).intervals
-                val nested = ValueNavigationMenuItemScope(NavigationDisplayMode.Left, isFooter = false) {
-                    isFlyoutVisible = false
-                    owner.flyoutDismissRequest()
-                }
-                intervals.forEachItem { item(nested, it) }
+                PopupGroupItems(owner, children)
             }
             if (displayMode == NavigationDisplayMode.Top && !isFooter) {
                 val group = remember(slot, owner, children) { TopMenuGroup(slot, owner, children) }
                 CompositionLocalProvider(LocalTopMenuGroup provides group) { header(slot) }
+            } else if (direct != null) {
+                val split = remember(key) { mutableStateOf(false) }
+                header(PopupHeaderScope(owner, slot) { PopupGroupItems(owner, children, split) }, slot)
+                // A header that replaces its MenuItem must drop the old children. A header
+                // that just scrolls out of view leaves composition and stops observing split.
+                if (split.value != (direct[key] == true)) SideEffect {
+                    if (split.value) direct[key] = true else direct.remove(key)
+                }
             } else {
                 header(slot)
             }
         }
+        if (popup != null && expanded && direct?.get(key) == true) popup.addChildren(key, children)
     }
 }
 
@@ -1149,6 +1213,7 @@ fun NavigationMenuItemScope.MenuItem(
     } else {
         val isExpanded = LocalNavigationExpand.current
         var flyoutVisible by remember(isExpanded) { mutableStateOf(false) }
+        val popup = this as? PopupHeaderScope
 
         SideNavItem(
             selected = selected,
@@ -1165,7 +1230,7 @@ fun NavigationMenuItemScope.MenuItem(
             icon = icon,
             expandItems = expandItems,
             onExpandItemsChanged = onExpandItemsChanged,
-            items = items,
+            items = if (popup != null && isExpanded && items === popup.slot) popup.directSlot else items,
             enabled = enabled,
             interactionSource = interactionSource,
             colors = colors,
@@ -1919,63 +1984,6 @@ fun NavigationItemSeparator(
     )
 }
 
-@Immutable
-private class TopNavigationMenuScope(
-    private val overflowRowScope: OverflowRowScope,
-    onFlyoutDismissRequest: () -> Unit = {}
-) : NavigationMenuScope {
-
-    private val overflowItemScope =
-        ValueNavigationMenuItemScope(
-            displayMode = NavigationDisplayMode.Left,
-            isFooter = false,
-            onFlyoutDismissRequest = onFlyoutDismissRequest
-        )
-
-    private val normalItemScope = ValueNavigationMenuItemScope(
-        displayMode = NavigationDisplayMode.Top,
-        isFooter = false
-    )
-
-    override fun item(
-        key: Any?,
-        contentType: Any?,
-        content: @Composable NavigationMenuItemScope.() -> Unit
-    ) {
-        overflowRowScope.item(
-            key = key,
-            contentType = contentType,
-            content = {
-                if (isOverflow) {
-                    content(overflowItemScope)
-                } else {
-                    content(normalItemScope)
-                }
-            }
-        )
-    }
-
-    override fun items(
-        count: Int,
-        key: ((index: Int) -> Any)?,
-        contentType: (index: Int) -> Any?,
-        itemContent: @Composable NavigationMenuItemScope.(index: Int) -> Unit
-    ) {
-        overflowRowScope.items(
-            count = count,
-            key = key,
-            contentType = contentType,
-            itemContent = { index ->
-                if (isOverflow) {
-                    itemContent(overflowItemScope, index)
-                } else {
-                    itemContent(normalItemScope, index)
-                }
-            }
-        )
-    }
-}
-
 private data class ValueNavigationMenuItemScope(
     override val displayMode: NavigationDisplayMode,
     override val isFooter: Boolean,
@@ -1995,24 +2003,38 @@ private inline fun <T> IntervalList<T>.forEachItem(action: T.(index: Int) -> Uni
 
 @Composable
 private fun rememberNavigationMenuContent(
-    content: NavigationMenuScope.() -> Unit
+    content: NavigationMenuScope.() -> Unit,
+    directGroups: MutableMap<String, Boolean>? = null,
+    first: Int = 0
 ): NavigationMenuScopeImpl {
     val contentState = rememberUpdatedState(content)
-    return remember {
+    return remember(directGroups, first) {
         derivedStateOf(referentialEqualityPolicy()) {
-            NavigationMenuScopeImpl(contentState.value)
+            NavigationMenuScopeImpl(contentState.value, directGroups, firstPopupIndex = first)
         }
     }.value
 }
 
 private class NavigationMenuScopeImpl(
-    content: NavigationMenuScope.() -> Unit
+    content: NavigationMenuScope.() -> Unit,
+    val directGroups: MutableMap<String, Boolean>?,
+    private val parent: String? = null,
+    private val level: Int = 0,
+    override val intervals: MutableIntervalList<NavigationViewMenuInterval> = MutableIntervalList(),
+    private val firstPopupIndex: Int = 0
 ) : NavigationMenuScope, LazyLayoutIntervalContent<NavigationViewMenuInterval>() {
 
-    override val intervals = MutableIntervalList<NavigationViewMenuInterval>()
+    var hasGroups = false
+    private var localIndex = 0
 
     init {
         apply(content)
+    }
+
+    fun addChildren(key: String, children: NavigationMenuScope.() -> Unit) {
+        // A resize can move an expanded header out of More and back into the bar.
+        if (localIndex <= firstPopupIndex) return
+        NavigationMenuScopeImpl(children, directGroups, key, level + 1, intervals)
     }
 
     override fun item(
@@ -2020,14 +2042,7 @@ private class NavigationMenuScopeImpl(
         contentType: Any?,
         content: @Composable NavigationMenuItemScope.() -> Unit
     ) {
-        intervals.addInterval(
-            1,
-            NavigationViewMenuInterval(
-                key = key?.let { { key } },
-                type = { contentType },
-                item = { content() }
-            )
-        )
+        items(1, key?.let { { _: Int -> it } }, { contentType }) { content() }
     }
 
     override fun items(
@@ -2036,12 +2051,21 @@ private class NavigationMenuScopeImpl(
         contentType: (index: Int) -> Any?,
         itemContent: @Composable NavigationMenuItemScope.(index: Int) -> Unit
     ) {
+        val first = localIndex
+        localIndex += count
+        val lazyKey = key ?: parent?.let { group ->
+            { index: Int -> "composefluent:child:$group:${first + index}" }
+        }
+        val row: @Composable NavigationMenuItemScope.(Int) -> Unit =
+            if (level == 0) itemContent else { index ->
+                CompositionLocalProvider(LocalNavigationLevel provides level) { itemContent(index) }
+            }
         intervals.addInterval(
             count,
             NavigationViewMenuInterval(
-                key = key,
+                key = lazyKey,
                 type = contentType,
-                item = itemContent
+                item = row
             )
         )
     }
