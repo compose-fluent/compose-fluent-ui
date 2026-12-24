@@ -59,17 +59,17 @@ class SliderSwitcherTest {
             val image = ImageBitmap(300, 300)
             scene.draw(Canvas(image))
             val pixels = image.toPixelMap()
-            val knob = (0..39).filter { pixels[it, 10].red > 0.5f }
+            val knob = (0..39).filter { pixels[it, 20].red > 0.5f }
             return knob.first()..knob.last()
         }
         fun settle(): IntRange {
             frame()
             frame()
-            return frame(250)
+            return frame(400)
         }
         assertEquals(4..15, settle())
-        val start = Offset(10f, 10f)
-        val middle = Offset(20f, 10f)
+        val start = Offset(10f, 20f)
+        val middle = Offset(20f, 20f)
         scene.sendPointerEvent(PointerEventType.Move, start)
         assertEquals(3..16, settle())
         scene.sendPointerEvent(PointerEventType.Press, start, button = PointerButton.Primary)
@@ -78,12 +78,12 @@ class SliderSwitcherTest {
         assertEquals(13..29, frame())
         scene.sendPointerEvent(PointerEventType.Release, middle, button = PointerButton.Primary)
         assertEquals(23..36, settle())
-        val end = Offset(30f, 10f)
+        val end = Offset(30f, 20f)
         scene.sendPointerEvent(PointerEventType.Press, end, button = PointerButton.Primary)
         assertEquals(20..36, settle())
-        scene.sendPointerEvent(PointerEventType.Move, Offset(24f, 10f))
+        scene.sendPointerEvent(PointerEventType.Move, Offset(24f, 20f))
         assertEquals(14..30, frame())
-        scene.sendPointerEvent(PointerEventType.Release, Offset(24f, 10f), button = PointerButton.Primary)
+        scene.sendPointerEvent(PointerEventType.Release, Offset(24f, 20f), button = PointerButton.Primary)
         assertEquals(23..36, settle())
     }
 
@@ -99,8 +99,8 @@ class SliderSwitcherTest {
             recomposer.performFrame(time)
             time += 250_000_000L
             scene.measureAndLayout()
-            val start = Offset(from, 10f)
-            val end = Offset(to, 10f)
+            val start = Offset(from, 20f)
+            val end = Offset(to, 20f)
             val before = checked.value
             scene.sendPointerEvent(PointerEventType.Move, start)
             scene.sendPointerEvent(PointerEventType.Press, start, button = PointerButton.Primary)
@@ -119,7 +119,7 @@ class SliderSwitcherTest {
     }
 
     @Test
-    fun sliderPreservesGrabOffsetAndSnapsDuringDrag() = withScene { scene, recomposer ->
+    fun sliderPreservesGrabOffsetAndSnapsTheThumbOnlyOnRelease() = withScene { scene, recomposer ->
         val changes = mutableListOf<Float>()
         val finished = mutableListOf<Float>()
         val state = SliderState(steps = 3, valueRange = 0f..100f, onValueChangeFinished = finished::add)
@@ -132,12 +132,16 @@ class SliderSwitcherTest {
         val start = Offset(18f, 16f)
         scene.sendPointerEvent(PointerEventType.Press, start, button = PointerButton.Primary)
         scene.sendPointerEvent(PointerEventType.Move, Offset(28f, 16f))
+        assertEquals(0.10f, state.rawFraction)
+        scene.sendPointerEvent(PointerEventType.Move, Offset(30.5f, 16f))
+        assertEquals(0.125f, state.rawFraction)
         assertEquals(emptyList(), changes)
         scene.sendPointerEvent(PointerEventType.Move, Offset(33f, 16f))
         assertEquals(listOf(25f), changes)
-        assertEquals(0.25f, state.rawFraction)
+        assertEquals(0.15f, state.rawFraction)
         scene.sendPointerEvent(PointerEventType.Release, Offset(33f, 16f), button = PointerButton.Primary)
         assertFalse(state.isDragging)
+        assertEquals(0.25f, state.rawFraction)
         assertEquals(changes, finished)
     }
 
@@ -202,6 +206,140 @@ class SliderSwitcherTest {
         recomposer.performFrame(1_016_000_000L)
         scene.measureAndLayout()
         scene.draw(Canvas(ImageBitmap(300, 300)))
+    }
+
+    @Test
+    fun sliderThumbKeepsDesignDiametersAndEndpointCenters() = withScene { scene, recomposer ->
+        val state = SliderState(valueRange = 0f..100f)
+        scene.setContent {
+            BasicSlider(state, Modifier.width(120.dp), rail = {}, track = {}) {
+                SliderDefaults.Thumb(
+                    state = it,
+                    color = Color.Red,
+                    draggingColor = Color.Red,
+                    ringColor = Color.Black,
+                    border = null,
+                    label = {}
+                )
+            }
+        }
+        var time = 1_000_000_000L
+        fun settledThumb(): IntRange {
+            for (ms in listOf(16, 16, 260)) {
+                time += ms * 1_000_000L
+                recomposer.performFrame(time)
+                scene.measureAndLayout()
+            }
+            val image = ImageBitmap(300, 300)
+            scene.draw(Canvas(image))
+            val pixels = image.toPixelMap()
+            val inner = (0..119).filter { pixels[it, 16].red > 0.5f }
+            return inner.first()..inner.last()
+        }
+        assertEquals(4..15, settledThumb())
+        val start = Offset(10f, 16f)
+        scene.sendPointerEvent(PointerEventType.Move, start)
+        assertEquals(3..16, settledThumb())
+        scene.sendPointerEvent(PointerEventType.Press, start, button = PointerButton.Primary)
+        assertEquals(5..14, settledThumb())
+        val end = Offset(110f, 16f)
+        scene.sendPointerEvent(PointerEventType.Move, end)
+        assertEquals(105..114, settledThumb())
+        scene.sendPointerEvent(PointerEventType.Release, end, button = PointerButton.Primary)
+        scene.sendPointerEvent(PointerEventType.Move, Offset(160f, 16f))
+        assertEquals(104..115, settledThumb())
+    }
+
+    @Test
+    fun reversedSliderUsesIndependentPointerAndKeyboardSteps() = withScene { scene, recomposer ->
+        val state = SliderState(steps = 3, valueRange = 0f..100f)
+        scene.setContent {
+            Slider(state, Modifier.width(120.dp), isDirectionReversed = true, smallChange = 10f)
+        }
+        recomposer.performFrame(1_000_000_000L)
+        scene.measureAndLayout()
+        val position = Offset(36f, 16f)
+        scene.sendPointerEvent(PointerEventType.Press, position, button = PointerButton.Primary)
+        assertEquals(0.74f, state.rawFraction)
+        scene.sendPointerEvent(PointerEventType.Release, position, button = PointerButton.Primary)
+        assertEquals(75f, state.value)
+        fun key(key: Key) {
+            scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp))
+        }
+        key(Key.DirectionRight)
+        assertEquals(60f, state.value)
+        assertEquals("60", state.tooltipText())
+        key(Key.DirectionDown)
+        assertEquals(70f, state.value)
+        key(Key.MoveHome)
+        assertEquals(0f, state.value)
+        key(Key.MoveEnd)
+        assertEquals(100f, state.value)
+    }
+
+    @Test
+    fun reversedVerticalSliderInRtlIncreasesDownAndRight() = withScene { scene, recomposer ->
+        val state = SliderState(steps = 9, valueRange = 0f..100f)
+        scene.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Slider(state, Modifier.height(120.dp), orientation = Orientation.Vertical, isDirectionReversed = true)
+            }
+        }
+        recomposer.performFrame(1_000_000_000L)
+        scene.measureAndLayout()
+        val start = Offset(16f, 10f)
+        val end = Offset(16f, 40f)
+        scene.sendPointerEvent(PointerEventType.Press, start, button = PointerButton.Primary)
+        scene.sendPointerEvent(PointerEventType.Move, end)
+        scene.sendPointerEvent(PointerEventType.Release, end, button = PointerButton.Primary)
+        assertEquals(30f, state.value)
+        for (key in listOf(Key.DirectionRight, Key.DirectionDown)) {
+            scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp))
+        }
+        assertEquals(50f, state.value)
+    }
+
+    @Test
+    fun denseTicksSkipMarksWithoutChangingTheSnapInterval() = withScene { scene, recomposer ->
+        val state = SliderState(steps = 99, valueRange = 0f..100f)
+        scene.setContent {
+            BasicSlider(
+                state, Modifier.width(120.dp),
+                rail = { SliderDefaults.Tick(Modifier, Color.Red, it, showTopTick = true) },
+                track = {},
+                thumb = {}
+            )
+        }
+        recomposer.performFrame(1_000_000_000L)
+        scene.measureAndLayout()
+        val image = ImageBitmap(300, 300)
+        scene.draw(Canvas(image))
+        val pixels = image.toPixelMap()
+        val marks = (1..119).filter { pixels[it, 8].alpha > 0f && pixels[it - 1, 8].alpha == 0f }
+        assertEquals(6, marks.size)
+        assertEquals(List(5) { 20 }, marks.zipWithNext { a, b -> b - a })
+        for (index in 0..99) {
+            assertEquals(index.toFloat(), state.snapToNearestTickValue(index + 0.5f))
+        }
+    }
+
+    @Test
+    fun keyboardCanLeaveBothFractionalAndPartialLastSteps() {
+        val exact = SliderState(0.3f, valueRange = 0f..0.3f)
+        assertEquals(0.2f, exact.increment(false, 0.1f))
+        val partial = SliderState(100f, valueRange = 0f..100f)
+        assertEquals(90f, partial.increment(false, 30f))
+    }
+
+    @Test
+    fun sliderTooltipUsesStepPrecisionUpToFourPlaces() {
+        assertEquals("0.50", SliderState(0.5f, steps = 3, valueRange = 0f..1f).tooltipText())
+        assertEquals("0.3333", SliderState(1f / 3, steps = 2, valueRange = 0f..1f).tooltipText())
+        assertEquals("-0.1235", SliderState(-0.123456f, valueRange = -1f..1f).tooltipText())
+        assertEquals("0", SliderState(-0.000001f, valueRange = -1f..1f).tooltipText())
+        assertEquals("90", SliderState(90f, steps = 99, valueRange = 0f..100f).tooltipText())
     }
 
     @Test

@@ -1,7 +1,7 @@
 package io.github.composefluent.component
 
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -45,6 +45,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -70,12 +71,15 @@ import androidx.compose.ui.util.lerp
 import androidx.compose.ui.window.PopupProperties
 import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.FluentTheme
-import io.github.composefluent.animation.FluentDuration
 import io.github.composefluent.animation.FluentEasing
 import io.github.composefluent.background.BackgroundSizing
 import io.github.composefluent.background.Layer
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.round
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 /**
  * A composable that displays a slider, allowing the user to select a value from a continuous range.
@@ -92,7 +96,9 @@ import kotlin.math.roundToInt
  * @param steps The number of discrete steps between the start and end of the value range.
  *              If 0, the slider is continuous.
  * @param snap Whether the slider should snap to the nearest step value. Defaults to true if steps > 0.
- * @param orientation Vertical sliders increase from bottom to top.
+ * @param orientation Vertical sliders increase from bottom to top by default.
+ * @param smallChange Arrow key increment in value units. Defaults to one snap interval or 1% of a continuous range.
+ * @param isDirectionReversed Reverses the direction of increasing values for pointer and arrow key input.
  * @param tickSteps Number of interior marks, independent of snapping. Enable [showTickMark] to draw them.
  * @param showTickMark Whether to display tick marks along the rail. Defaults to true if steps > 0.
  * @param onValueChangeFinished Called when the user finishes interacting with the slider.
@@ -116,6 +122,8 @@ fun Slider(
     interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
     orientation: Orientation = Orientation.Horizontal,
     tickSteps: Int = steps,
+    smallChange: Float? = null,
+    isDirectionReversed: Boolean = false,
 ) {
     Slider(
         state = rememberSliderState(value, steps, snap, valueRange, onValueChange, onValueChangeFinished),
@@ -125,7 +133,9 @@ fun Slider(
         tooltipContent = tooltipContent,
         interactionSource = interactionSource,
         orientation = orientation,
-        tickSteps = tickSteps
+        tickSteps = tickSteps,
+        smallChange = smallChange,
+        isDirectionReversed = isDirectionReversed
     )
 }
 
@@ -135,7 +145,9 @@ fun Slider(
  * @param state The state of the slider, including the current value, steps, snap behavior, and value range.
  * @param modifier Modifier to be applied to the slider.
  * @param enabled Whether the slider is enabled or disabled.
- * @param orientation Vertical sliders increase from bottom to top.
+ * @param orientation Vertical sliders increase from bottom to top by default.
+ * @param smallChange Arrow key increment in value units. Defaults to one snap interval or 1% of a continuous range.
+ * @param isDirectionReversed Reverses the direction of increasing values for pointer and arrow key input.
  * @param tickSteps Number of interior marks, independent of snapping. Enable [showTickMark] to draw them.
  * @param showTickMark Whether to show tick marks along the slider rail. Defaults to true if steps are greater than 0.
  * @param tooltipContent A composable function that defines the content of the tooltip that appears when dragging the thumb.
@@ -152,9 +164,13 @@ fun Slider(
     interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
     orientation: Orientation = Orientation.Horizontal,
     tickSteps: Int = state.steps,
+    smallChange: Float? = null,
+    isDirectionReversed: Boolean = false,
 ) {
     SliderImpl(
         orientation = orientation,
+        smallChange = smallChange,
+        isDirectionReversed = isDirectionReversed,
         state = state,
         modifier = modifier,
         enabled = enabled,
@@ -278,11 +294,15 @@ private fun rememberSliderState(
 }
 
 private val LocalVerticalSlider = staticCompositionLocalOf { false }
+private val LocalSliderReversed = staticCompositionLocalOf { false }
+private val LocalSliderHovered = compositionLocalOf { false }
 private val LocalSliderKeyboardFocus = compositionLocalOf { false }
 
 @Composable
 private fun SliderImpl(
     orientation: Orientation = Orientation.Horizontal,
+    smallChange: Float? = null,
+    isDirectionReversed: Boolean = false,
     state: SliderState,
     modifier: Modifier = Modifier,
     enabled: Boolean,
@@ -291,8 +311,14 @@ private fun SliderImpl(
     track: @Composable (SliderState) -> Unit,
     thumb: @Composable (SliderState) -> Unit,
 ) {
+    require(smallChange == null || (smallChange.isFinite() && smallChange > 0f)) {
+        "smallChange must be finite and positive"
+    }
     val vertical = orientation == Orientation.Vertical
-    val rtl = !vertical && LocalLayoutDirection.current == LayoutDirection.Rtl
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val reverseHorizontal = rtl xor isDirectionReversed
+    val reversePointer = if (vertical) !isDirectionReversed else reverseHorizontal
+    val hovered by interactionSource.collectIsHoveredAsState()
     val focus = rememberKeyboardFocus()
     val focusRequester = remember { FocusRequester() }
 
@@ -300,6 +326,8 @@ private fun SliderImpl(
         content = {
             CompositionLocalProvider(
                 LocalVerticalSlider provides vertical,
+                LocalSliderReversed provides isDirectionReversed,
+                LocalSliderHovered provides hovered,
                 LocalSliderKeyboardFocus provides focus.visible
             ) {
                 rail(state)
@@ -328,20 +356,21 @@ private fun SliderImpl(
                 if (!enabled) disabled()
                 else setProgress { state.commitValue(it) }
             }
-            .keyboardFocusOutline(focus)
+            .hoverable(interactionSource, enabled)
+            .keyboardFocusOutline(focus, horizontalGap = 6.dp, verticalGap = (-1).dp)
             .onKeyEvent { event ->
                 if (!enabled || state.isDragging) return@onKeyEvent false
                 val range = state.valueRange
                 val target = when (event.key) {
                     Key.MoveHome -> range.start
                     Key.MoveEnd -> range.endInclusive
-                    Key.DirectionRight -> state.increment(!rtl)
-                    Key.DirectionLeft -> state.increment(rtl)
-                    Key.DirectionUp -> state.increment(true)
-                    Key.DirectionDown -> state.increment(false)
+                    Key.DirectionRight -> state.increment(!reverseHorizontal, smallChange)
+                    Key.DirectionLeft -> state.increment(reverseHorizontal, smallChange)
+                    Key.DirectionUp -> state.increment(!isDirectionReversed, smallChange)
+                    Key.DirectionDown -> state.increment(isDirectionReversed, smallChange)
                     else -> return@onKeyEvent false
                 }
-                if (event.type == KeyEventType.KeyDown) state.commitValue(target)
+                if (event.type == KeyEventType.KeyDown) state.commitValue(target, snapToStep = smallChange == null)
                 true
             }
             .focusRequester(focusRequester)
@@ -349,7 +378,7 @@ private fun SliderImpl(
                 enabled = enabled,
                 interactionSource = interactionSource
             )
-            .pointerInput(enabled, state, interactionSource, rtl, vertical) {
+            .pointerInput(enabled, state, interactionSource, reversePointer, vertical) {
                 if (enabled) awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
@@ -362,11 +391,8 @@ private fun SliderImpl(
                     var released = false
                     try {
                         val length = if (vertical) size.height else size.width
-                        val position = when {
-                            vertical -> Offset(length - down.position.y, down.position.x)
-                            rtl -> down.position.copy(x = length - down.position.x)
-                            else -> down.position
-                        }
+                        val point = if (vertical) Offset(down.position.y, down.position.x) else down.position
+                        val position = if (reversePointer) point.copy(x = length - point.x) else point
                         state.startDragging(position, length, this@pointerInput)
                         var change: PointerInputChange = down
                         while (change.pressed) {
@@ -375,11 +401,8 @@ private fun SliderImpl(
                             change = next ?: break
                             val delta = change.positionChange()
                             change.consume()
-                            val distance = when {
-                                vertical -> -delta.y
-                                rtl -> -delta.x
-                                else -> delta.x
-                            }
+                            val movement = if (vertical) delta.y else delta.x
+                            val distance = if (reversePointer) -movement else movement
                             if (distance != 0f) {
                                 state.updateDelta(Offset(distance, 0f), length, this@pointerInput)
                             }
@@ -456,23 +479,33 @@ class SliderState(
         private set
 
     /**
-     * The current fraction of the slider's progress, without any scaling or consideration of
-     * the component's size. This is a value between 0.0 and 1.0, representing the relative
-     * position of the thumb along the track, regardless of the track's actual length.
+     * Visual thumb position between 0 and 1. During a drag it follows the pointer continuously
+     * while [value] reports the nearest step. It returns to the selected step on release.
      */
     var rawFraction by mutableStateOf(valueToFraction(valueState, valueRange))
         private set
 
-    internal fun increment(increase: Boolean): Float {
+    internal fun increment(increase: Boolean, smallChange: Float? = null): Float {
+        if (smallChange != null) {
+            // Arrow keys can use a different grid from pointer snapping. Don't skip a partial last interval.
+            val change = smallChange.toDouble()
+            val index = value / change
+            if (!increase && value == valueRange.endInclusive) {
+                val previous = (floor(index) * change).toFloat()
+                if (previous < value) return previous.coerceIn(valueRange)
+            }
+            val target = ceil(index - 0.5) + (if (increase) 1 else -1)
+            return (target * change).toFloat().coerceIn(valueRange)
+        }
         val intervals = if (snap && steps > 0) steps + 1 else 100
         val delta = (valueRange.endInclusive - valueRange.start) / intervals
         return if (increase) value + delta else value - delta
     }
 
-    internal fun commitValue(requested: Float): Boolean {
+    internal fun commitValue(requested: Float, snapToStep: Boolean = true): Boolean {
         if (!requested.isFinite() || isDragging) return false
         val bounded = requested.coerceIn(valueRange)
-        val next = if (snap && steps > 0) snapToNearestTickValue(bounded) else bounded
+        val next = if (snapToStep && snap && steps > 0) snapToNearestTickValue(bounded) else bounded
         if (value == next) return false
         value = next
         onValueChange?.invoke(next)
@@ -498,15 +531,11 @@ class SliderState(
     }
 
     private fun updateValue(width: Int, density: Density) {
-        // Accumulate pointer motion independently of the snapped thumb.
-        val fraction = offsetToFraction(rawOffset, width, density)
+        rawFraction = offsetToFraction(rawOffset, width, density)
         val next = if (snap && steps > 0) {
-            val index = (fraction * stepFractions.lastIndex).roundToInt()
-            rawFraction = stepFractions[index]
-            stepValue(index)
+            snappedValue(rawFraction)
         } else {
-            rawFraction = fraction
-            lerp(valueRange.start, valueRange.endInclusive, fraction)
+            lerp(valueRange.start, valueRange.endInclusive, rawFraction)
         }
         if (next != value) {
             value = next
@@ -520,12 +549,13 @@ class SliderState(
         if (released) onValueChangeFinished?.invoke(value)
     }
 
-    internal fun snapToNearestTickValue(value: Float): Float {
-        val index = (valueToFraction(value, valueRange) * stepFractions.lastIndex).roundToInt()
-        return stepValue(index)
-    }
+    internal fun snapToNearestTickValue(value: Float): Float = snappedValue(valueToFraction(value, valueRange))
 
-    private fun stepValue(index: Int): Float {
+    private fun snappedValue(fraction: Float): Float {
+        // At an exact midpoint WinUI selects the lower step.
+        val intervals = stepFractions.lastIndex
+        val lower = (fraction * intervals).toInt()
+        val index = if (fraction > (lower + 0.5f) / intervals) lower + 1 else lower
         // Compute the value from the index before rounding to Float (e.g. 29 of 100).
         val start = valueRange.start.toDouble()
         return (start + (valueRange.endInclusive - start) * index / stepFractions.lastIndex).toFloat()
@@ -571,6 +601,13 @@ private fun valueToFraction(
  */
 object SliderDefaults {
 
+    @Composable
+    private fun accentColor(state: SliderState): Color = when {
+        state.isDragging -> FluentTheme.colors.fillAccent.tertiary
+        LocalSliderHovered.current -> FluentTheme.colors.fillAccent.secondary
+        else -> FluentTheme.colors.fillAccent.default
+    }
+
     /**
      * The track of the slider, which displays the progress of the slider.
      *
@@ -586,11 +623,12 @@ object SliderDefaults {
         state: SliderState,
         modifier: Modifier = Modifier,
         enabled: Boolean = true,
-        color: Color = FluentTheme.colors.fillAccent.default,
+        color: Color = accentColor(state),
         disabledColor: Color = FluentTheme.colors.fillAccent.disabled,
         shape: Shape = CircleShape
     ) {
         val vertical = LocalVerticalSlider.current
+        val reversed = LocalSliderReversed.current
         Spacer(
             modifier = modifier
                 .layout { measurable, constraints ->
@@ -602,7 +640,10 @@ object SliderDefaults {
                         if (vertical) Constraints.fixed(width, filled) else Constraints.fixed(filled, height)
                     )
                     layout(width, height) {
-                        placeable.placeRelative(0, if (vertical) height - filled else 0)
+                        placeable.placeRelative(
+                            if (!vertical && reversed) width - filled else 0,
+                            if (vertical && !reversed) height - filled else 0
+                        )
                     }
                 }
                 .then(if (vertical) Modifier.requiredWidth(4.dp) else Modifier.requiredHeight(4.dp))
@@ -610,7 +651,7 @@ object SliderDefaults {
         )
     }
 
-    private val TickThickness = 1.dp
+    private val MinimumTickSpacing = 20.dp
     private val TickHeight = 4.dp
     private val TickGap = 6.dp
 
@@ -625,8 +666,8 @@ object SliderDefaults {
      * @param showTick if true will show tick mark, default true when [SliderState.steps] > 0.
      * @param showTopTick if true will show tick mark on the top, default true.
      * @param color the color of this rail, default `controlStrong.default`.
-     * @param disabledColor the color of this rail when disabled, default `controlStrong.default`.
-     * @param border the border of this rail, default `controlStrong.default` in dark mode and light mode.
+     * @param disabledColor the color of this rail when disabled, default `controlStrong.disabled`.
+     * @param border optional outline around the rail.
      * @param shape the shape of this rail, default `CircleShape`.
      */
     @Composable
@@ -637,11 +678,8 @@ object SliderDefaults {
         showTick: Boolean = state.steps > 0,
         showTopTick: Boolean = true,
         color: Color = FluentTheme.colors.controlStrong.default,
-        disabledColor: Color = FluentTheme.colors.controlStrong.default,
-        border: BorderStroke? = BorderStroke(
-            1.dp, if (FluentTheme.colors.darkMode) FluentTheme.colors.stroke.controlStrong.default
-            else FluentTheme.colors.controlStrong.default
-        ),
+        disabledColor: Color = FluentTheme.colors.controlStrong.disabled,
+        border: BorderStroke? = null,
         shape: Shape = CircleShape,
         tickSteps: Int = state.steps
     ) {
@@ -686,18 +724,24 @@ object SliderDefaults {
         tickSteps: Int = state.steps
     ) {
         val vertical = LocalVerticalSlider.current
+        val reversed = LocalSliderReversed.current
         Canvas(modifier) {
             val length = if (vertical) size.height else size.width
             val center = (if (vertical) size.width else size.height) / 2f
             val gap = TickGap.toPx()
             val height = TickHeight.toPx()
-            for (i in 0..(tickSteps + 1)) {
-                val fraction = i.toFloat() / (tickSteps + 1)
-                val pos = ThumbRadius.toPx() + (length - ThumbSize.toPx()) * fraction
-                fun point(distance: Float) = if (vertical) Offset(center + distance, length - pos)
+            val span = length - ThumbSize.toPx()
+            if (span <= 0f || tickSteps !in 0 until Int.MAX_VALUE) return@Canvas
+            val intervals = tickSteps + 1
+            val stride = ceil(MinimumTickSpacing.toPx() * intervals / span).toInt().coerceAtLeast(1)
+            val inverted = reversed xor (vertical || layoutDirection == LayoutDirection.Rtl)
+            for (i in 0..intervals step stride) {
+                val offset = ThumbRadius.toPx() + span * (i.toFloat() / intervals)
+                val pos = if (inverted) length - offset else offset
+                fun point(distance: Float) = if (vertical) Offset(center + distance, pos)
                     else Offset(pos, center + distance)
-                drawLine(color, point(gap), point(gap + height), TickThickness.toPx())
-                if (showTopTick) drawLine(color, point(-gap), point(-gap - height), TickThickness.toPx())
+                drawLine(color, point(gap), point(gap + height))
+                if (showTopTick) drawLine(color, point(-gap), point(-gap - height))
             }
         }
     }
@@ -732,7 +776,7 @@ object SliderDefaults {
         shape: Shape = CircleShape,
         border: BorderStroke? = BorderStroke(1.dp, FluentTheme.colors.borders.circle),
         ringColor: Color = FluentTheme.colors.controlSolid.default,
-        color: Color = FluentTheme.colors.fillAccent.default,
+        color: Color = accentColor(state),
         draggingColor: Color = FluentTheme.colors.fillAccent.tertiary,
         disabledColor: Color = FluentTheme.colors.fillAccent.disabled
     ) {
@@ -740,6 +784,7 @@ object SliderDefaults {
         val pressed by interactionSource.collectIsPressedAsState()
 
         val vertical = LocalVerticalSlider.current
+        val reversed = LocalSliderReversed.current
         val keyboardFocus = LocalSliderKeyboardFocus.current
         var thumbVisible by remember { mutableStateOf(false) }
         FlyoutAnchorScope {
@@ -753,7 +798,8 @@ object SliderDefaults {
                         val length = if (vertical) height else width
                         val density = this
                         layout(width, height) {
-                            val center = fractionToOffset(state.rawFraction, length, density)
+                            val fraction = if (reversed) 1f - state.rawFraction else state.rawFraction
+                            val center = fractionToOffset(fraction, length, density)
                             val x = if (vertical) width / 2f else center
                             val y = if (vertical) height - center else height / 2f
                             placeable.placeRelative(
@@ -771,27 +817,30 @@ object SliderDefaults {
                 backgroundSizing = BackgroundSizing.InnerBorderEdge
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    // Inner Thumb
-                    Box(
-                        Modifier.size(
-                            animateDpAsState(
-                                when {
-                                    pressed || state.isDragging -> InnerThumbPressedSize
-                                    hovered -> InnerThumbHoverSize
-                                    else -> InnerThumbSize
-                                },
-                                tween(
-                                    FluentDuration.QuickDuration,
-                                    easing = FluentEasing.FastInvokeEasing
-                                )
-                            ).value
-                        ).background(
-                            when {
-                                !enabled -> disabledColor
-                                pressed || state.isDragging -> draggingColor
-                                else -> color
-                            }, shape
+                    val active = enabled && (pressed || state.isDragging)
+                    val scale by animateFloatAsState(
+                        targetValue = when {
+                            active -> InnerThumbPressedSize / InnerThumbSize
+                            enabled && hovered -> InnerThumbHoverSize / InnerThumbSize
+                            else -> 1f
+                        },
+                        animationSpec = tween(
+                            durationMillis = if (active || (enabled && hovered)) 250 else 167,
+                            easing = FluentEasing.FastInvokeEasing
                         )
+                    )
+                    val fill = when {
+                        !enabled -> disabledColor
+                        active -> draggingColor
+                        else -> color
+                    }
+                    Box(
+                        Modifier.size(InnerThumbSize)
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                            }
+                            .background(fill, shape)
                     )
                 }
                 if (enabled && thumbVisible && (state.isDragging || keyboardFocus)) {
@@ -818,14 +867,34 @@ object SliderDefaults {
      * A composable function that displays a tooltip for a slider.
      *
      * @param state The [SliderState] object that holds the current state of the slider.
-     * @param snap Whether to snap the tooltip value to the nearest tick mark. If true, the tooltip
-     * will display the snapped value. Otherwise, it will display the current value. Defaults to the `snap` value in the [SliderState].
+     * @param snap Use the step precision and show the snapped value for pointer input.
      */
     @Composable
     fun Tooltip(state: SliderState, snap: Boolean = state.snap) {
-        val value = if (snap && state.steps > 0) state.nearestValue() else state.value
-        Text(value.toString().removeSuffix(".0"))
+        Text(state.tooltipText(snap))
     }
+}
+
+internal fun SliderState.tooltipText(snap: Boolean = this.snap): String {
+    val discrete = snap && steps > 0
+    val number = if (discrete && !this.snap) nearestValue() else value
+    if (!number.isFinite() || abs(number) >= 1e14f) return number.toString()
+
+    // Use the step's decimal precision, capped at four digits. Continuous sliders omit trailing zeros.
+    val step = (valueRange.endInclusive.toDouble() - valueRange.start) / (steps + 1)
+    var places = 0
+    var scale = 1
+    while (places < 4 && (!discrete || abs(step * scale - round(step * scale)) > 0.00001)) {
+        places++
+        scale *= 10
+    }
+    val scaled = (abs(number.toDouble()) * scale).roundToLong()
+    val sign = if (number < 0 && scaled != 0L) "-" else ""
+    val whole = sign + (scaled / scale)
+    if (places == 0) return whole
+    val digits = (scaled % scale).toString().padStart(places, '0')
+    val fraction = if (discrete) digits else digits.trimEnd('0')
+    return if (fraction.isEmpty()) whole else "$whole.$fraction"
 }
 
 private val ThumbSize = 20.dp

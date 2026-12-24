@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
 
@@ -30,7 +31,11 @@ internal class KeyboardFocus {
 internal fun rememberKeyboardFocus() = remember { KeyboardFocus() }
 
 @Composable
-internal fun Modifier.keyboardFocusOutline(focus: KeyboardFocus): Modifier {
+internal fun Modifier.keyboardFocusOutline(
+    focus: KeyboardFocus,
+    horizontalGap: Dp = 3.dp,
+    verticalGap: Dp = 3.dp
+): Modifier {
     val colors = FluentTheme.colors.stroke.focus
     return onFocusChanged {
         focus.focused = it.isFocused
@@ -45,9 +50,10 @@ internal fun Modifier.keyboardFocusOutline(focus: KeyboardFocus): Modifier {
         }
     }.drawBehind {
         if (focus.visible) {
-            val gap = 3.dp.toPx()
-            val bounds = Size(size.width + gap * 2, size.height + gap * 2)
-            val origin = Offset(-gap, -gap)
+            val gapX = horizontalGap.toPx()
+            val gapY = verticalGap.toPx()
+            val bounds = Size(size.width + gapX * 2, size.height + gapY * 2)
+            val origin = Offset(-gapX, -gapY)
             val radius = CornerRadius(6.dp.toPx())
             drawRoundRect(colors.inner, origin, bounds, radius, style = Stroke(4.dp.toPx()))
             drawRoundRect(colors.outer, origin, bounds, radius, style = Stroke(2.dp.toPx()))
