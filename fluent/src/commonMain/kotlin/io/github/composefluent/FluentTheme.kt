@@ -13,11 +13,9 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import io.github.composefluent.background.LocalWindowMaterialNoise
 import io.github.composefluent.background.Material
 import io.github.composefluent.background.MaterialContainer
 import io.github.composefluent.background.MaterialContainerScope
-import io.github.composefluent.background.WindowMaterialNoise
 import io.github.composefluent.component.ContentDialogHost
 import io.github.composefluent.component.ContentDialogHostState
 import io.github.composefluent.component.LocalContentDialog
@@ -49,11 +47,7 @@ fun FluentTheme(
     val contentDialogHostState = remember { ContentDialogHostState() }
     MaterialContainer {
         val window = remember(this, useAcrylicPopup) { WindowAcrylicContainer(this, useAcrylicPopup) }
-        val noise = remember { WindowMaterialNoise() }
-        CompositionLocalProvider(
-            LocalWindowAcrylicContainer provides window,
-            LocalWindowMaterialNoise provides noise,
-        ) {
+        CompositionLocalProvider(LocalWindowAcrylicContainer provides window) {
             FluentThemeConfiguration(
                 colors = colors,
                 typography = typography,
@@ -63,10 +57,7 @@ fun FluentTheme(
                 contentDialogHostState = contentDialogHostState
             ) {
                 ContentDialogHost(contentDialogHostState)
-                val background = if (window.needsSource) {
-                    noise.Preload()
-                    Modifier.behindMaterial()
-                } else Modifier
+                val background = if (window.needsSource) Modifier.behindMaterial() else Modifier
                 Box(modifier = background) {
                     ProvideFontIcon {
                         PlatformCompositionLocalProvider(content)

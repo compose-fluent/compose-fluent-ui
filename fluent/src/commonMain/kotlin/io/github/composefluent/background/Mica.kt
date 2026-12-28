@@ -38,9 +38,6 @@ fun Mica(modifier: Modifier, content: @Composable () -> Unit) {
  * A composable that creates a Mica effect, providing a translucent, layered appearance.
  *
  * This function renders the content on top of a blurred background, creating the Mica effect.
- * Inside [FluentTheme], a cold window draws the blur and tint immediately and adds the
- * grain when its shared tile loads. Outside a themed window, the first draw uses the
- * same grain availability as [MaterialDefaults.mica].
  *
  * @param background The composable to be used as the background. This will be blurred to create the Mica effect.
  * @param modifier The modifier to be applied to the root container.
@@ -57,8 +54,6 @@ fun Mica(
         propagateMinConstraints = true
     ) {
         val hazeState = remember { HazeState() }
-        val noise = LocalWindowMaterialNoise.current
-        noise?.Preload()
         Box(
             propagateMinConstraints = true,
             modifier = Modifier.matchParentSize().hazeSource(state = hazeState)
@@ -68,7 +63,7 @@ fun Mica(
         Box(
             modifier = Modifier.fillMaxSize().hazeBlur(
                 input = remember(hazeState) { HazeInput.Sources(hazeState) },
-                style = MaterialDefaults.windowMica(noise).style
+                style = MaterialDefaults.mica().style
             )
         ) {
             CompositionLocalProvider(
