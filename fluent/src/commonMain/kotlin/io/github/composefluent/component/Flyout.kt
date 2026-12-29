@@ -15,7 +15,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -31,14 +30,23 @@ import androidx.compose.ui.graphics.Path
 import io.github.composefluent.background.shadowOutsets
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.GlobalPositionAwareModifierNode
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.ObserverModifierNode
+import androidx.compose.ui.node.invalidateMeasurement
+import androidx.compose.ui.node.observeReads
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
@@ -248,6 +256,7 @@ internal fun BasicFlyout(
     dismissOnBackPress: Boolean = true,
     clippingEnabled: Boolean = false,
     visibleState: MutableTransitionState<Boolean> = remember { MutableTransitionState(false) },
+    scaleOrigin: (() -> TransformOrigin)? = null,
     content: @Composable () -> Unit
 ) {
     visibleState.targetState = visible
@@ -264,31 +273,29 @@ internal fun BasicFlyout(
             onKeyEvent = onKeyEvent,
             onPreviewKeyEvent = onPreviewKeyEvent
         ) {
-            // Custom transitions (e.g. ComboBox) can require a separate positioning pass.
-            if (enterPlacementAnimation != null && !positionProvider.applyAnimation) {
-                Box(Modifier.alpha(0f).padding(contentPadding).padding(flyoutPopPaddingFixShadowRender)) {
-                    content()
-                }
-            } else {
-                val animation = if (enterPlacementAnimation == null) {
-                    rememberFlyoutAnimation(motion, positionProvider, visible)
-                } else null
-                AcrylicPopupContent(
-                    modifier = modifier,
-                    visibleState = visibleState,
-                    enterTransition = enterPlacementAnimation?.invoke(positionProvider.targetPlacement)
-                        ?: EnterTransition.None,
-                    exitTransition = exitTransition,
-                    animation = animation,
-                    shape = shape,
-                    content = content,
-                    contentPadding = contentPadding,
-                    elevation = elevation,
-                    color = color,
-                    strokeColor = strokeColor,
-                    useAcrylic = useAcrylic,
-                )
-            }
+            val customTransition = enterPlacementAnimation != null || scaleOrigin != null
+            val animation = if (!customTransition) {
+                rememberFlyoutAnimation(motion, positionProvider, visible)
+            } else null
+            // Measure the real surface even before the anchor side is known. Keep
+            // effects and remembered content alive while placement resolves.
+            val awaitingPlacement = customTransition && !positionProvider.applyAnimation
+            AcrylicPopupContent(
+                modifier = if (awaitingPlacement) modifier.alpha(0f) else modifier,
+                visibleState = visibleState,
+                enterTransition = enterPlacementAnimation?.invoke(positionProvider.targetPlacement)
+                    ?: EnterTransition.None,
+                exitTransition = exitTransition,
+                animation = animation,
+                scaleOrigin = scaleOrigin,
+                shape = shape,
+                content = content,
+                contentPadding = contentPadding,
+                elevation = elevation,
+                color = color,
+                strokeColor = strokeColor,
+                useAcrylic = useAcrylic,
+            )
         }
     }
 }
@@ -308,9 +315,11 @@ internal fun AcrylicPopupContent(
     color: Color = FluentTheme.colors.background.acrylic.default,
     strokeColor: Color = FluentTheme.colors.stroke.surface.flyout,
     useAcrylic: Boolean = LocalAcrylicPopupEnabled.current,
+    scaleOrigin: (() -> TransformOrigin)? = null,
     content: @Composable () -> Unit
 ) {
     with(LocalWindowAcrylicContainer.current) {
+        if (useAcrylic) requestSource()
         AnimatedVisibility(
             visibleState = visibleState,
             enter = enterTransition,
@@ -334,6 +343,20 @@ internal fun AcrylicPopupContent(
             val shadowBounds = remember(elevation) { shadowOutsets(elevation) }
             val surfaceModifier = if (animation != null && closing != null) {
                 animation.modifier(shadowBounds, closing)
+            } else if (scaleOrigin != null) {
+                val scale = transition.animateFloat(
+                    transitionSpec = {
+                        if (targetState == EnterExitState.Visible) flyoutEnterSpec() else flyoutExitSpec()
+                    },
+                    label = "Flyout scale"
+                ) { if (it == EnterExitState.Visible) 1f else 0f }
+                // Placement determines the pivot after the first measure. Animate
+                // only the scale so the tail stays pinned to its resolved anchor.
+                Modifier.graphicsLayer {
+                    transformOrigin = scaleOrigin()
+                    scaleX = scale.value
+                    scaleY = scale.value
+                }
             } else if (fadeDurationMillis != null) {
                 val opacity = transition.animateFloat(
                     transitionSpec = { tween(fadeDurationMillis, easing = LinearEasing) },
@@ -367,7 +390,7 @@ internal fun AcrylicPopupContent(
                 ) {
                     FlyoutContentLayout(
                         contentPadding = contentPadding,
-                        material = MaterialDefaults.acrylicDefault(),
+                        material = if (useAcrylic) MaterialDefaults.acrylicDefault() else null,
                         useAcrylic = useAcrylic,
                         shape = shape,
                         content = content
@@ -397,15 +420,17 @@ internal fun AcrylicPopupContent(
 @OptIn(ExperimentalFluentApi::class)
 @Composable
 internal fun MaterialContainerScope.FlyoutContentLayout(
-    material: Material,
+    material: Material?,
     shape: Shape,
     contentPadding: PaddingValues,
     useAcrylic: Boolean = LocalAcrylicPopupEnabled.current,
     content: @Composable () -> Unit
 ) {
-    val overlay = Modifier.acrylicClip(shape).materialOverlay(material) { useAcrylic }
+    val overlay = if (useAcrylic && material != null) {
+        Modifier.acrylicClip(shape).materialOverlay(material)
+    } else null
     Box(propagateMinConstraints = true) {
-        Spacer(Modifier.matchParentSize().then(overlay))
+        if (overlay != null) Spacer(Modifier.matchParentSize().then(overlay))
         Box(Modifier.padding(contentPadding)) { content() }
     }
 }
@@ -572,32 +597,104 @@ internal fun rememberFlyoutAnchorScope(padding: Dp = flyoutPopPaddingFixShadowRe
 }
 
 @ExperimentalFluentApi
-private class FlyoutAnchorScopeImpl(
+internal class FlyoutAnchorScopeImpl(
     private val calculateMaxHeight: (anchorCoordinates: LayoutCoordinates) -> Int
 ) : FlyoutAnchorScope {
-    private var anchorWidth by mutableIntStateOf(0)
-    private var flyoutMaxHeight by mutableIntStateOf(0)
+    // Only a mounted popup needs the window bounds. Retain the latest anchor
+    // while closed so the very first measure on reopening uses its new position.
+    private var coordinates: LayoutCoordinates? = null
+    private var popups: MutableList<SizeNode>? = null
 
-    override fun Modifier.flyoutAnchor(): Modifier = this.onGloballyPositioned {
-        anchorWidth = it.size.width
-        flyoutMaxHeight = calculateMaxHeight(it)
+    override fun Modifier.flyoutAnchor(): Modifier = then(AnchorElement(this@FlyoutAnchorScopeImpl))
+
+    override fun Modifier.flyoutSize(matchAnchorWidth: Boolean): Modifier =
+        then(SizeElement(this@FlyoutAnchorScopeImpl, matchAnchorWidth))
+
+    private data class AnchorElement(val scope: FlyoutAnchorScopeImpl) : ModifierNodeElement<AnchorNode>() {
+        override fun create() = AnchorNode(scope)
+        override fun update(node: AnchorNode) = node.update(scope)
     }
 
-    override fun Modifier.flyoutSize(matchAnchorWidth: Boolean): Modifier {
-        return this.layout { measurable, constraints ->
-            val flyoutWidth = constraints.constrainWidth(anchorWidth)
-            val flyoutConstraints = constraints.copy(
-                maxHeight = constraints.constrainHeight(flyoutMaxHeight),
-                minWidth = if (matchAnchorWidth) flyoutWidth else constraints.minWidth,
-                maxWidth = if (matchAnchorWidth) flyoutWidth else constraints.maxWidth,
-            )
-            val placeable = measurable.measure(flyoutConstraints)
-            layout(placeable.width, placeable.height) {
-                placeable.place(0, 0)
+    private class AnchorNode(private var scope: FlyoutAnchorScopeImpl) :
+        Modifier.Node(), GlobalPositionAwareModifierNode {
+        private var last: LayoutCoordinates? = null
+
+        override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
+            last = coordinates
+            scope.coordinates = coordinates
+            scope.popups?.let { nodes ->
+                for (index in nodes.indices) nodes[index].refresh()
             }
+        }
+
+        fun update(next: FlyoutAnchorScopeImpl) {
+            if (scope.coordinates === last) scope.coordinates = null
+            scope = next
+            last?.let { onGloballyPositioned(it) }
+        }
+
+        override fun onDetach() {
+            if (scope.coordinates === last) scope.coordinates = null
+            last = null
         }
     }
 
+    private data class SizeElement(val scope: FlyoutAnchorScopeImpl, val matchWidth: Boolean) :
+        ModifierNodeElement<SizeNode>() {
+        override fun create() = SizeNode(scope, matchWidth)
+        override fun update(node: SizeNode) = node.update(scope, matchWidth)
+    }
+
+    private class SizeNode(private var scope: FlyoutAnchorScopeImpl, private var matchWidth: Boolean) :
+        Modifier.Node(), LayoutModifierNode, ObserverModifierNode {
+        private var bounds = IntSize.Zero
+
+        override fun onAttach() {
+            val nodes = scope.popups ?: mutableListOf<SizeNode>().also { scope.popups = it }
+            nodes.add(this)
+            refresh()
+        }
+
+        override fun onDetach() {
+            scope.popups?.remove(this)
+        }
+
+        fun update(next: FlyoutAnchorScopeImpl, matchWidth: Boolean) {
+            this.matchWidth = matchWidth
+            if (scope !== next) {
+                if (isAttached) onDetach()
+                scope = next
+                if (isAttached) onAttach()
+            } else if (isAttached) refresh()
+        }
+
+        override fun onObservedReadsChanged() = refresh()
+
+        fun refresh() {
+            observeReads {
+                val anchor = scope.coordinates?.takeIf { it.isAttached }
+                val next = if (anchor == null) IntSize.Zero else {
+                    IntSize(if (matchWidth) anchor.size.width else 0, scope.calculateMaxHeight(anchor))
+                }
+                if (bounds != next) {
+                    bounds = next
+                    invalidateMeasurement()
+                }
+            }
+        }
+
+        override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+            val width = constraints.constrainWidth(bounds.width)
+            val child = measurable.measure(
+                constraints.copy(
+                    maxHeight = constraints.constrainHeight(bounds.height),
+                    minWidth = if (matchWidth) width else constraints.minWidth,
+                    maxWidth = if (matchWidth) width else constraints.maxWidth
+                )
+            )
+            return layout(child.width, child.height) { child.place(0, 0) }
+        }
+    }
 }
 
 @Composable

@@ -9,10 +9,7 @@ import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,10 +28,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import io.github.composefluent.animation.FluentDuration
 import io.github.composefluent.animation.FluentEasing
+import io.github.composefluent.scheme.collectVisualInteractions
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 actual typealias ScrollbarAdapter = androidx.compose.foundation.v2.ScrollbarAdapter
+
+@Composable
+internal fun rememberScrollbarHighlight(adapter: ScrollbarAdapter, active: Boolean): State<Boolean> =
+    remember(adapter, active) {
+        derivedStateOf { active && adapter.contentSize > adapter.viewportSize }
+    }
 
 @Composable
 internal actual fun PlatformScrollBar(
@@ -55,20 +59,16 @@ internal actual fun PlatformScrollBar(
         mutableStateOf(false)
     }
     LaunchedEffect(hovered) {
-        delay(ScrollbarDefaults.hoverDurationMillis.toLong())
-        delayedHovered = hovered
-    }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val focused by interactionSource.collectIsFocusedAsState()
-    val dragged by interactionSource.collectIsDraggedAsState()
-    val isThicknessHighLight by remember {
-        derivedStateOf {
-            (delayedHovered || pressed || focused || dragged) && adapter.contentSize > adapter.viewportSize
+        if (delayedHovered != hovered) {
+            delay(ScrollbarDefaults.hoverDurationMillis.toLong())
+            delayedHovered = hovered
         }
     }
+    val engaged = interactionSource.collectVisualInteractions().isPressedOrFocusedOrDragged
+    val highlighted by rememberScrollbarHighlight(adapter, delayedHovered || engaged)
 
-    val animationFraction by animateFloatAsState(
-        targetValue = if (isThicknessHighLight) {
+    val animationFraction = animateFloatAsState(
+        targetValue = if (highlighted) {
             1f
         } else {
             0f
@@ -78,13 +78,13 @@ internal actual fun PlatformScrollBar(
     val thickness = lerp(
         ScrollbarDefaults.thickness,
         ScrollbarDefaults.thicknessHighlight,
-        animationFraction
+        animationFraction.value
     )
 
     val style = ScrollbarStyle(
         thickness = thickness,
         unhoverColor = colors.contentColor,
-        hoverColor = if (pressed || dragged || focused) {
+        hoverColor = if (engaged) {
             colors.contentColorPressed
         } else {
             colors.contentColorHovered
@@ -101,7 +101,7 @@ internal actual fun PlatformScrollBar(
         }
         it
     }
-    val trackColor = colors.backgroundColor.copy(animationFraction)
+    val trackColor = colors.backgroundColor.copy(animationFraction.value)
     if (isVertical) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -118,10 +118,11 @@ internal actual fun PlatformScrollBar(
                 )
         ) {
             Spacer(Modifier.height(2.dp))
-            ScrollbarIndicator(
+            ScrollbarIndicatorSlot(
                 adapter = adapter,
                 isVertical = true,
-                visible = isThicknessHighLight,
+                opacity = animationFraction,
+                visible = highlighted,
                 forward = true
             )
             // TODO: Use Acrylic as scrollbar's track 
@@ -134,10 +135,11 @@ internal actual fun PlatformScrollBar(
                 reverseLayout = reverseLayout,
                 interactionSource = interactionSource
             )
-            ScrollbarIndicator(
+            ScrollbarIndicatorSlot(
                 adapter = adapter,
                 isVertical = true,
-                visible = isThicknessHighLight
+                opacity = animationFraction,
+                visible = highlighted
             )
             Spacer(Modifier.height(2.dp))
         }
@@ -157,10 +159,11 @@ internal actual fun PlatformScrollBar(
                 )
         ) {
             Spacer(Modifier.width(2.dp))
-            ScrollbarIndicator(
+            ScrollbarIndicatorSlot(
                 adapter = adapter,
                 isVertical = false,
-                visible = isThicknessHighLight,
+                opacity = animationFraction,
+                visible = highlighted,
                 forward = true
             )
             HorizontalScrollbar(
@@ -172,10 +175,11 @@ internal actual fun PlatformScrollBar(
                 reverseLayout = reverseLayout,
                 interactionSource = interactionSource
             )
-            ScrollbarIndicator(
+            ScrollbarIndicatorSlot(
                 adapter = adapter,
                 isVertical = false,
-                visible = isThicknessHighLight
+                opacity = animationFraction,
+                visible = highlighted
             )
             Spacer(Modifier.width(2.dp))
         }

@@ -21,7 +21,6 @@ import androidx.compose.foundation.selection.triStateToggleable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,8 +35,8 @@ import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.animation.FluentDuration
 import io.github.composefluent.animation.FluentEasing
+import io.github.composefluent.background.AnimatedFillLayer
 import io.github.composefluent.background.BackgroundSizing
-import io.github.composefluent.background.Layer
 import io.github.composefluent.scheme.PentaVisualScheme
 import io.github.composefluent.scheme.VisualStateScheme
 import io.github.composefluent.scheme.collectVisualState
@@ -130,10 +129,10 @@ fun TriStateCheckBox(
         ).then(interactionModifier),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        val fillColor by animateColorAsState(color.fillColor,
+        val fillColor = animateColorAsState(color.fillColor,
             tween(FluentDuration.QuickDuration, easing = FluentEasing.FadeInFadeOutEasing)
         )
-        Layer(
+        AnimatedFillLayer(
             modifier = Modifier.size(20.dp),
             shape = FluentTheme.shapes.control,
             color = fillColor,

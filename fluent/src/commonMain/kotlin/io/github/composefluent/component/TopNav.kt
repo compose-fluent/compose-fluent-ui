@@ -28,6 +28,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.FluentTheme
@@ -76,6 +81,24 @@ fun TopNav(
     footer: (@Composable () -> Unit)? = null,
     autoSuggestBox: (@Composable NavigationAutoSuggestBoxScope.() -> Unit)? = null,
     content: OverflowRowScope.() -> Unit
+) = TopNavLayout(
+    expanded, onExpandedChanged, modifier, indicatorState, header, title, footer, autoSuggestBox,
+    overflowMenu = null, content = content
+)
+
+@OptIn(ExperimentalFluentApi::class)
+@Composable
+internal fun TopNavLayout(
+    expanded: Boolean,
+    onExpandedChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    indicatorState: IndicatorState?,
+    header: (@Composable () -> Unit)? = null,
+    title: (@Composable () -> Unit)? = null,
+    footer: (@Composable () -> Unit)? = null,
+    autoSuggestBox: (@Composable NavigationAutoSuggestBoxScope.() -> Unit)? = null,
+    overflowMenu: (@Composable (firstOverflowIndex: Int) -> Unit)?,
+    content: OverflowRowScope.() -> Unit
 ) {
     CompositionLocalProvider(
         LocalNavigationExpand provides true,
@@ -97,17 +120,29 @@ fun TopNav(
                 overflowAction = {
                     FlyoutAnchorScope {
                         Box {
-                            MenuFlyout(
-                                visible = expanded,
-                                onDismissRequest = { onExpandedChanged(false) },
-                                placement = FlyoutPlacement.Auto,
-                                content = {
-                                    repeat(overflowItemCount) { index ->
-                                        overflowItem(index)
-                                    }
-                                },
-                                modifier = Modifier.flyoutSize()
-                            )
+                            if (overflowMenu == null) {
+                                MenuFlyout(
+                                    visible = expanded,
+                                    onDismissRequest = { onExpandedChanged(false) },
+                                    positionProvider = rememberFlyoutPositionProvider(FlyoutPlacement.Auto),
+                                    overflowItems = this@OverflowRow,
+                                    content = null,
+                                    modifier = Modifier.flyoutSize()
+                                )
+                            } else {
+                                MenuFlyoutSurface(
+                                    visible = expanded,
+                                    onDismissRequest = { onExpandedChanged(false) },
+                                    positionProvider = rememberTopMenuPosition(),
+                                    modifier = Modifier.flyoutSize(),
+                                    shape = FluentTheme.shapes.overlay,
+                                    isSubmenu = false,
+                                    onKeyEvent = null,
+                                    onPreviewKeyEvent = null
+                                ) {
+                                    overflowMenu(overflowRowState.overflowRange.first)
+                                }
+                            }
                             TopNavItem(
                                 selected = false,
                                 icon = {
@@ -140,6 +175,29 @@ fun TopNav(
                 }
             }
             footer?.invoke()
+        }
+    }
+}
+
+@Composable
+private fun rememberTopMenuPosition(): FlyoutPositionProvider {
+    val density = LocalDensity.current
+    val window = LocalWindowInfo.current
+    return remember(density, window) {
+        object : FlyoutPositionProvider(density, adaptivePlacement = true) {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize
+            ) = super.calculatePosition(
+                anchorBounds,
+                // The popup host can report an empty size even though the anchor has
+                // valid window bounds. Use the same fallback as the menu's height limit.
+                if (windowSize.width > 0 && windowSize.height > 0) windowSize else window.containerSize,
+                layoutDirection,
+                popupContentSize
+            )
         }
     }
 }
@@ -212,20 +270,25 @@ fun TopNavItem(
     ) {
         FlyoutAnchorScope {
             Box {
-                MenuFlyout(
-                    visible = flyoutVisible && items != null,
-                    onDismissRequest = {
-                        onFlyoutVisibleChanged(false)
-                    },
-                    placement = FlyoutPlacement.Bottom,
-                    modifier = Modifier.flyoutSize()
-                ) {
-                    items?.invoke(
-                        rememberNavigationItemsFlyoutScope(
-                            flyoutVisible,
-                            onFlyoutVisibleChanged
-                        )
-                    )
+                if (items != null) {
+                    val group = LocalTopMenuGroup.current
+                    MenuFlyoutSurface(
+                        visible = flyoutVisible,
+                        onDismissRequest = { onFlyoutVisibleChanged(false) },
+                        modifier = Modifier.flyoutSize(),
+                        shape = FluentTheme.shapes.overlay,
+                        positionProvider = rememberFlyoutPositionProvider(FlyoutPlacement.Bottom),
+                        isSubmenu = false,
+                        onKeyEvent = null,
+                        onPreviewKeyEvent = null
+                    ) {
+                        val container = rememberNavigationItemsFlyoutScope(flyoutVisible, onFlyoutVisibleChanged)
+                        if (group != null && items === group.slot) {
+                            group.Content(container)
+                        } else {
+                            ScrollableMenuFlyoutColumn { items(container) }
+                        }
+                    }
                 }
                 HorizontalIndicatorContentLayout(
                     modifier = Modifier.height(40.dp).flyoutAnchor(),

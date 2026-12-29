@@ -13,11 +13,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -89,9 +91,10 @@ fun MenuBarScope.MenuBarItem(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val item = registerMenuBarItem(interactionSource)
+    val selected = isSelected(item)
     Box(modifier = modifier, propagateMinConstraints = true) {
         val containerScope = rememberNavigationItemsFlyoutScope(
-            expanded = currentItem == item,
+            expanded = selected,
             onExpandedChanged = {
                 if (it) {
                     currentItem = item
@@ -112,7 +115,7 @@ fun MenuBarScope.MenuBarItem(
         )
 
         MenuBarButton(
-            selected = currentItem == item,
+            selected = selected,
             onClick = { currentItem = item },
             interaction = interactionSource,
             content = { content() }
@@ -149,9 +152,10 @@ fun OverflowMenuBarItemScope.MenuBarItem(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val item = registerMenuBarItem(interactionSource)
+    val selected = isSelected(item)
     Box(modifier = modifier, propagateMinConstraints = true) {
         val containerScope = rememberNavigationItemsFlyoutScope(
-            expanded = currentItem == item,
+            expanded = selected,
             onExpandedChanged = {
                 if (it) {
                     currentItem = item
@@ -173,7 +177,7 @@ fun OverflowMenuBarItemScope.MenuBarItem(
             )
 
             MenuBarButton(
-                selected = currentItem == item,
+                selected = selected,
                 onClick = { currentItem = item },
                 interaction = interactionSource,
                 content = { content() }
@@ -181,16 +185,6 @@ fun OverflowMenuBarItemScope.MenuBarItem(
         } else {
 
             Box(modifier = modifier, propagateMinConstraints = true) {
-                val containerScope = rememberNavigationItemsFlyoutScope(
-                    expanded = currentItem == item,
-                    onExpandedChanged = {
-                        if (it) {
-                            currentItem = item
-                        } else if (currentItem == item) {
-                            currentItem = null
-                        }
-                    }
-                )
                 MenuFlyout(
                     visible = containerScope.isFlyoutVisible,
                     onDismissRequest = { containerScope.isFlyoutVisible = false },
@@ -204,7 +198,7 @@ fun OverflowMenuBarItemScope.MenuBarItem(
                     trailing = { ListItemDefaults.CascadingIcon() },
                     text = { content() },
                     interaction = interactionSource,
-                    colors = if (currentItem == item) {
+                    colors = if (selected) {
                         ListItemDefaults.selectedListItemColors()
                     } else {
                         ListItemDefaults.defaultListItemColors()
@@ -259,11 +253,8 @@ fun OverflowMenuBar(
                         adaptivePlacement = true,
                         paddingToAnchor = PaddingValues()
                     ),
-                    content = {
-                        repeat(overflowItemCount) { index ->
-                            overflowItem(index)
-                        }
-                    }
+                    overflowItems = this@OverflowRow,
+                    content = null
                 )
                 val interactionSource = remember { MutableInteractionSource() }
                 val item = menuBarScope.registerMenuBarItem(interactionSource)
@@ -447,7 +438,7 @@ interface OverflowMenuBarScope {
 private class OverflowMenuBarScopeImpl(
     private val rowScope: OverflowRowScope,
     overflowItems: MutableList<MenuBarItem>,
-    menuBarScope: MenuBarItemScope = MenuBarItemScopeImpl(),
+    menuBarScope: ManagedMenuBarScope,
 ) : OverflowMenuBarScope {
     private val normalItemScope = NormalItemScope(menuBarScope)
     private val overflowItemScope = OverflowItemScope(overflowItems, menuBarScope)
@@ -482,16 +473,16 @@ private class OverflowMenuBarScopeImpl(
     }
 
     class NormalItemScope(
-        private val itemScopeDelegate: MenuBarItemScope
-    ) : OverflowMenuBarItemScope, MenuBarItemScope by itemScopeDelegate {
+        itemScopeDelegate: ManagedMenuBarScope
+    ) : OverflowMenuBarItemScope, ManagedMenuBarScope by itemScopeDelegate {
         override val isOverflow: Boolean
             get() = false
     }
 
     class OverflowItemScope(
         private val items: MutableList<MenuBarItem>,
-        private val itemScopeDelegate: MenuBarItemScope
-    ) : OverflowMenuBarItemScope, MenuBarItemScope by itemScopeDelegate {
+        private val itemScopeDelegate: ManagedMenuBarScope
+    ) : OverflowMenuBarItemScope, ManagedMenuBarScope by itemScopeDelegate {
         override val isOverflow: Boolean
             get() = true
 
@@ -579,10 +570,53 @@ interface MenuBarItemScope {
 @OptIn(ExperimentalUuidApi::class)
 value class MenuBarItem internal constructor(private val uuid: Uuid)
 
-@OptIn(ExperimentalUuidApi::class)
-private class MenuBarItemScopeImpl() : MenuBarScope {
+private interface ManagedMenuBarScope : MenuBarItemScope {
+    val selection: MenuBarSelection
+}
 
-    override var currentItem: MenuBarItem? by mutableStateOf(null)
+@Composable
+private fun MenuBarItemScope.isSelected(item: MenuBarItem): Boolean {
+    // External scopes can compute currentItem from their own data or custom getters.
+    return if (this is ManagedMenuBarScope) selection.isSelected(item) else currentItem == item
+}
+
+// The public currentItem remains observable, but an individual menu button needs
+// notifications only when it becomes active or gives up its selection.
+internal class MenuBarSelection {
+    private val mounted = mutableMapOf<MenuBarItem, MutableState<Boolean>>()
+    private var active by mutableStateOf<MenuBarItem?>(null)
+
+    var currentItem: MenuBarItem?
+        get() = active
+        set(value) {
+            val previous = active
+            if (previous == value) return
+            active = value
+            if (previous != null) mounted[previous]?.value = false
+            if (value != null) mounted[value]?.value = true
+        }
+
+    @Composable
+    fun isSelected(item: MenuBarItem): Boolean {
+        val selected = remember(this, item) {
+            mutableStateOf(Snapshot.withoutReadObservation { currentItem == item })
+        }
+        DisposableEffect(this, item) {
+            mounted[item] = selected
+            selected.value = currentItem == item
+            onDispose { mounted.remove(item) }
+        }
+        return selected.value
+    }
+}
+
+@OptIn(ExperimentalUuidApi::class)
+private class MenuBarItemScopeImpl : MenuBarScope, ManagedMenuBarScope {
+
+    override val selection = MenuBarSelection()
+    override var currentItem: MenuBarItem?
+        get() = selection.currentItem
+        set(value) { selection.currentItem = value }
 
     @Composable
     override fun registerMenuBarItem(

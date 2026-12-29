@@ -11,16 +11,28 @@ import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.CacheDrawModifierNode
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.translate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.node.DelegatingNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.SemanticsModifierNode
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.backgroundColor
+import androidx.compose.ui.semantics.shape
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -171,26 +183,91 @@ internal fun Modifier.layer(
     backgroundSizing: BackgroundSizing,
     color: Color,
     clipContent: Boolean
-) = then(
-    Modifier
-        .elevation(elevation = elevation, shape = shape)
-        .then(
-            if (border != null) {
-                val backgroundShape =
-                    if (backgroundSizing == BackgroundSizing.InnerBorderEdge && shape is CornerBasedShape) {
-                        InnerBorderShape(shape, border.width)
-                    } else {
-                        shape
-                    }
-                Modifier.border(border, shape)
-                    .background(color, backgroundShape)
-                    .then(if (clipContent) Modifier.clip(backgroundShape) else Modifier)
-            } else {
-                Modifier.background(color, shape)
-            }
-        )
+) = elevation(elevation = elevation, shape = shape)
+    .layerSurface(shape, border, backgroundSizing, clipContent) { background(color, it) }
+
+// Keep fill-only transitions out of composition and reuse the inset outline across frames.
+@Composable
+internal fun AnimatedFillLayer(
+    modifier: Modifier,
+    shape: Shape,
+    color: State<Color>,
+    contentColor: Color,
+    border: BorderStroke?,
+    backgroundSizing: BackgroundSizing,
+    content: @Composable () -> Unit
+) {
+    LayerContent(contentColor) {
+        Box(
+            modifier = modifier.layerSurface(shape, border, backgroundSizing, clipContent = false) { fillShape ->
+                then(AnimatedFillElement(fillShape, color))
+            },
+            propagateMinConstraints = true
+        ) {
+            content()
+        }
+    }
+}
+
+private data class AnimatedFillElement(
+    val shape: Shape,
+    val color: State<Color>
+) : ModifierNodeElement<AnimatedFillNode>() {
+    override fun create() = AnimatedFillNode(shape, color)
+    override fun update(node: AnimatedFillNode) = node.update(shape, color)
+}
+
+private class AnimatedFillNode(
+    private var fillShape: Shape,
+    private var fillColor: State<Color>
+) : DelegatingNode(), SemanticsModifierNode {
+    private val drawing = delegate(CacheDrawModifierNode {
+        val outline = fillShape.createOutline(size, layoutDirection, this)
+        onDrawBehind {
+            val fill = fillColor.value
+            if (fill.isSpecified) drawOutline(outline, fill)
+        }
+    })
+
+    // Match Modifier.background without observing the animation in composition
+    // or recalculating the semantics tree for every frame.
+    override val isImportantForBounds = false
+
+    override fun SemanticsPropertyReceiver.applySemantics() {
+        shape = fillShape
+        backgroundColor = ColorProducer { fillColor.value }
+    }
+
+    fun update(shape: Shape, color: State<Color>) {
+        if (fillShape != shape) {
+            fillShape = shape
+            drawing.invalidateDrawCache()
+        }
+        if (fillColor !== color) {
+            fillColor = color
+            drawing.invalidateDraw()
+        }
+    }
+}
+
+private inline fun Modifier.layerSurface(
+    shape: Shape,
+    border: BorderStroke?,
+    backgroundSizing: BackgroundSizing,
+    clipContent: Boolean,
+    fill: Modifier.(Shape) -> Modifier
+): Modifier {
+    if (border == null) return fill(shape).clip(shape)
+    val backgroundShape = if (backgroundSizing == BackgroundSizing.InnerBorderEdge && shape is CornerBasedShape) {
+        InnerBorderShape(shape, border.width)
+    } else {
+        shape
+    }
+    return border(border, shape)
+        .fill(backgroundShape)
+        .then(if (clipContent) Modifier.clip(backgroundShape) else Modifier)
         .clip(shape)
-)
+}
 
 /** The part of a corner-based shape inside a Compose border. */
 @Immutable

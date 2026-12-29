@@ -29,7 +29,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -68,6 +71,7 @@ import io.github.composefluent.background.BackgroundSizing
 import io.github.composefluent.background.Layer
 import io.github.composefluent.layout.alignLast
 import io.github.composefluent.scheme.PentaVisualScheme
+import io.github.composefluent.scheme.VisualState
 import io.github.composefluent.scheme.collectVisualState
 
 /**
@@ -115,7 +119,8 @@ fun TextField(
     colors: TextFieldColorScheme = TextFieldDefaults.defaultTextFieldColors(),
     shape: Shape = FluentTheme.shapes.control
 ) {
-    val color = colors.schemeFor(interactionSource.collectVisualState(!enabled, focusFirst = true))
+    val visualState = interactionSource.collectVisualState(!enabled, focusFirst = true)
+    val color = colors.schemeFor(visualState)
     BasicTextField(
         modifier = modifier,
         value = value,
@@ -132,6 +137,7 @@ fun TextField(
         interactionSource = interactionSource,
         decorationBox = { innerTextField ->
             TextFieldDefaults.DecorationBox(
+                container = FieldContainer(shape, color, enabled, visualState == VisualState.Focused),
                 color = color,
                 interactionSource = interactionSource,
                 innerTextField = innerTextField,
@@ -197,7 +203,8 @@ fun TextField(
     colors: TextFieldColorScheme = TextFieldDefaults.defaultTextFieldColors(),
     shape: Shape = FluentTheme.shapes.control
 ) {
-    val color = colors.schemeFor(interactionSource.collectVisualState(!enabled, focusFirst = true))
+    val visualState = interactionSource.collectVisualState(!enabled, focusFirst = true)
+    val color = colors.schemeFor(visualState)
 
     BasicTextField(
         modifier = modifier,
@@ -215,6 +222,7 @@ fun TextField(
         interactionSource = interactionSource,
         decorationBox = { innerTextField ->
             TextFieldDefaults.DecorationBox(
+                container = FieldContainer(shape, color, enabled, visualState == VisualState.Focused),
                 color = color,
                 interactionSource = interactionSource,
                 innerTextField = innerTextField,
@@ -257,14 +265,23 @@ fun TextField(
     scrollState: ScrollState = rememberScrollState(),
     shape: Shape = FluentTheme.shapes.control
 ) {
-    val color = colors.schemeFor(interactionSource.collectVisualState(!enabled, focusFirst = true))
+    val visualState = interactionSource.collectVisualState(!enabled, focusFirst = true)
+    val color = colors.schemeFor(visualState)
+    // Use the result of Foundation's own transformation, keeping its offset mapping
+    // and styles intact. Only empty/non-empty transitions affect the decorations.
+    val outputEmpty = if (outputTransformation != null && (placeholder != null || isClearable)) {
+        remember(state, outputTransformation) { mutableStateOf<Boolean?>(null) }
+    } else null
     BasicTextField(
         modifier = modifier,
         state = state,
         textStyle = LocalTextStyle.current.copy(color = color.contentColor),
         enabled = enabled,
         readOnly = readOnly,
-        onTextLayout = onTextLayout,
+        onTextLayout = if (outputEmpty == null) onTextLayout else { getResult ->
+            outputEmpty.value = getResult()?.layoutInput?.text?.isEmpty()
+            if (onTextLayout != null) onTextLayout(getResult)
+        },
         lineLimits = lineLimits,
         onKeyboardAction = onKeyboardAction,
         inputTransformation = inputTransformation,
@@ -275,6 +292,9 @@ fun TextField(
         interactionSource = interactionSource,
         decorator = TextFieldDecorator { innerTextField ->
             TextFieldDefaults.DecorationBox(
+                container = FieldContainer(
+                    shape, color, enabled, visualState == VisualState.Focused, outputEmpty = outputEmpty
+                ),
                 state = state,
                 color = color,
                 interactionSource = interactionSource,
@@ -312,7 +332,8 @@ fun SecureTextField(
     onTextLayout: (Density.(getResult: () -> TextLayoutResult?) -> Unit)? = null,
     shape: Shape = FluentTheme.shapes.control
 ) {
-    val color = colors.schemeFor(interactionSource.collectVisualState(!enabled, focusFirst = true))
+    val visualState = interactionSource.collectVisualState(!enabled, focusFirst = true)
+    val color = colors.schemeFor(visualState)
     BasicSecureTextField(
         modifier = modifier,
         state = state,
@@ -328,6 +349,7 @@ fun SecureTextField(
         interactionSource = interactionSource,
         decorator = TextFieldDecorator { innerTextField ->
             TextFieldDefaults.DecorationBox(
+                container = FieldContainer(shape, color, enabled, visualState == VisualState.Focused),
                 state = state,
                 color = color,
                 interactionSource = interactionSource,
@@ -480,33 +502,40 @@ object TextFieldDefaults {
         placeholder: (@Composable () -> Unit)?,
         leadingIcon: (@Composable () -> Unit)?,
         trailing: (@Composable RowScope.() -> Unit)?,
-        container: TextFieldDecorator = TextFieldDecorator {
-            Container(
-                shape = shape,
-                interactionSource = interactionSource,
-                color = color,
-                enabled = enabled,
-                content = it
-            )
-        },
+        container: TextFieldDecorator = FieldContainer(
+            shape, color, enabled, interactionSource.collectIsFocusedAsState().value
+        ),
         innerTextField: @Composable () -> Unit,
     ) {
-        val visualText = if (outputTransformation == null) state.text
-        else {
-            val buffer = state.toTextFieldBuffer()
-            with(outputTransformation) { buffer.transformOutput() }
-            buffer.asCharSequence()
+        val focused = container.isFocused(interactionSource)
+        val canClear = isClearable && focused && remember(state) {
+            derivedStateOf { state.text.isNotEmpty() }
+        }.value
+        val measuredEmpty = (container as? FieldContainer)?.outputEmpty
+        val visualTextEmpty = when {
+            placeholder == null && !canClear -> false
+            measuredEmpty != null -> measuredEmpty.value
+            // A caller using DecorationBox on its own has no built-in layout callback.
+            else -> remember(state, outputTransformation) {
+                derivedStateOf {
+                    if (outputTransformation == null) state.text.isEmpty()
+                    else {
+                        val buffer = state.toTextFieldBuffer()
+                        with(outputTransformation) { buffer.transformOutput() }
+                        buffer.length == 0
+                    }
+                }
+            }.value
         }
-        DecorationBox(
+        DecorationContent(
             color = color,
             interactionSource = interactionSource,
             innerTextField = innerTextField,
-            value = visualText,
             enabled = enabled,
             header = header,
-            placeholder = placeholder,
+            placeholder = if (visualTextEmpty == true) placeholder else null,
             leadingIcon = leadingIcon,
-            onClearClick = if (isClearable && state.text.isNotEmpty()) {
+            onClearClick = if (canClear && visualTextEmpty == false) {
                 { state.clearText() }
             } else {
                 null
@@ -561,15 +590,41 @@ object TextFieldDefaults {
         placeholder: (@Composable () -> Unit)?,
         leadingIcon: (@Composable () -> Unit)?,
         trailing: (@Composable RowScope.() -> Unit)?,
-        container: TextFieldDecorator = TextFieldDecorator {
-            Container(
-                shape = shape,
-                interactionSource = interactionSource,
-                color = color,
-                enabled = enabled,
-                content = it
-            )
-        },
+        container: TextFieldDecorator = FieldContainer(
+            shape, color, enabled, interactionSource.collectIsFocusedAsState().value
+        ),
+        innerTextField: @Composable () -> Unit,
+    ) {
+        val focused = container.isFocused(interactionSource)
+        DecorationContent(
+            interactionSource = interactionSource,
+            enabled = enabled,
+            color = color,
+            modifier = modifier,
+            shape = shape,
+            onClearClick = if (focused && value.isNotEmpty()) onClearClick else null,
+            header = header,
+            placeholder = if (value.isEmpty()) placeholder else null,
+            leadingIcon = leadingIcon,
+            trailing = trailing,
+            container = container,
+            innerTextField = innerTextField
+        )
+    }
+
+    @Composable
+    private fun DecorationContent(
+        interactionSource: MutableInteractionSource,
+        enabled: Boolean,
+        color: TextFieldColor,
+        modifier: Modifier,
+        shape: Shape,
+        onClearClick: (() -> Unit)?,
+        header: (@Composable () -> Unit)?,
+        placeholder: (@Composable () -> Unit)?,
+        leadingIcon: (@Composable () -> Unit)?,
+        trailing: (@Composable RowScope.() -> Unit)?,
+        container: TextFieldDecorator,
         innerTextField: @Composable () -> Unit,
     ) {
         HeaderContainer(header = header, modifier = modifier) {
@@ -594,7 +649,7 @@ object TextFieldDefaults {
                             Alignment.CenterStart
                         ) {
                             innerTextField()
-                            if (value.isEmpty() && placeholder != null) {
+                            if (placeholder != null) {
                                 CompositionLocalProvider(
                                     LocalContentColor provides color.placeholderColor,
                                     LocalTextStyle provides LocalTextStyle.current.copy(color = color.placeholderColor)
@@ -603,15 +658,12 @@ object TextFieldDefaults {
                                 }
                             }
                         }
-                        val isFocused = interactionSource.collectIsFocusedAsState()
-                        val hasClearButton =
-                            onClearClick != null && isFocused.value && value.isNotEmpty()
-                        if (trailing != null || hasClearButton) {
+                        if (trailing != null || onClearClick != null) {
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier.padding(end = 4.dp)
                             ) {
-                                if (hasClearButton) {
+                                if (onClearClick != null) {
                                     TextBoxButton(
                                         enabled = enabled,
                                         onClick = onClearClick
@@ -647,20 +699,37 @@ object TextFieldDefaults {
         enabled: Boolean,
         content: @Composable () -> Unit
     ) {
+        FieldContainer(shape, color, enabled, interactionSource.collectIsFocusedAsState().value, modifier)
+            .Decoration(content)
+    }
+}
+
+// Built-in fields already resolve focus before hover and press when picking
+// colors. Reuse it for the underline and clear button, even with custom colors.
+private data class FieldContainer(
+    val shape: Shape,
+    val color: TextFieldColor,
+    val enabled: Boolean,
+    val focused: Boolean,
+    val modifier: Modifier = Modifier,
+    val outputEmpty: State<Boolean?>? = null
+) : TextFieldDecorator {
+    @Composable
+    override fun Decoration(innerTextField: @Composable () -> Unit) {
         Layer(
-            modifier = modifier.drawBottomLine(
-                color = color,
-                interactionSource = interactionSource,
-                enabled = enabled
-            ),
+            modifier = modifier.drawBottomLine(enabled, color, focused),
             shape = shape,
             color = color.fillColor,
             border = BorderStroke(1.dp, color.borderBrush),
             backgroundSizing = color.backgroundSizing,
-            content = content
+            content = innerTextField
         )
     }
 }
+
+@Composable
+private fun TextFieldDecorator.isFocused(interactionSource: MutableInteractionSource): Boolean =
+    if (this is FieldContainer) focused else interactionSource.collectIsFocusedAsState().value
 
 typealias TextFieldColorScheme = PentaVisualScheme<TextFieldColor>
 
@@ -766,9 +835,8 @@ private class HeaderMeasurePolicy() : MeasurePolicy {
 private fun Modifier.drawBottomLine(
     enabled: Boolean,
     color: TextFieldColor,
-    interactionSource: MutableInteractionSource
+    isFocused: Boolean
 ): Modifier {
-    val isFocused by interactionSource.collectIsFocusedAsState()
     return if (enabled) {
         val height by rememberUpdatedState(with(LocalDensity.current) {
             (if (isFocused) 2.dp else 1.dp).toPx()

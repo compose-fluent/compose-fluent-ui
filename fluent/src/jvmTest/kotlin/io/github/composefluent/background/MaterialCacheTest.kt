@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.component.withScene
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
@@ -110,6 +111,37 @@ class MaterialCacheTest {
     }
 
     @Test
+    fun flyoutTilesMatchDirectMasksAcrossDensities() = withScene { _, _ ->
+        val color = Color.Black.copy(alpha = 0.14f)
+        for (scale in listOf(1f, 1.25f, 1.5f, 2f)) {
+            val density = Density(scale)
+            val width = (180 * scale).roundToInt()
+            val height = (230 * scale).roundToInt()
+            val margin = (48 * scale).roundToInt()
+            val size = Size(width.toFloat(), height.toFloat())
+            val inset = scale
+            val elevation = 32 * scale
+            val rect = RoundRect(
+                Rect(0f, 0f, width - 2 * inset, height - 2 * inset),
+                CornerRadius(8 * scale)
+            )
+            val tile = checkNotNull(shadowPatch(Outline.Rounded(rect), size, inset, elevation, color))
+            val actual = ImageBitmap(width + 2 * margin, height + 2 * margin)
+            val expected = ImageBitmap(actual.width, actual.height)
+            val canvas = Canvas(actual).apply { translate(margin.toFloat(), margin.toFloat()) }
+            CanvasDrawScope().draw(density, LayoutDirection.Ltr, canvas, size) { tile.draw(this) }
+            val path = Path().apply { addRoundRect(rect) }
+            Canvas(expected).apply {
+                translate(margin + inset, margin + inset)
+                clipPath(path, ClipOp.Difference)
+                translate(0f, elevation * 0.25f)
+                drawPath(path, shadowPaint(color, elevation * 0.5f))
+            }
+            assertShadowMatches(expected, actual, scale)
+        }
+    }
+
+    @Test
     fun stretchedFlyoutShadowMatchesDirectMaskIncludingCorners() = withScene { scene, recomposer ->
         scene.setContent {
             Box(Modifier.offset(50.dp, 70.dp).size(200.dp, 140.dp)
@@ -127,12 +159,16 @@ class MaterialCacheTest {
             translate(0f, 8f)
             drawPath(path, shadowPaint(Color.Black.copy(alpha = 0.14f), 16f))
         }
+        assertShadowMatches(expected, image, 1f)
+    }
+
+    private fun assertShadowMatches(expected: ImageBitmap, image: ImageBitmap, scale: Float) {
         val reference = expected.toPixelMap()
         val actual = image.toPixelMap()
         var maxError = 0f
-        for (y in 0 until 300) for (x in 0 until 300) {
+        for (y in 0 until image.height) for (x in 0 until image.width) {
             maxError = maxOf(maxError, abs(actual[x, y].alpha - reference[x, y].alpha))
         }
-        assertTrue(maxError <= 1.01f / 255f, "Max shadow alpha error: $maxError")
+        assertTrue(maxError <= 1.01f / 255f, "Max shadow alpha error at density $scale: $maxError")
     }
 }

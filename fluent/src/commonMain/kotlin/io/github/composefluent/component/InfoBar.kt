@@ -366,27 +366,16 @@ private class InfoBarLayoutMeasurePolicy : MultiContentMeasurePolicy {
         val actionMeasurable = actionMeasurables.firstOrNull()
         val closeActionMeasurable = closeActionMeasurables.firstOrNull()
         val iconMeasurable = iconMeasurables.firstOrNull()
+        val contentWidth = contentWidth(width, Constraints.Infinity, closeActionMeasurable, iconMeasurable)
         val isMultilineContent = isMultilineContent(
             titleMeasurable,
             messageMeasurable,
             actionMeasurable,
-            closeActionMeasurable,
-            iconMeasurable,
-            width,
+            contentWidth,
             Constraints.Infinity
         )
 
         return if (isMultilineContent) {
-            val iconWidthWithSpacing = iconMeasurable?.minIntrinsicWidth(Constraints.Infinity)
-                ?.plus(IconEndSpacing.roundToPx()) ?: 0
-            val closeActionWidthWithSpacing =
-                closeActionMeasurable?.minIntrinsicWidth(Constraints.Infinity)
-                    ?.plus(CloseActionEndSpacing.roundToPx()) ?: 0
-            val messageEndSpacing = MessageEndSpacing.roundToPx()
-            val contentWidth =
-                (width - iconWidthWithSpacing - messageEndSpacing - closeActionWidthWithSpacing).coerceAtLeast(
-                    0
-                )
             maxOf(
                 InfoBarMinHeight.roundToPx(),
                 (MultiLineTopSpacing + MultiLineBottomSpacing).roundToPx() +
@@ -415,9 +404,7 @@ private class InfoBarLayoutMeasurePolicy : MultiContentMeasurePolicy {
             titleMeasurable,
             messageMeasurable,
             actionMeasurable,
-            closeActionMeasurable,
-            iconMeasurable,
-            constraints.maxWidth,
+            contentWidth(constraints.maxWidth, constraints.maxHeight, closeActionMeasurable, iconMeasurable),
             constraints.maxHeight
         )
         val looseConstraints = constraints.copy(minWidth = 0, minHeight = 0)
@@ -641,44 +628,31 @@ private class InfoBarLayoutMeasurePolicy : MultiContentMeasurePolicy {
         }
     }
 
-    private fun IntrinsicMeasureScope.isMultilineContent(
-        titleMeasurables: IntrinsicMeasurable?,
-        messageMeasurables: IntrinsicMeasurable?,
-        actionMeasurables: IntrinsicMeasurable?,
-        closeActionMeasurables: IntrinsicMeasurable?,
-        iconMeasurables: IntrinsicMeasurable?,
+    private fun IntrinsicMeasureScope.contentWidth(
         width: Int,
         height: Int,
+        closeAction: IntrinsicMeasurable?,
+        icon: IntrinsicMeasurable?
+    ): Int {
+        val iconWidth = icon?.minIntrinsicWidth(height)?.plus(IconEndSpacing.roundToPx()) ?: 0
+        val closeWidth = closeAction?.minIntrinsicWidth(height)?.plus(CloseActionEndSpacing.roundToPx()) ?: 0
+        return (width - iconWidth - closeWidth - MessageEndSpacing.roundToPx()).coerceAtLeast(0)
+    }
+
+    private fun IntrinsicMeasureScope.isMultilineContent(
+        title: IntrinsicMeasurable?,
+        message: IntrinsicMeasurable?,
+        action: IntrinsicMeasurable?,
+        contentWidth: Int,
+        height: Int,
     ): Boolean {
-        val iconEndSpacing = IconEndSpacing.roundToPx()
-        val closeActionEndSpacing = CloseActionEndSpacing.roundToPx()
-        val titleEndSpacing = SingleLineTitleEndSpacing.roundToPx()
-        val messageEndSpacing = MessageEndSpacing.roundToPx()
-        val actionSpacing = SingleLineActionEndSpacing.roundToPx()
-        val iconIntrinsicWidth =
-            iconMeasurables?.minIntrinsicWidth(height)?.plus(iconEndSpacing) ?: 0
-        val actionIntrinsicWidth =
-            actionMeasurables?.minIntrinsicWidth(height)?.plus(actionSpacing) ?: 0
-        val closeActionIntrinsicWidth = closeActionMeasurables?.minIntrinsicWidth(height)
-            ?.plus(closeActionEndSpacing) ?: 0
-        val titleIntrinsicWidth =
-            width - iconIntrinsicWidth - actionIntrinsicWidth - closeActionIntrinsicWidth - titleEndSpacing - messageEndSpacing
-        val titleIntrinsicHeight =
-            titleMeasurables?.maxIntrinsicHeight(titleIntrinsicWidth.coerceAtLeast(0)) ?: 0
+        val actionWidth = action?.minIntrinsicWidth(height)?.plus(SingleLineActionEndSpacing.roundToPx()) ?: 0
+        val titleWidth = (contentWidth - actionWidth - SingleLineTitleEndSpacing.roundToPx()).coerceAtLeast(0)
         val singleLineHeight = 30.dp.roundToPx()
-        val isTitleMultiline = titleIntrinsicHeight > singleLineHeight
-        var isMultilineContent = isTitleMultiline
-        if (!isTitleMultiline) {
-            val titleWidth = titleMeasurables?.maxIntrinsicWidth(height) ?: 0
-            val contentIntrinsicHeight =
-                messageMeasurables?.maxIntrinsicHeight(
-                    (titleIntrinsicWidth - titleWidth).coerceAtLeast(
-                        0
-                    )
-                ) ?: 0
-            isMultilineContent = contentIntrinsicHeight > singleLineHeight
-        }
-        return isMultilineContent
+        if ((title?.maxIntrinsicHeight(titleWidth) ?: 0) > singleLineHeight) return true
+        if (message == null) return false
+        val remaining = (titleWidth - (title?.maxIntrinsicWidth(height) ?: 0)).coerceAtLeast(0)
+        return message.maxIntrinsicHeight(remaining) > singleLineHeight
     }
 
 }

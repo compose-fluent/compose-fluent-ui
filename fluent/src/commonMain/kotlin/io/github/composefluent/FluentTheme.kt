@@ -5,15 +5,17 @@ import androidx.compose.foundation.text.selection.LocalTextSelectionColors
 import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import io.github.composefluent.background.Material
 import io.github.composefluent.background.MaterialContainer
 import io.github.composefluent.background.MaterialContainerScope
-import io.github.composefluent.background.Material
 import io.github.composefluent.component.ContentDialogHost
 import io.github.composefluent.component.ContentDialogHostState
 import io.github.composefluent.component.LocalContentDialog
@@ -44,9 +46,8 @@ fun FluentTheme(
 ) {
     val contentDialogHostState = remember { ContentDialogHostState() }
     MaterialContainer {
-        CompositionLocalProvider(
-            LocalWindowAcrylicContainer provides this,
-        ) {
+        val window = remember(this, useAcrylicPopup) { WindowAcrylicContainer(this, useAcrylicPopup) }
+        CompositionLocalProvider(LocalWindowAcrylicContainer provides window) {
             FluentThemeConfiguration(
                 colors = colors,
                 typography = typography,
@@ -56,7 +57,8 @@ fun FluentTheme(
                 contentDialogHostState = contentDialogHostState
             ) {
                 ContentDialogHost(contentDialogHostState)
-                Box(modifier = Modifier.behindMaterial()) {
+                val background = if (window.needsSource) Modifier.behindMaterial() else Modifier
+                Box(modifier = background) {
                     ProvideFontIcon {
                         PlatformCompositionLocalProvider(content)
                     }
@@ -92,18 +94,19 @@ fun FluentThemeConfiguration(
     contentDialogHostState: ContentDialogHostState = LocalContentDialog.current,
     content: @Composable () -> Unit
 ) {
+    val handleColor = colors.text.onAccent.primary
+    val selectionColor = colors.fillAccent.selectedTextBackground
     CompositionLocalProvider(
         LocalAcrylicPopupEnabled provides useAcrylicPopup,
         LocalColors provides colors,
         LocalTypography provides typography,
-        LocalTextSelectionColors provides TextSelectionColors(
-            colors.text.onAccent.primary,
-            colors.fillAccent.selectedTextBackground.copy(0.4f)
-        ),
+        LocalTextSelectionColors provides remember(handleColor, selectionColor) {
+            TextSelectionColors(handleColor, selectionColor.copy(0.4f))
+        },
         LocalCompactMode provides compactMode,
         LocalContentDialog provides contentDialogHostState,
         LocalCornerRadius provides cornerRadius,
-        LocalShapes provides cornerRadius.toShapes(),
+        LocalShapes provides remember(cornerRadius) { cornerRadius.toShapes() },
         content = content
     )
 }
@@ -186,7 +189,27 @@ internal val LocalColors = staticCompositionLocalOf { lightColors() }
 
 @ExperimentalFluentApi
 internal val LocalWindowAcrylicContainer =
-    staticCompositionLocalOf<MaterialContainerScope> { EmptyMaterialContainerScope() }
+    staticCompositionLocalOf { WindowAcrylicContainer(EmptyMaterialContainerScope(), true) }
+
+@OptIn(ExperimentalFluentApi::class)
+internal class WindowAcrylicContainer(
+    private val scope: MaterialContainerScope,
+    private val enabledByDefault: Boolean
+) : MaterialContainerScope by scope {
+    private val overrides = mutableIntStateOf(0)
+    val needsSource get() = enabledByDefault || overrides.intValue > 0
+
+    // A subtree can opt in through FluentThemeConfiguration even when the window opted out.
+    @Composable
+    fun requestSource() {
+        if (!enabledByDefault) {
+            DisposableEffect(this) {
+                overrides.intValue++
+                onDispose { overrides.intValue-- }
+            }
+        }
+    }
+}
 
 internal val LocalCompactMode = staticCompositionLocalOf { true }
 

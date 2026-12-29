@@ -9,13 +9,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.animation.FluentDuration
@@ -88,6 +95,21 @@ private val Easing = CubicBezierEasing(0.5f, 0f, 0.5f, 1.0f)
 fun ProgressBar(
     modifier: Modifier = Modifier,
     color: Color = FluentTheme.colors.fillAccent.default
+) = ProgressBar(active = true, modifier = modifier, color = color)
+
+/**
+ * An indeterminate [ProgressBar] whose animation can be paused without losing its position.
+ *
+ * @param active Whether the animation may run. Set this to false when an ancestor hides
+ * the indicator with alpha alone. Clipping and transparent [color] are handled automatically.
+ * @param modifier The modifier applied to the bar.
+ * @param color The color of the moving segments.
+ */
+@Composable
+fun ProgressBar(
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    color: Color = FluentTheme.colors.fillAccent.default
 ) {
     Box(
         modifier.defaultMinSize(minWidth = 130.dp, minHeight = 3.dp),
@@ -97,25 +119,11 @@ fun ProgressBar(
         // TODO: In Fluent Design Specification, the undetermined ProgressBar has a rail. But the rail does not present in WinUI3 Gallery
         // Rail()
         Box(Modifier.matchParentSize()) {
-            val infinite = rememberInfiniteTransition()
-            val progress by infinite.animateFloat(
-                0f, 1f, InfiniteRepeatableSpec(
-                    animation = tween(
-                        durationMillis = FluentDuration.VeryLongDuration * 3,
-                        easing = Easing
-                    )
-                )
-            )
-
-            /*
-                |               totalWidth                 |
-                |          preWidth         |  size.width  |
-                |  long  | size.width |short|  size.width  |
-                 --------[            ]-----[ display area ]
-                |          preWidth         |  size.width  |  long  | size.width |short|
-                                            [ display area ]--------[            ]-----
-             */
-            Canvas(Modifier.fillMaxSize().clip(CircleShape)) {
+            IndeterminateProgressCanvas(
+                modifier = Modifier.fillMaxSize().clip(CircleShape),
+                active = active && color.alpha > 0f
+            ) { phase ->
+                val progress = Easing.transform(phase)
                 val trackWidth = TrackWidth.toPx()
                 val half = trackWidth / 2
 
@@ -152,5 +160,45 @@ fun ProgressBar(
                 )
             }
         }
+    }
+}
+
+// One linear cycle covers the entire bar animation or three revolutions of a ring.
+// Keep the size and drawing node mounted, but release the frame clock while clipped.
+@Composable
+internal fun IndeterminateProgressCanvas(
+    modifier: Modifier,
+    active: Boolean = true,
+    draw: DrawScope.(phase: Float) -> Unit
+) {
+    val phase = remember { ProgressPhase() }
+    val tick = if (active && phase.visible) {
+        val animation = rememberInfiniteTransition().animateFloat(
+            0f, 1f,
+            infiniteRepeatable(tween(FluentDuration.VeryLongDuration * 3, easing = LinearEasing))
+        )
+        DisposableEffect(animation) {
+            onDispose { phase.start = phase.at(animation.value) }
+        }
+        animation
+    } else null
+    Canvas(modifier.onGloballyPositioned {
+        // Include clipping by scrollable ancestors as well as the root window.
+        phase.visible = !it.boundsInWindow(clipBounds = true).isEmpty
+    }) {
+        draw(phase.at(tick?.value))
+    }
+}
+
+private class ProgressPhase {
+    var visible by mutableStateOf(true)
+    var start = 0f
+
+    fun at(tick: Float?): Float = when (tick) {
+        null -> start
+        // With system animations disabled, InfiniteTransition snaps to its target.
+        // Keep this value distinct from zero while an indicator is paused.
+        1f -> 1f
+        else -> (start + tick) % 1f
     }
 }

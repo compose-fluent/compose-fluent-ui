@@ -39,7 +39,7 @@ internal class WindowMenuRequest(
 )
 
 internal class WindowMenuLayout(
-    private val items: List<WindowMenuItem>, private val row: Int, private val pad: Int, line: Int, maxHeight: Int
+    private val items: List<WindowMenuItem>, private val row: Int, private val pad: Int, private val line: Int, maxHeight: Int
 ) {
     val tops = IntArray(items.size)
     private val fullHeight: Int
@@ -58,8 +58,20 @@ internal class WindowMenuLayout(
         height = minOf(fullHeight, maxHeight.coerceAtLeast(1))
     }
 
+    private fun lastTopAtOrBefore(y: Int): Int {
+        val found = tops.binarySearch(y)
+        return if (found >= 0) found else -found - 2
+    }
+
+    // A separator immediately above a row can be visible even if the row is not.
+    fun visibleIndices(offset: Int): IntRange {
+        val first = lastTopAtOrBefore(offset - row) + 1
+        val last = lastTopAtOrBefore(offset + height + line - 1)
+        return first..last
+    }
+
     fun at(y: Int): WindowMenuItem? {
-        val index = tops.indexOfLast { it <= y }
+        val index = lastTopAtOrBefore(y)
         return if (index >= 0 && y < tops[index] + row) items[index] else null
     }
 
@@ -68,7 +80,7 @@ internal class WindowMenuLayout(
     }
 
     fun reveal(item: WindowMenuItem) {
-        val top = tops[items.indexOf(item)]
+        val top = tops[item.index]
         scroll = maxOf(top + row + pad - height, minOf(scroll, top - pad)).coerceIn(0, fullHeight - height)
     }
 }
@@ -113,7 +125,7 @@ internal class WindowMenuState(val items: List<WindowMenuItem>, keyboard: Boolea
     }
 
     fun next(current: WindowMenuItem?, step: Int): WindowMenuItem? {
-        val start = current?.let(items::indexOf) ?: if (step > 0) -1 else 0
+        val start = current?.index ?: if (step > 0) -1 else 0
         for (i in 1..items.size) {
             val candidate = items[(start + step * i + items.size) % items.size]
             if (candidate.enabled) return candidate
@@ -276,16 +288,16 @@ internal fun WindowsWindowMenu(
                     }
                     menu.updateReveal(progress < 1f, position.top(visible) - position.y)
                     val selected = menu.selected
-                    val index = if (selected == null) -1 else entries.indexOf(selected)
+                    val index = selected?.index ?: -1
                     val refresh = scroll != lastScroll
                     if (refresh) {
                         // Cache just the viewport, even for an arbitrarily long custom menu.
                         content?.close()
                         content = null
                         raster.draw {
-                            entries.forEachIndexed { index, item ->
+                            for (index in layout.visibleIndices(scroll)) {
+                                val item = entries[index]
                                 val top = layout.tops[index] - scroll
-                                if (top + row <= 0 || top - line >= layout.height) return@forEachIndexed
                                 if (item.separatorBefore) {
                                     drawRect(WindowsMenuStyle.separator(dark),
                                         Offset(0f, (top - line).toFloat()), Size(size.width, line.toFloat()))

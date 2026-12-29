@@ -174,9 +174,9 @@ class MaterialRenderingTest {
     }
 
     @Test
-    fun micaKeepsTiledGrainAboveFullLuminosity() = withScene { scene, recomposer ->
+    fun micaStaysUniformWithAcrylicNoiseAlreadyLoaded() = withScene { scene, recomposer ->
+        checkNotNull(materialNoise)
         scene.setContent {
-            // At full resolution the 256px source tile should repeat every 256 output pixels.
             CompositionLocalProvider(LocalHazePerformanceMode provides HazePerformanceMode.Quality) {
                 Mica(background = { Box(Modifier.fillMaxSize().background(Color.Gray)) }) {}
             }
@@ -187,13 +187,32 @@ class MaterialRenderingTest {
             scene.draw(Canvas(image))
         }
         val pixels = image.toPixelMap()
-        val samples = (0..43).map { x ->
-            val pixel = pixels[x, 150]
-            assertEquals(243f / 255, pixel.red, 0.025f)
-            assertEquals(pixel, pixels[x + 256, 150])
-            pixel.red
+        assertEquals(243f / 255, pixels[150, 150].red, 0.025f)
+        for (x in 0 until 300) {
+            assertEquals(pixels[150, 150], pixels[x, 150])
         }
-        assertTrue(samples.distinct().size > 1)
+    }
+
+    @Test
+    fun micaAltOverlayHasNoGrain() = withScene { scene, recomposer ->
+        scene.setContent {
+            CompositionLocalProvider(LocalHazePerformanceMode provides HazePerformanceMode.Quality) {
+                MaterialContainer {
+                    Box(Modifier.fillMaxSize().behindMaterial().background(Color.Gray))
+                    Box(Modifier.fillMaxSize().materialOverlay(MaterialDefaults.micaAlt()))
+                }
+            }
+        }
+        val image = ImageBitmap(300, 300)
+        repeat(3) {
+            recomposer.performFrame(1_000_000_000L + it * 16_000_000L)
+            scene.draw(Canvas(image))
+        }
+        val pixels = image.toPixelMap()
+        assertTrue(pixels[150, 150].red > 0.8f)
+        for (x in 0 until 300) {
+            assertEquals(pixels[150, 150], pixels[x, 150])
+        }
     }
 
     @Test

@@ -23,9 +23,11 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -47,16 +49,18 @@ import io.github.composefluent.component.AutoSuggestBoxDefaults
 import io.github.composefluent.component.AutoSuggestionBox
 import io.github.composefluent.component.Icon
 import io.github.composefluent.component.ListItem
+import io.github.composefluent.component.MenuFlyoutContainerScope
 import io.github.composefluent.component.MenuItem
 import io.github.composefluent.component.NavigationDefaults
 import io.github.composefluent.component.NavigationView
 import io.github.composefluent.component.NavigationDisplayMode
 import io.github.composefluent.component.NavigationMenuItemScope
-import io.github.composefluent.component.SideNavItem
+import io.github.composefluent.component.NavigationMenuScope
 import io.github.composefluent.component.Text
 import io.github.composefluent.component.TextBoxButton
 import io.github.composefluent.component.TextBoxButtonDefaults
 import io.github.composefluent.component.TextField
+import io.github.composefluent.component.menuGroup
 import io.github.composefluent.component.rememberNavigationState
 import io.github.composefluent.gallery.component.ComponentItem
 import io.github.composefluent.gallery.component.ComponentNavigator
@@ -97,6 +101,18 @@ fun App(
     }
     val store = LocalStore.current
     val isCollapsed = store.navigationDisplayMode == NavigationDisplayMode.LeftCollapsed
+    var expandedGroups by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(navigator) {
+        snapshotFlow { navigator.latestBackEntry }.collect { selected ->
+            var path = selected?.group.orEmpty()
+            val parents = mutableListOf<String>()
+            while (path.isNotEmpty()) {
+                if (path !in expandedGroups) parents.add(path)
+                path = path.substringBeforeLast('/', "")
+            }
+            if (parents.isNotEmpty()) expandedGroups = expandedGroups + parents
+        }
+    }
     NavigationView(
         modifier = Modifier.windowInsetsPadding(
             insets = if (isCollapsed) collapseWindowInset else windowInset
@@ -109,20 +125,13 @@ fun App(
             PaddingValues(top = 48.dp)
         },
         menuItems = {
-            components.forEach { navItem ->
-                item {
-                    MenuItem(
-                        navigator.latestBackEntry,
-                        navigator::navigate,
-                        navItem,
-                        navItem.name == "All samples"
-                    )
-                }
+            galleryMenu(components, navigator, expandedGroups) { key ->
+                expandedGroups = if (key in expandedGroups) expandedGroups - key else expandedGroups + key
             }
         },
         footerItems = {
             item {
-                MenuItem(navigator.latestBackEntry, navigator::navigate, settingItem)
+                GalleryMenuItem(settingItem, navigator)
             }
         },
         title = {
@@ -256,148 +265,65 @@ fun App(
     )
 }
 
-@Composable
-private fun NavigationMenuItemScope.MenuItem(
-    selectedItem: ComponentItem?,
-    onSelectedItemChanged: (ComponentItem) -> Unit,
-    navItem: ComponentItem,
-    hasSeparator: Boolean = false,
+private val ComponentItem.menuKey get() = "$group/$name"
+
+@OptIn(ExperimentalFluentApi::class)
+private fun NavigationMenuScope.galleryMenu(
+    entries: List<ComponentItem>,
+    navigator: ComponentNavigator,
+    expanded: List<String>,
+    toggle: (String) -> Unit
 ) {
-    val expandedItems = remember {
-        mutableStateOf(false)
-    }
-    LaunchedEffect(selectedItem) {
-        if (selectedItem == null) return@LaunchedEffect
-        if (navItem != selectedItem) {
-            val navItemAsGroup = "${navItem.group}/${navItem.name}/"
-            if ((selectedItem.group + "/").startsWith(navItemAsGroup))
-                expandedItems.value = true
+    if (entries.none { !it.items.isNullOrEmpty() }) {
+        items(entries.size, key = { entries[it].menuKey }) { index ->
+            GalleryMenuItem(entries[index], navigator)
         }
+        return
     }
-    val flyoutVisible = remember {
-        mutableStateOf(false)
-    }
-    if (!hasSeparator) {
-        MenuItem(
-            selected = selectedItem == navItem,
-            onClick = {
-                onSelectedItemChanged(navItem)
-                expandedItems.value = !expandedItems.value
-                if (navItem.items.isNullOrEmpty()) {
-                    flyoutDismissRequest()
+    entries.forEach { entry ->
+        val children = entry.items
+        val key = entry.menuKey
+        if (children.isNullOrEmpty()) {
+            item(key = key) { GalleryMenuItem(entry, navigator) }
+        } else {
+            val open = key in expanded
+            menuGroup(
+                key = key,
+                expanded = open,
+                header = { slot ->
+                    GalleryMenuItem(entry, navigator, open, { toggle(key) }, slot)
                 }
-            },
-            icon = navItem.icon?.let { { Icon(it, navItem.name) } },
-            text = { Text(navItem.name) },
-            expandItems = expandedItems.value || flyoutVisible.value,
-            onExpandItemsChanged = { flyoutVisible.value = it },
-            items = navItem.items?.let {
-                if (it.isNotEmpty()) {
-                    {
-                        it.forEach { nestedItem ->
-                            NavigationItem(
-                                selectedItem = selectedItem,
-                                onSelectedItemChanged = {
-                                    onSelectedItemChanged(nestedItem)
-                                },
-                                navItem = nestedItem,
-                                onFlyoutDismissRequest = {
-                                    isFlyoutVisible = false
-                                    flyoutDismissRequest()
-                                }
-                            )
-                        }
-                    }
-                } else {
-                    null
-                }
+            ) {
+                galleryMenu(children, navigator, expanded, toggle)
             }
-        )
-    } else {
-        MenuItem(
-            selected = selectedItem == navItem,
-            onClick = {
-                onSelectedItemChanged(navItem)
-                expandedItems.value = !expandedItems.value
-            },
-            icon = navItem.icon?.let { { Icon(it, navItem.name) } },
-            text = { Text(navItem.name) },
-            expandItems = expandedItems.value || flyoutVisible.value,
-            onExpandItemsChanged = { flyoutVisible.value = it },
-            items = navItem.items?.let {
-                if (it.isNotEmpty()) {
-                    {
-                        it.forEach { nestedItem ->
-                            NavigationItem(
-                                selectedItem = selectedItem,
-                                onSelectedItemChanged = {
-                                    onSelectedItemChanged(nestedItem)
-                                },
-                                navItem = nestedItem,
-                                onFlyoutDismissRequest = {
-                                    isFlyoutVisible = false
-                                    flyoutDismissRequest()
-                                }
-                            )
-                        }
-                    }
-                } else {
-                    null
-                }
-            },
-            header = null,
-            separatorVisible = true
-        )
+        }
     }
 }
 
 @Composable
-private fun NavigationItem(
-    selectedItem: ComponentItem?,
-    onSelectedItemChanged: (ComponentItem) -> Unit,
-    navItem: ComponentItem,
-    onFlyoutDismissRequest: () -> Unit = {},
+private fun NavigationMenuItemScope.GalleryMenuItem(
+    entry: ComponentItem,
+    navigator: ComponentNavigator,
+    expanded: Boolean = false,
+    toggle: (() -> Unit)? = null,
+    children: (@Composable MenuFlyoutContainerScope.() -> Unit)? = null
 ) {
-    val expandedItems = remember {
-        mutableStateOf(false)
+    val selected by remember(navigator, entry) {
+        derivedStateOf { navigator.latestBackEntry == entry }
     }
-    LaunchedEffect(selectedItem) {
-        if (selectedItem == null) return@LaunchedEffect
-        if (navItem != selectedItem) {
-            val navItemAsGroup = "${navItem.group}/${navItem.name}/"
-            if ((selectedItem.group + "/").startsWith(navItemAsGroup))
-                expandedItems.value = true
-        }
-    }
-    SideNavItem(
-        selectedItem == navItem,
+    val separator = entry.name == "All samples"
+    MenuItem(
+        selected = selected,
         onClick = {
-            onSelectedItemChanged(navItem)
-            if (navItem.items == null) {
-                onFlyoutDismissRequest()
-            } else {
-                expandedItems.value = !expandedItems.value
-            }
+            navigator.navigate(entry)
+            if (toggle != null) toggle() else if (!separator) flyoutDismissRequest()
         },
-        icon = navItem.icon?.let { { Icon(it, navItem.name) } },
-        content = { Text(navItem.name) },
-        expandItems = expandedItems.value,
-        items = navItem.items?.let {
-            if (it.isNotEmpty()) {
-                {
-                    it.forEach { nestedItem ->
-                        NavigationItem(
-                            selectedItem = selectedItem,
-                            onSelectedItemChanged = onSelectedItemChanged,
-                            navItem = nestedItem,
-                            onFlyoutDismissRequest = onFlyoutDismissRequest
-                        )
-                    }
-                }
-            } else {
-                null
-            }
-        }
+        text = { Text(entry.name) },
+        icon = entry.icon?.let { { Icon(it, entry.name) } },
+        header = null,
+        separatorVisible = separator,
+        expandItems = expanded,
+        items = children
     )
 }
 

@@ -32,15 +32,22 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.snapshots.SnapshotStateObserver
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,9 +88,12 @@ import io.github.composefluent.scheme.VisualStateScheme
 import io.github.composefluent.scheme.collectVisualState
 import io.github.composefluent.scheme.map
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 
 /**
  * Colors used to render a ComboBox in one visual state.
@@ -217,10 +227,9 @@ object ComboBoxDefaults {
  * Displays a non-editable drop-down list from which the user can select one item.
  *
  * The closed control displays [placeholder] when [selected] is `null`, or the selected item's
- * [content] otherwise. Opening the control shows all [items] and aligns the selected item with
- * the closed control when the available window space permits it.
- *
- * Use [LazyComboBox] instead when composing every item would be expensive.
+ * [content] otherwise. The popup aligns the selection with the closed control when space permits.
+ * Short lists size to all items. Large lists compose visible rows and grow to accommodate wider
+ * labels as they appear. Use [LazyComboBox] to provide stable keys or content types.
  *
  * @param T Type of each item in [items].
  * @param items Items displayed in the popup.
@@ -251,56 +260,21 @@ fun <T> ComboBox(
     interaction: MutableInteractionSource? = null,
     content: @Composable (index: Int, item: T) -> Unit
 ) {
-    var open by remember { mutableStateOf(false) }
-    var size by remember { mutableStateOf<IntSize>(IntSize(0, 0)) }
-    var popupMaxHeight by remember { mutableStateOf(Dp.Infinity) }
-    ComboBoxLayout(
+    ComboBoxImpl(
+        items = items,
+        selected = selected,
+        onSelectionChange = onSelectionChange,
         modifier = modifier,
         header = header,
-        compactItem = compactItem,
-        colorScheme = colorScheme,
-        popup = {
-            ComboBoxPopup(
-                minWidth = with(LocalDensity.current) { size.width.toDp() },
-                maxHeight = popupMaxHeight,
-                expanded = open,
-                hasSelectedItem = selected != null,
-                onDismissRequest = { open = false }
-            ) {
-                items.fastForEachIndexed { i, s ->
-                    Item(selected = i == selected) {
-                        ComboBoxItem(
-                            selected = i == selected,
-                            onSelectedChanged = {
-                                onSelectionChange(i, s)
-                                open = false
-                            },
-                            text = { content(i, s) },
-                        )
-                    }
-                }
-            }
-        },
+        placeholder = placeholder,
         disabled = disabled,
-        focusedFirst = false,
+        compactItem = compactItem,
         interaction = interaction,
-        field = { colors, interaction ->
-            ComboBoxField(
-                expanded = open,
-                placeholder = placeholder,
-                colors = colors,
-                selected = selected,
-                content = content,
-                disabled = disabled,
-                onClick = { open = true },
-                onFieldHeightChanged = { popupMaxHeight = it },
-                onSizeChanged = { size = it },
-                items = items,
-                interaction = interaction,
-                colorScheme = colorScheme,
-                modifier = Modifier,
-            )
-        }
+        colorScheme = colorScheme,
+        lazyPopup = items.size > EagerPopupItemLimit,
+        key = null,
+        contentType = DefaultComboBoxContentType,
+        content = content
     )
 }
 
@@ -308,32 +282,24 @@ fun <T> ComboBox(
 private fun <T> ComboBoxField(
     expanded: Boolean,
     placeholder: (@Composable () -> Unit)?,
-    colors: ComboBoxColors,
+    placeholderColor: Color,
     colorScheme: VisualStateScheme<ComboBoxColors>,
     selected: Int?,
     content: @Composable (index: Int, item: T) -> Unit,
     disabled: Boolean,
     onClick: () -> Unit,
-    onFieldHeightChanged: (height: Dp) -> Unit,
     onSizeChanged: (size: IntSize) -> Unit,
     items: List<T>,
     interaction: MutableInteractionSource,
     modifier: Modifier,
 ) {
 
-    val density = LocalDensity.current
-    val calculatePopupMaxHeight = rememberFlyoutCalculateMaxHeight(flyoutDefaultPadding)
     DropDownButton(
         interaction = interaction,
         buttonColors = colorScheme.map { ButtonColor(fillColor, contentColor, borderBrush) },
         modifier = modifier
             .defaultMinSize(ComboBoxMinWidth)
-            .onSizeChanged(onSizeChanged)
-            .onGloballyPositioned {
-                onFieldHeightChanged(with(density) {
-                    calculatePopupMaxHeight(it).toDp()
-                })
-            },
+            .onSizeChanged(onSizeChanged),
         onClick = onClick,
         disabled = disabled,
         contentArrangement = Arrangement.SpaceBetween
@@ -347,7 +313,7 @@ private fun <T> ComboBoxField(
             } else {
                 if (placeholder != null) {
                     ProvideTextStyle(
-                        value = FluentTheme.typography.body.merge(colors.placeholderColor),
+                        value = FluentTheme.typography.body.merge(placeholderColor),
                         content = placeholder
                     )
                 }
@@ -374,26 +340,29 @@ private fun ComboBoxLayout(
     header: (@Composable () -> Unit)?,
     disabled: Boolean,
     focusedFirst: Boolean,
+    showPlaceholder: Boolean,
     compactItem: Boolean,
     interaction: MutableInteractionSource?,
     colorScheme: VisualStateScheme<ComboBoxColors>,
     popup: @Composable () -> Unit,
-    field: @Composable ( colors: ComboBoxColors, interactionSource: MutableInteractionSource) -> Unit,
+    field: @Composable (placeholderColor: Color, interactionSource: MutableInteractionSource) -> Unit,
 ) {
 
     val targetInteraction = interaction ?: remember { MutableInteractionSource() }
-    val visualState = targetInteraction.collectVisualState(disabled = disabled, focusedFirst)
-    val colors = colorScheme.schemeFor(visualState)
+    // The Button or TextField already observes the same source for its own colors.
+    val colors = if (header != null || showPlaceholder) {
+        colorScheme.schemeFor(targetInteraction.collectVisualState(disabled, focusedFirst))
+    } else null
     Column(modifier) {
         if (header != null) {
             ProvideTextStyle(
-                value = FluentTheme.typography.body.merge(colors.headerColor),
+                value = FluentTheme.typography.body.merge(checkNotNull(colors).headerColor),
                 content = header,
             )
             Spacer(Modifier.height(8.dp))
         }
         Box {
-            field(colors, targetInteraction)
+            field(colors?.placeholderColor ?: Color.Unspecified, targetInteraction)
             CompositionLocalProvider(
                 LocalCompactMode provides compactItem
             ) {
@@ -595,6 +564,7 @@ internal fun ComboBoxPopup(
     hasSelectedItem: Boolean,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
+    itemSize: Modifier = Modifier.heightIn(max = maxHeight),
     content: @Composable ComboBoxPopupScope.() -> Unit
 ) {
     if (!expanded) return
@@ -634,7 +604,7 @@ internal fun ComboBoxPopup(
         PopupItemColumn(
             modifier = Modifier
                 .widthIn(min = minWidth.coerceAtLeast(0.dp))
-                .heightIn(max = maxHeight)
+                .then(itemSize)
                 .scrollbar(scrollState, Orientation.Vertical)
                 .verticalScroll(scrollState),
             content = { scope.content() }
@@ -797,7 +767,7 @@ private class ComboBoxPopupPositionProvider(
 /**
  * A lazy variant of [ComboBox] for large data sets.
  *
- * Only visible items are composed. The popup width follows the widest currently visible item,
+ * Only visible items are composed. The popup grows to fit the widest item seen while open,
  * while never becoming narrower than the closed control.
  *
  * @param T Type of each item in [items].
@@ -831,12 +801,48 @@ fun <T> LazyComboBox(
     interaction: MutableInteractionSource? = null,
     colorScheme: VisualStateScheme<ComboBoxColors> = ComboBoxDefaults.colors(),
     key: ((index: Int, item: T) -> Any)? = null,
-    contentType: (index: Int, item: T) -> Any? = { _, _ -> null },
+    contentType: (index: Int, item: T) -> Any? = DefaultComboBoxContentType,
+    content: @Composable (index: Int, item: T) -> Unit
+) {
+    ComboBoxImpl(
+        items = items,
+        selected = selected,
+        onSelectionChange = onSelectionChange,
+        modifier = modifier,
+        header = header,
+        placeholder = placeholder,
+        disabled = disabled,
+        compactItem = compactItem,
+        interaction = interaction,
+        colorScheme = colorScheme,
+        lazyPopup = true,
+        key = key,
+        contentType = contentType,
+        content = content
+    )
+}
+
+@OptIn(ExperimentalFluentApi::class)
+@Composable
+private fun <T> ComboBoxImpl(
+    items: List<T>,
+    selected: Int?,
+    onSelectionChange: (index: Int, item: T) -> Unit,
+    modifier: Modifier,
+    header: (@Composable () -> Unit)?,
+    placeholder: (@Composable () -> Unit)?,
+    disabled: Boolean,
+    compactItem: Boolean,
+    interaction: MutableInteractionSource?,
+    colorScheme: VisualStateScheme<ComboBoxColors>,
+    lazyPopup: Boolean,
+    key: ((index: Int, item: T) -> Any)?,
+    contentType: (index: Int, item: T) -> Any?,
     content: @Composable (index: Int, item: T) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
     var controlSize by remember { mutableStateOf(IntSize.Zero) }
-    var popupMaxHeight by remember { mutableStateOf(Dp.Infinity) }
+    val anchor = rememberFlyoutAnchorScope(flyoutDefaultPadding)
     val density = LocalDensity.current
     val selectedIndex = selected?.takeIf(items.indices::contains)
 
@@ -847,39 +853,65 @@ fun <T> LazyComboBox(
         colorScheme = colorScheme,
         disabled = disabled,
         focusedFirst = false,
+        showPlaceholder = selected == null && placeholder != null,
         interaction = interaction,
-        popup = {
-            LazyComboBoxPopup(
-                expanded = expanded,
-                minWidth = with(density) { controlSize.width.toDp() },
-                maxHeight = popupMaxHeight,
-                items = items,
-                selectedIndex = selectedIndex,
-                key = key,
-                contentType = contentType,
-                onItemSelected = { index, item ->
-                    onSelectionChange(index, item)
-                    expanded = false
-                },
-                onDismissRequest = { expanded = false },
-                content = content
-            )
+        popup = popup@{
+            if (!expanded) return@popup
+            val minWidth = with(density) { controlSize.width.toDp() }
+            val itemSize = with(anchor) { Modifier.flyoutSize() }
+            val select: (Int, T) -> Unit = { index, item ->
+                onSelectionChange(index, item)
+                expanded = false
+            }
+            if (lazyPopup) {
+                LazyComboBoxPopup(
+                    expanded = true,
+                    minWidth = minWidth,
+                    maxHeight = Dp.Infinity,
+                    itemSize = itemSize,
+                    items = items,
+                    selectedIndex = selectedIndex,
+                    key = key,
+                    contentType = contentType,
+                    onItemSelected = select,
+                    onDismissRequest = { expanded = false },
+                    content = content
+                )
+            } else {
+                ComboBoxPopup(
+                    expanded = true,
+                    minWidth = minWidth,
+                    maxHeight = Dp.Infinity,
+                    itemSize = itemSize,
+                    hasSelectedItem = selectedIndex != null,
+                    onDismissRequest = { expanded = false }
+                ) {
+                    items.fastForEachIndexed { index, item ->
+                        Item(selected = index == selectedIndex) {
+                            ComboBoxItem(
+                                selected = index == selectedIndex,
+                                onSelectedChanged = { select(index, item) },
+                                text = { content(index, item) }
+                            )
+                        }
+                    }
+                }
+            }
         },
-        field = { colors, interaction ->
+        field = { placeholderColor, interaction ->
             ComboBoxField(
                 expanded = expanded,
                 placeholder = placeholder,
-                colors = colors,
+                placeholderColor = placeholderColor,
                 selected = selected,
                 content = content,
                 disabled = disabled,
                 onClick = { expanded = true },
-                onFieldHeightChanged = { popupMaxHeight = it },
                 onSizeChanged = { controlSize = it },
                 items = items,
                 interaction = interaction,
                 colorScheme = colorScheme,
-                modifier = Modifier,
+                modifier = with(anchor) { Modifier.flyoutAnchor() },
             )
         }
     )
@@ -897,6 +929,7 @@ internal fun <T> LazyComboBoxPopup(
     onItemSelected: (index: Int, item: T) -> Unit,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
+    itemSize: Modifier = Modifier.heightIn(max = maxHeight),
     content: @Composable (index: Int, item: T) -> Unit
 ) {
     if (!expanded) return
@@ -949,7 +982,7 @@ internal fun <T> LazyComboBoxPopup(
             onItemSelected = onItemSelected,
             modifier = Modifier
                 .width(with(density) { popupWidthPx.toDp() })
-                .heightIn(max = maxHeight),
+                .then(itemSize),
             onIntrinsicWidthChanged = { width ->
                 if (width > popupWidthPx) popupWidthPx = width
             },
@@ -957,6 +990,10 @@ internal fun <T> LazyComboBoxPopup(
         )
     }
 }
+
+// LazyColumn may ask for a row's type repeatedly before composing it. With the
+// default type those queries should not fetch a virtual or sequential list item.
+private val DefaultComboBoxContentType: (Int, Any?) -> Any? = { _, _ -> null }
 
 @Composable
 private fun <T> LazyComboBoxItems(
@@ -979,7 +1016,11 @@ private fun <T> LazyComboBoxItems(
         items(
             count = items.size,
             key = key?.let { itemKey -> { index -> itemKey(index, items[index]) } },
-            contentType = { index -> contentType(index, items[index]) }
+            contentType = if (contentType === DefaultComboBoxContentType) {
+                { _ -> null }
+            } else {
+                { index -> contentType(index, items[index]) }
+            }
         ) { index ->
             val item = items[index]
             val itemContent: @Composable () -> Unit = {
@@ -1050,11 +1091,6 @@ private class LazyComboBoxPopupPositionProvider(
         layoutDirection: LayoutDirection,
         popupContentSize: IntSize
     ): IntOffset {
-        val selectedItem = selectedIndex?.let { index ->
-            listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
-        }
-        val selectedCenter = selectedItem?.let { it.offset + it.size / 2 + contentPadding }
-            ?: (popupContentSize.height / 2)
         val popupVerticalRange = comboBoxPopupVerticalRange(
             windowHeight = windowSize.height,
             popupHeight = popupContentSize.height,
@@ -1064,9 +1100,16 @@ private class LazyComboBoxPopupPositionProvider(
         val popupY = if (lockedPopupY != Int.MIN_VALUE) {
             lockedPopupY.coerceIn(popupVerticalRange)
         } else {
+            val selectedItem = selectedIndex?.let { index ->
+                listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+            }
+            val selectedCenter = selectedItem?.let { it.offset + it.size / 2 + contentPadding }
+                ?: (popupContentSize.height / 2)
             val initialPopupY = (anchorCenterY - selectedCenter).coerceIn(popupVerticalRange)
             val desiredSelectedCenter = anchorCenterY - initialPopupY
-            val scrollDelta = selectedCenter - desiredSelectedCenter
+            // A clamped popup without a selection has no row to align. Scrolling
+            // cannot change its midpoint and would keep advancing to the end.
+            val scrollDelta = if (selectedItem == null) 0 else selectedCenter - desiredSelectedCenter
             val canApplyScroll = scrollDelta > 0 && listState.canScrollForward ||
                 scrollDelta < 0 && listState.canScrollBackward
 
@@ -1202,6 +1245,8 @@ private fun EditableComboBoxField(
  * Clicking the text field gives it focus and selects its text without opening the popup. Clicking
  * the drop-down button focuses the field, selects its text, and opens the popup. The first item
  * whose [itemText] exactly equals the current text is shown as selected.
+ * Large lists index progressively up to the first matching block in each popup.
+ * Supply the overload with `itemIndex` to reuse an existing index.
  *
  * @param T Type of each item in [items].
  * @param state State that owns the editable text and selection.
@@ -1240,16 +1285,43 @@ fun <T> EditableComboBox(
     cursorColor: Color = FluentTheme.colors.text.text.primary,
     content: @Composable (index: Int, item: T) -> Unit
 ) {
-    val currentText = state.text.toString()
-    val selectedIndex = items.indices.firstOrNull { index ->
-        itemText(index, items[index]) == currentText
-    }
+    EditableComboBox(
+        state, items, itemText, onSelectionChange, onValueConfirmed, itemIndex = null,
+        modifier, header, placeholder, disabled, compactItem, interaction, colorScheme,
+        bottomLineColor, cursorColor, content
+    )
+}
 
+/**
+ * An editable combo box with an optional precomputed exact-match lookup.
+ *
+ * [itemIndex] should return the first matching index or null. It is only queried while
+ * the popup is mounted. Out-of-range and stale matches are ignored. For a suspending
+ * lookup, use [LazyEditableComboBox].
+ */
+@OptIn(ExperimentalFluentApi::class)
+@Composable
+fun <T> EditableComboBox(
+    state: TextFieldState,
+    items: List<T>,
+    itemText: (index: Int, item: T) -> String,
+    onSelectionChange: (index: Int, item: T) -> Unit,
+    onValueConfirmed: (value: String) -> Unit,
+    itemIndex: ((text: String) -> Int?)?,
+    modifier: Modifier = Modifier,
+    header: (@Composable () -> Unit)? = null,
+    placeholder: (@Composable () -> Unit)? = null,
+    disabled: Boolean = false,
+    compactItem: Boolean = false,
+    interaction: MutableInteractionSource? = null,
+    colorScheme: VisualStateScheme<ComboBoxColors> = ComboBoxDefaults.editableColors(),
+    bottomLineColor: Color = FluentTheme.colors.fillAccent.default,
+    cursorColor: Color = FluentTheme.colors.text.text.primary,
+    content: @Composable (index: Int, item: T) -> Unit
+) {
     EditableComboBoxHost(
         state = state,
-        items = items,
         itemText = itemText,
-        selectedIndex = selectedIndex,
         onSelectionChange = onSelectionChange,
         onValueConfirmed = onValueConfirmed,
         modifier = modifier,
@@ -1261,13 +1333,100 @@ fun <T> EditableComboBox(
         colorScheme = colorScheme,
         bottomLineColor = bottomLineColor,
         cursorColor = cursorColor,
-    ) { popupSelectedIndex, onItemSelected ->
+    ) { onItemSelected ->
+        val text = state.text.toString()
+        val selectedIndex = if (itemIndex != null) {
+            itemIndex(text)?.takeIf { it in items.indices && itemText(it, items[it]) == text }
+        } else {
+            rememberComboBoxMatch(items, itemText, text)
+        }
         EditableComboBoxItems(
             items = items,
-            selectedIndex = popupSelectedIndex,
+            selectedIndex = selectedIndex,
             onItemSelected = onItemSelected,
             content = content
         )
+    }
+}
+
+// SnapshotStateList.toList() keeps the same immutable instance until the next edit.
+// Using the list itself as a remember key compares every element up to that edit.
+private class SnapshotListKey(private val values: List<*>) {
+    override fun equals(other: Any?) = other is SnapshotListKey && values === other.values
+    override fun hashCode() = values.size
+}
+
+@Composable
+private fun <T, R> rememberLabelIndex(
+    items: List<T>,
+    itemText: (Int, T) -> String,
+    count: Int,
+    create: (List<T>) -> R
+): R {
+    // Keep an immutable view across yields, but preserve ordinary list semantics.
+    // A live view such as asReversed() can change size without changing identity.
+    val values = if (items is SnapshotStateList<T>) items.toList() else items
+    val key = if (values === items) items else SnapshotListKey(values)
+    return remember(key, itemText, count) { create(values) }
+}
+
+// Keep the index scoped to a mounted popup. A derived state tracks snapshot list
+// mutations and label dependencies (including locale) independently of the query.
+@Composable
+internal fun <T> rememberComboBoxMatch(
+    items: List<T>,
+    itemText: (Int, T) -> String,
+    text: String?
+): Int? {
+    val count = items.size
+    if (count <= EagerPopupItemLimit) {
+        if (text == null) return null
+        return items.withIndex().firstOrNull { (i, item) -> itemText(i, item) == text }?.index
+    }
+    // Grow by powers of two. An early hit reads at most twice the required
+    // prefix, and a subsequent miss consults only logarithmically many maps.
+    val blocks = rememberLabelIndex(items, itemText, count) { values ->
+        buildList {
+            var start = 0
+            while (start < count) {
+                val from = start
+                val length = minOf(maxOf(from, 1), count - from)
+                add(derivedStateOf { labelBlock(values, itemText, from, length) })
+                start = from + length
+            }
+        }
+    }
+    if (text == null) return null
+    for (block in blocks) {
+        block.value[text]?.let { return it }
+    }
+    return null
+}
+
+private fun <T> labelBlock(
+    items: List<T>,
+    itemText: (Int, T) -> String,
+    start: Int,
+    length: Int
+): Map<String, Int> {
+    // A previous block may be re-evaluated after a live view shrinks but before
+    // the popup has recomposed with the new block boundaries.
+    val available = minOf(length, items.size - start)
+    if (available <= 0) return emptyMap()
+    val iterator = items.listIterator(start)
+    return buildLabelBlock(start, available, itemText) { iterator.next() }
+}
+
+private inline fun <T> buildLabelBlock(
+    start: Int,
+    length: Int,
+    itemText: (Int, T) -> String,
+    next: () -> T
+): Map<String, Int> = buildMap(length) {
+    repeat(length) { offset ->
+        val index = start + offset
+        val label = itemText(index, next())
+        if (label !in this) put(label, index)
     }
 }
 
@@ -1275,10 +1434,10 @@ fun <T> EditableComboBox(
  * A lazy [EditableComboBox] for large data sets.
  *
  * Matching begins after [matchDebounceMillis] without text changes. New input cancels the
- * previous suspending lookup. When [itemIndex] is omitted, the list is searched from the
- * beginning and only the first exact match is selected. A custom lookup must return the first
- * exact matching index as well. If the popup is open when matching completes, the matching item
- * is scrolled into view.
+ * previous suspending lookup. When [itemIndex] is omitted, lookup is deferred to the popup
+ * and cached in batches. A custom lookup must also return the first exact match.
+ * Matches scroll into view while the popup is open. Scrolling manually while waiting
+ * for the opening query preserves the user's position until the next query.
  *
  * @param T Type of each item in [items].
  * @param state State that owns the editable text and selection.
@@ -1326,22 +1485,24 @@ fun <T> LazyEditableComboBox(
     matchDebounceMillis: Long = 1_200L,
     itemIndex: (suspend (text: String) -> Int?)? = null,
     key: ((index: Int, item: T) -> Any)? = null,
-    contentType: (index: Int, item: T) -> Any? = { _, _ -> null },
+    contentType: (index: Int, item: T) -> Any? = DefaultComboBoxContentType,
     content: @Composable (index: Int, item: T) -> Unit
 ) {
-    val selectedIndex = rememberLazyEditableSelectedIndex(
-        state = state,
-        items = items,
-        itemText = itemText,
-        itemIndex = itemIndex,
-        matchDebounceMillis = matchDebounceMillis
-    )
+    require(matchDebounceMillis >= 0) { "matchDebounceMillis must not be negative." }
+    // Explicit lookups may fetch external data. Preserve their existing debounce
+    // and cancellation behavior even when the field is closed.
+    val selectedIndex = if (itemIndex != null) {
+        rememberLazyEditableSelectedIndex(state, items, itemText, itemIndex, matchDebounceMillis)
+    } else null
+    // Let the debounce period elapse while the field is closed, without resolving
+    // a single label. Opening a settled field must not start another 1.2 s delay.
+    val query = if (itemIndex == null && matchDebounceMillis > 0) {
+        rememberDebouncedQuery(state, matchDebounceMillis)
+    } else null
 
     EditableComboBoxHost(
         state = state,
-        items = items,
         itemText = itemText,
-        selectedIndex = selectedIndex,
         onSelectionChange = onSelectionChange,
         onValueConfirmed = onValueConfirmed,
         modifier = modifier,
@@ -1353,10 +1514,15 @@ fun <T> LazyEditableComboBox(
         colorScheme = colorScheme,
         bottomLineColor = bottomLineColor,
         cursorColor = cursorColor,
-    ) { popupSelectedIndex, onItemSelected ->
+    ) { onItemSelected ->
+        val match = if (itemIndex == null) {
+            val text = if (query == null) state.text.toString() else query.value
+            rememberLazyComboBoxMatch(items, itemText, text)
+        } else selectedIndex
         LazyEditableComboBoxItems(
             items = items,
-            selectedIndex = popupSelectedIndex,
+            selectedIndex = match?.takeIf(items.indices::contains),
+            asyncField = if (itemIndex != null || query != null || items.size > LabelBatchSize) state else null,
             key = key,
             contentType = contentType,
             onItemSelected = onItemSelected,
@@ -1366,15 +1532,156 @@ fun <T> LazyEditableComboBox(
 }
 
 @Composable
+private fun rememberDebouncedQuery(state: TextFieldState, debounceMillis: Long): State<String?> {
+    val query = remember(state, debounceMillis) { mutableStateOf<String?>(null) }
+    LaunchedEffect(state, debounceMillis) {
+        snapshotFlow { state.text.toString() }.collectLatest { text ->
+            query.value = null
+            delay(debounceMillis)
+            query.value = text
+        }
+    }
+    return query
+}
+
+private const val LabelBatchSize = 256
+
+// Only initialize batches up to the first hit. This bounds the synchronous work
+// for a lazy field and keeps label callbacks on their original UI dispatcher.
+@Composable
+internal fun <T> rememberLazyComboBoxMatch(
+    items: List<T>,
+    itemText: (Int, T) -> String,
+    text: String?
+): Int? {
+    val count = items.size
+    if (count <= LabelBatchSize) return rememberComboBoxMatch(items, itemText, text)
+    val scope = rememberCoroutineScope()
+    val index = rememberLabelIndex(items, itemText, count) { values ->
+        LazyLabelIndex(values, itemText, count, scope)
+    }
+    DisposableEffect(index) {
+        index.observer.start()
+        onDispose {
+            index.observer.stop()
+            index.observer.clear()
+        }
+    }
+    if (text == null) return null
+    val revision = index.revision ?: return null
+    for (i in 0 until index.size) {
+        val labels = index.cached(i)
+        if (labels == null) {
+            LaunchedEffect(index, text, revision) { index.search(text, i, revision) }
+            return null
+        }
+        labels[text]?.let { return it }
+    }
+    return null
+}
+
+// Allocate states only for the prefix that has actually been searched. Split the first
+// 256 labels at 1 and 32 so common initial selections need only a small prefix.
+private class LazyLabelIndex<T>(
+    private val items: List<T>,
+    private val itemText: (Int, T) -> String,
+    private val count: Int,
+    scope: CoroutineScope
+) {
+    private class Block {
+        var labels: Map<String, Int>? = null
+    }
+
+    private val blocks = mutableListOf<Block>()
+    val size = 3 + (count - 1) / LabelBatchSize
+    var revision by mutableStateOf<Any?>(Any())
+        private set
+
+    // Observing derived label maps in composition would rebuild every stale block
+    // synchronously on e.g. a locale change. Mark only affected blocks as missing
+    // and let the same cancellable search handle both cold and invalidated labels.
+    private val invalidate: (Block) -> Unit = { it.labels = null }
+    val observer = SnapshotStateObserver { notify ->
+        // The apply notification may arrive off the UI dispatcher. Suppress
+        // cached hits until that dispatcher has invalidated the affected maps.
+        revision = null
+        scope.launch {
+            notify()
+            revision = Any()
+        }
+    }
+
+    fun cached(i: Int): Map<String, Int>? = blocks.getOrNull(i)?.labels
+
+    private fun start(i: Int) = when (i) {
+        0 -> 0
+        1 -> 1
+        2 -> EagerPopupItemLimit
+        else -> (i - 2) * LabelBatchSize
+    }
+
+    suspend fun search(text: String, fromBlock: Int, expectedRevision: Any) {
+        // Repeated listIterator(start) seeks on a linked list make a miss quadratic.
+        // Share the cursor only across consecutive misses within this search.
+        var cursor: ListIterator<T>? = null
+        var reusable = items !is RandomAccess
+        for (i in fromBlock until size) {
+            if (revision !== expectedRevision) return
+            if (i == blocks.size) blocks.add(Block())
+            val block = blocks[i]
+            val missing = block.labels == null
+            if (missing) {
+                val from = start(i)
+                val until = if (i == size - 1) count else start(i + 1)
+                observer.observeReads(block, invalidate) {
+                    // Observe live views in every batch, even when reusing a cursor.
+                    if (items.size != count) return@observeReads
+                    val previous = cursor
+                    // A live view may read its backing snapshot only when opening
+                    // the iterator. In that case every block needs its own read.
+                    val iterator = previous ?: if (reusable) {
+                        Snapshot.observe(readObserver = { reusable = false }) { items.listIterator(from) }
+                    } else items.listIterator(from)
+                    if (reusable) cursor = iterator
+                    block.labels = buildLabelBlock(from, until - from, itemText) {
+                        try {
+                            iterator.next()
+                        } catch (e: ConcurrentModificationException) {
+                            // A structural edit between yields can preserve the size.
+                            if (previous == null) throw e
+                            return@observeReads
+                        }
+                    }
+                }
+                if (block.labels == null) {
+                    // Never publish a mix of the old and new contents. A size
+                    // change will create a new index on the next composition.
+                    if (items.size == count && revision === expectedRevision) {
+                        observer.clear()
+                        blocks.clear()
+                        revision = Any()
+                    }
+                    return
+                }
+            } else cursor = null
+            if (text in checkNotNull(block.labels) || i == size - 1) break
+            // Even if the last part of the first 256 labels was cached, an
+            // earlier part may have been rebuilt in this same dispatch.
+            if (i == 2 || (i > 2 && missing)) yield()
+        }
+        // Publish once so a long miss does not recompose the popup after every yield.
+        if (revision === expectedRevision) revision = Any()
+    }
+}
+
+@Composable
 private fun <T> rememberLazyEditableSelectedIndex(
     state: TextFieldState,
     items: List<T>,
     itemText: (index: Int, item: T) -> String,
-    itemIndex: (suspend (text: String) -> Int?)?,
+    itemIndex: suspend (text: String) -> Int?,
     matchDebounceMillis: Long
 ): Int? {
-    require(matchDebounceMillis >= 0) { "matchDebounceMillis must not be negative." }
-
     var selectedIndex by remember(state, items) { mutableStateOf<Int?>(null) }
     val currentItemText by rememberUpdatedState(itemText)
     val currentItemIndex by rememberUpdatedState(itemIndex)
@@ -1384,15 +1691,9 @@ private fun <T> rememberLazyEditableSelectedIndex(
             selectedIndex = null
             if (matchDebounceMillis > 0) delay(matchDebounceMillis)
 
-            val textOf = currentItemText
-            val lookup = currentItemIndex
-            val candidate = if (lookup != null) {
-                lookup(text)
-            } else {
-                items.indices.firstOrNull { index -> textOf(index, items[index]) == text }
-            }
+            val candidate = currentItemIndex(text)
             selectedIndex = candidate?.takeIf { index ->
-                index in items.indices && textOf(index, items[index]) == text
+                index in items.indices && currentItemText(index, items[index]) == text
             }
         }
     }
@@ -1404,9 +1705,7 @@ private fun <T> rememberLazyEditableSelectedIndex(
 @Composable
 private fun <T> EditableComboBoxHost(
     state: TextFieldState,
-    items: List<T>,
     itemText: (index: Int, item: T) -> String,
-    selectedIndex: Int?,
     onSelectionChange: (index: Int, item: T) -> Unit,
     onValueConfirmed: (value: String) -> Unit,
     modifier: Modifier,
@@ -1419,7 +1718,6 @@ private fun <T> EditableComboBoxHost(
     bottomLineColor: Color,
     cursorColor: Color,
     popupContent: @Composable (
-        selectedIndex: Int?,
         onItemSelected: (index: Int, item: T) -> Unit
     ) -> Unit
 ) {
@@ -1433,7 +1731,6 @@ private fun <T> EditableComboBoxHost(
     val popupPositionProvider = remember(density) {
         EditableComboBoxPopupPositionProvider(density)
     }
-    val popupSelectedIndex = selectedIndex?.takeIf(items.indices::contains)
 
     ComboBoxLayout(
         modifier = modifier,
@@ -1442,6 +1739,7 @@ private fun <T> EditableComboBoxHost(
         colorScheme = colorScheme,
         disabled = disabled,
         focusedFirst = true,
+        showPlaceholder = false,
         interaction = interaction,
         popup = {
             EditableComboBoxPopup(
@@ -1450,7 +1748,7 @@ private fun <T> EditableComboBoxHost(
                 modifier = with(flyoutAnchorScope) { Modifier.flyoutSize(matchAnchorWidth = true) },
                 onDismissRequest = { expanded = false },
             ) {
-                popupContent(popupSelectedIndex) { index, item ->
+                popupContent { index, item ->
                     state.setTextAndPlaceCursorAtEnd(itemText(index, item))
                     onSelectionChange(index, item)
                     expanded = false
@@ -1493,6 +1791,17 @@ private fun <T> EditableComboBoxItems(
     onItemSelected: (index: Int, item: T) -> Unit,
     content: @Composable (index: Int, item: T) -> Unit
 ) {
+    if (items.size > EagerPopupItemLimit) {
+        LazyEditableComboBoxItems(
+            items = items,
+            selectedIndex = selectedIndex,
+            key = null,
+            contentType = DefaultComboBoxContentType,
+            onItemSelected = onItemSelected,
+            content = content
+        )
+        return
+    }
     val scrollState = rememberScrollState()
     Column(
         modifier = Modifier
@@ -1514,23 +1823,14 @@ private fun <T> EditableComboBoxItems(
 private fun <T> LazyEditableComboBoxItems(
     items: List<T>,
     selectedIndex: Int?,
+    asyncField: TextFieldState? = null,
     key: ((index: Int, item: T) -> Any)?,
     contentType: (index: Int, item: T) -> Any?,
     onItemSelected: (index: Int, item: T) -> Unit,
     content: @Composable (index: Int, item: T) -> Unit
 ) {
-    val initialIndex = selectedIndex ?: 0
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
-
-    LaunchedEffect(selectedIndex, listState) {
-        val index = selectedIndex ?: return@LaunchedEffect
-        val layoutInfo = listState.layoutInfo
-        val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
-        val isFullyVisible = itemInfo != null &&
-            itemInfo.offset >= layoutInfo.viewportStartOffset &&
-            itemInfo.offset + itemInfo.size <= layoutInfo.viewportEndOffset
-        if (!isFullyVisible) listState.animateScrollToItem(index)
-    }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex ?: 0)
+    PositionEditableSelection(listState, selectedIndex, asyncField)
 
     LazyComboBoxItems(
         items = items,
@@ -1544,20 +1844,55 @@ private fun <T> LazyEditableComboBoxItems(
     )
 }
 
+// A delayed first result should behave like an index known at popup creation.
+// Never pull the viewport back if the user scrolled while waiting for it.
 @Composable
-private fun EditableComboBoxDropDownIcon(
+internal fun PositionEditableSelection(
+    listState: LazyListState,
+    selectedIndex: Int?,
+    asyncField: TextFieldState? = null
+) {
+    var openingQuery by remember(listState, asyncField) {
+        mutableStateOf(if (selectedIndex == null) asyncField?.text?.toString() else null)
+    }
+    LaunchedEffect(selectedIndex, listState, asyncField) {
+        val opening = openingQuery
+        if (selectedIndex == null) {
+            if (opening != null && asyncField != null) {
+                // Editing away and then back is a new request, even if the text matches.
+                snapshotFlow { asyncField.text.toString() }.first { it != opening }
+                openingQuery = null
+            }
+            return@LaunchedEffect
+        }
+        val index = selectedIndex
+        val initial = opening != null && opening == asyncField?.text?.toString()
+        openingQuery = null
+        if (initial && (listState.isScrollInProgress || listState.firstVisibleItemIndex != 0 ||
+                listState.firstVisibleItemScrollOffset != 0)
+        ) return@LaunchedEffect
+
+        val layout = listState.layoutInfo
+        val rows = layout.visibleItemsInfo
+        val row = rows.firstOrNull { it.index == index }
+        if (row != null && row.offset >= layout.viewportStartOffset &&
+            row.offset + row.size <= layout.viewportEndOffset
+        ) return@LaunchedEffect
+
+        val distance = kotlin.math.abs(index - listState.firstVisibleItemIndex)
+        if (initial || distance > rows.size * 2) listState.scrollToItem(index)
+        else listState.animateScrollToItem(index)
+    }
+}
+
+@Composable
+internal fun EditableComboBoxDropDownIcon(
     iconInteraction: MutableInteractionSource,
     enabled: Boolean,
     onClick: () -> Unit
 ) {
-    TextBoxButton(
-        enabled = enabled,
-        onClick = onClick,
-        interactionSource = iconInteraction
-    ) {
-        AnimatedDropDownIcon(
-            interaction = iconInteraction
-        )
+    TextBoxButtonWithInteractions(iconInteraction, enabled, onClick) {
+        AnimatedDropDownIcon(it.isPressed)
     }
 }
 

@@ -12,7 +12,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -52,18 +52,19 @@ fun AutoSuggestionBox(
 ) {
     val flyoutAnchorScope = rememberFlyoutAnchorScope()
     val expandedState = rememberUpdatedState(expanded)
-    val autoSuggestBoxScopeImpl = remember(expandedState, onExpandedChange) {
-        AutoSuggestBoxScopeImpl(
-            onExpandedChange = onExpandedChange,
-            expanded = { expandedState.value },
-            scope = flyoutAnchorScope
-        )
+    val onExpandedChangeState = rememberUpdatedState(onExpandedChange)
+    val focusRequester = remember { FocusRequester() }
+    // Keep a press in progress across callback changes and refresh only the
+    // geometry delegate when the window or density changes.
+    val toggle = remember { { onExpandedChangeState.value(!expandedState.value) } }
+    val scope = remember(flyoutAnchorScope) {
+        AutoSuggestBoxScopeImpl(flyoutAnchorScope, toggle, focusRequester)
     }
     Box(modifier = modifier) {
-        autoSuggestBoxScopeImpl.content()
+        scope.content()
     }
-    SideEffect {
-        if (expanded) autoSuggestBoxScopeImpl.focusRequester.requestFocus()
+    if (expanded) {
+        LaunchedEffect(focusRequester) { focusRequester.requestFocus() }
     }
 }
 
@@ -226,20 +227,19 @@ private val FlyoutPlacement.opensAboveAnchor: Boolean
 
 @ExperimentalFluentApi
 private class AutoSuggestBoxScopeImpl(
-    private val onExpandedChange: (Boolean) -> Unit,
-    private val expanded: () -> Boolean,
-    private val scope: FlyoutAnchorScope
+    private val scope: FlyoutAnchorScope,
+    private val toggle: () -> Unit,
+    private val focusRequester: FocusRequester
 ): FlyoutAnchorScope {
 
-    val focusRequester = FocusRequester()
-
     override fun Modifier.flyoutAnchor(): Modifier = with(scope) {
-        flyoutAnchor().pointerInput(onExpandedChange) {
+        val onTap = toggle
+        flyoutAnchor().pointerInput(onTap) {
             awaitEachGesture {
                 awaitFirstDown(pass = PointerEventPass.Initial)
                 val upEvent = waitForUpOrCancellation(pass = PointerEventPass.Initial)
                 if (upEvent != null) {
-                    onExpandedChange(!expanded())
+                    onTap()
                 }
             }
         }.focusRequester(focusRequester)

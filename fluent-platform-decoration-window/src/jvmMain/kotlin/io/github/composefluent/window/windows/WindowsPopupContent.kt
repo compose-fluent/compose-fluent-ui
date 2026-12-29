@@ -75,6 +75,27 @@ private data class PopupFrame(
     val density: Density, val direction: LayoutDirection
 )
 
+// A scene can request another frame during recomposition or layout even if that work
+// was already painted this frame. Host updates still need presentation (e.g. reveal
+// and anchor movement) even when the Compose content itself did not change.
+internal class PopupDrawRequests {
+    val frames = Channel<Unit>(Channel.CONFLATED)
+    private var hostChanged = true
+
+    fun invalidate() { frames.trySend(Unit) }
+
+    fun updateHost() {
+        hostChanged = true
+        invalidate()
+    }
+
+    fun needsDraw(scene: ComposeScene): Boolean {
+        val force = hostChanged
+        hostChanged = false
+        return force || scene.hasPendingDraw
+    }
+}
+
 /** A transparent Compose scene supplies only foreground pixels to the existing caption surface. */
 @Composable
 internal fun WindowsPopupContent(
@@ -86,14 +107,13 @@ internal fun WindowsPopupContent(
     val direction = LocalLayoutDirection.current
     val currentContent by rememberUpdatedState(content)
     val frame by rememberUpdatedState(PopupFrame(screen, dark, reveal, density, direction))
-    val redraw = remember(id) { Channel<Unit>(Channel.CONFLATED) }
-    SideEffect { redraw.trySend(Unit) }
+    val redraw = remember(id) { PopupDrawRequests() }
+    SideEffect { redraw.updateHost() }
 
     LaunchedEffect(id, parent) {
-        fun invalidate() { redraw.trySend(Unit) }
-        val recomposer = FrameRecomposer(coroutineContext, ::invalidate)
+        val recomposer = FrameRecomposer(coroutineContext, redraw::invalidate)
         val scene = CanvasLayersComposeScene(
-            recomposer, density, direction, invalidateLayout = ::invalidate, invalidateDraw = ::invalidate
+            recomposer, density, direction, invalidateLayout = redraw::invalidate, invalidateDraw = redraw::invalidate
         )
         var raster: PopupRaster? = null
         var rasterSize = IntSize.Zero
@@ -106,8 +126,8 @@ internal fun WindowsPopupContent(
                     Box { currentContent() }
                 }
             }
-            invalidate()
-            for (request in redraw) {
+            redraw.updateHost()
+            for (request in redraw.frames) {
                 withFrameNanos { time ->
                     recomposer.performFrame(time)
                     val (location, isDark, fraction, scale, layout) = frame
@@ -126,12 +146,15 @@ internal fun WindowsPopupContent(
                         }
                         return@withFrameNanos
                     }
-                    if (size != rasterSize || densityChanged || layoutChanged) {
+                    val resize = size != rasterSize || densityChanged || layoutChanged
+                    val recreate = surface == null || isDark != surfaceDark || densityChanged
+                    if (!redraw.needsDraw(scene) && !resize && !recreate) return@withFrameNanos
+                    if (resize) {
                         raster?.close()
                         raster = PopupRaster(size.width, size.height, scale, layout)
                         rasterSize = size
                     }
-                    if (surface == null || isDark != surfaceDark || densityChanged) {
+                    if (recreate) {
                         surface = WindowsPopupSurface(handle, id, isDark, legacyFrame, menu)
                         surfaceDark = isDark
                         NativeWindow.popupOpacity(handle, id, alpha.value)

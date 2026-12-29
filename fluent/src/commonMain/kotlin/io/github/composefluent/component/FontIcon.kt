@@ -16,7 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -75,9 +75,7 @@ internal fun FontIcon(
             fontSize = iconSize,
             color = LocalContentColor.current.copy(LocalContentAlpha.current),
             modifier = Modifier.then(modifier)
-                .height(with(LocalDensity.current) { iconSize.toDp() }),
-            onTextLayout = {
-            }
+                .height(with(LocalDensity.current) { iconSize.toDp() })
         )
     } else {
         fallback()
@@ -410,4 +408,4 @@ internal expect fun ProvideFontIcon(
     content: @Composable () -> Unit
 )
 
-internal val LocalFontIconFontFamily = staticCompositionLocalOf<FontFamily?> { null }
+internal val LocalFontIconFontFamily = compositionLocalOf<FontFamily?> { null }

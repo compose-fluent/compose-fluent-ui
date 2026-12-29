@@ -4,12 +4,13 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,19 +22,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.inset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.animation.FluentDuration
 import io.github.composefluent.animation.FluentEasing
+import io.github.composefluent.background.AnimatedFillLayer
 import io.github.composefluent.background.BackgroundSizing
-import io.github.composefluent.background.Layer
 import io.github.composefluent.scheme.PentaVisualScheme
 import io.github.composefluent.scheme.VisualStateScheme
 import io.github.composefluent.scheme.collectVisualState
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
@@ -72,39 +79,58 @@ fun RadioButton(
     ).clickable(interactionSource, null) {
         onClick?.invoke()
     }) {
-        val fillColor by animateColorAsState(
+        val fillColor = animateColorAsState(
             style.fillColor,
             tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
         )
-        Layer(
+        AnimatedFillLayer(
             modifier = Modifier.size(20.dp),
             shape = CircleShape,
             color = fillColor,
+            contentColor = FluentTheme.colors.text.text.primary,
             border = BorderStroke(
                 1.dp,
                 style.borderColor
             ),
             backgroundSizing = BackgroundSizing.InnerBorderEdge
         ) {
-            Box(contentAlignment = FixedCenterAlignment) {
-                // Bullet, Only displays when selected, or is pressed
-
-                val size by animateDpAsState(
-                    style.dotSize,
-                    tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
-                )
-                // Inner
-                Layer(
-                    modifier = Modifier.size(if (size == 0.dp || !selected) size else size + 2.dp), // TODO: Remove this 2dp if outside border is provided
-                    shape = CircleShape,
-                    color = style.dotColor,
-                    border = if (selected) BorderStroke(
-                        1.dp,
-                        style.dotBorderBrush
-                    ) else null,
-                    backgroundSizing = BackgroundSizing.InnerBorderEdge,
-                    content = {}
-                )
+            val diameter by animateDpAsState(
+                style.dotSize,
+                tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
+            )
+            val density = LocalDensity.current
+            val border = remember(density) { Stroke(ceil(with(density) { 1.dp.toPx() })) }
+            Canvas(Modifier.fillMaxSize()) {
+                val dot = diameter
+                if (dot <= 0.dp) return@Canvas
+                val pixels = (if (selected) dot + 2.dp else dot).roundToPx().toFloat()
+                val width = minOf(pixels, size.width)
+                val height = minOf(pixels, size.height)
+                // Match the previous pixel alignment. The brush uses the bullet's bounds.
+                val left = ((size.width - width) / 2).toInt().toFloat()
+                val top = ((size.height - height) / 2).roundToInt().toFloat()
+                inset(left, top, size.width - width - left, size.height - height - top) {
+                    val radius = size.minDimension / 2
+                    val stroke = if (selected) border.width else 0f
+                    if (radius > stroke) {
+                        drawRoundRect(
+                            style.dotColor, Offset(stroke, stroke),
+                            Size(width - 2 * stroke, height - 2 * stroke),
+                            CornerRadius(radius - stroke)
+                        )
+                    }
+                    if (selected && radius > 0f) {
+                        if (radius <= stroke) {
+                            drawRoundRect(style.dotBorderBrush, cornerRadius = CornerRadius(radius))
+                        } else {
+                            drawRoundRect(
+                                style.dotBorderBrush, Offset(stroke / 2, stroke / 2),
+                                Size(width - stroke, height - stroke),
+                                CornerRadius(radius - stroke / 2), style = border
+                            )
+                        }
+                    }
+                }
             }
         }
         label?.let {
@@ -246,10 +272,4 @@ object RadioButtonDefaults {
         pressed = pressed,
         disabled = disabled
     )
-}
-
-private val FixedCenterAlignment = Alignment { size, space, _ ->
-    val centerX = (space.width - size.width).toFloat() / 2f
-    val centerY = (space.height - size.height).toFloat() / 2f
-    IntOffset(x = centerX.toInt(), y = centerY.roundToInt())
 }

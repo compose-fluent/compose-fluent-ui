@@ -16,6 +16,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -25,6 +26,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,23 +36,35 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.layout.IntervalList
 import androidx.compose.foundation.lazy.layout.LazyLayoutIntervalContent
 import androidx.compose.foundation.lazy.layout.MutableIntervalList
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,7 +96,6 @@ import io.github.composefluent.background.shadowOutsets
 import io.github.composefluent.background.Layer
 import io.github.composefluent.background.MaterialContainer
 import io.github.composefluent.background.MaterialDefaults
-import io.github.composefluent.layout.overflow.OverflowRowScope
 import io.github.composefluent.scheme.PentaVisualScheme
 import io.github.composefluent.scheme.collectVisualState
 import kotlin.math.roundToInt
@@ -156,6 +169,15 @@ class NavigationState(
 ) {
     var expanded by mutableStateOf(initialExpanded)
     val indicatorState = IndicatorState(initialOffset)
+
+    /**
+     * The main menu's list while a side pane is mounted. This excludes the fixed footer.
+     * Offscreen rows may have no focus target. For programmatic focus, first call
+     * `menuListState?.scrollToItem(index)` and request focus after the row is placed.
+     */
+    @ExperimentalFluentApi
+    var menuListState: LazyListState? by mutableStateOf(null)
+        internal set
 }
 
 /**
@@ -209,7 +231,7 @@ fun NavigationView(
     border: BorderStroke? = BorderStroke(1.dp, FluentTheme.colors.stroke.card.default),
     pane: @Composable () -> Unit
 ) {
-    val footerItemIntervals = rememberNavigationMenuInterval(footerItems)
+    val footerItemIntervals = rememberNavigationMenuContent(footerItems).intervals
     when (displayMode) {
         NavigationDisplayMode.Top -> {
             TopLayout(
@@ -298,9 +320,19 @@ private fun TopLayout(
     Column(
         content = {
             val expandedState = remember { mutableStateOf(false) }
-            TopNav(
+            val menu = rememberNavigationMenuContent(menuItems)
+            val top = remember { ValueNavigationMenuItemScope(NavigationDisplayMode.Top, isFooter = false) }
+            val overflow = remember {
+                ValueNavigationMenuItemScope(NavigationDisplayMode.Left, isFooter = false) {
+                    expandedState.value = false
+                }
+            }
+            TopNavLayout(
                 expanded = expandedState.value,
                 onExpandedChanged = { expandedState.value = it },
+                overflowMenu = if (menu.hasGroups) {
+                    { first -> TopMenuRows(menuItems, overflow, first) }
+                } else null,
                 autoSuggestBox = autoSuggestBox,
                 indicatorState = state.indicatorState,
                 footer = if (footerItemIntervals.size > 0) {
@@ -316,10 +348,10 @@ private fun TopLayout(
                     null
                 }
             ) {
-                TopNavigationMenuScope(
-                    overflowRowScope = this,
-                    onFlyoutDismissRequest = { expandedState.value = false }
-                ).menuItems()
+                items(menu.itemCount, key = menu::getKey, contentType = menu::getContentType) { index ->
+                    val scope = if (isOverflow) overflow else top
+                    menu.withInterval(index) { local, row -> row.item(scope, local) }
+                }
             }
             Layer(
                 modifier = Modifier.weight(1f).padding(contentPadding),
@@ -331,6 +363,326 @@ private fun TopLayout(
         },
         modifier = modifier
     )
+}
+
+@Composable
+private fun NavigationSidePane(
+    state: NavigationState,
+    displayMode: NavigationDisplayMode,
+    menuItems: NavigationMenuScope.() -> Unit,
+    footerItemIntervals: IntervalList<NavigationViewMenuInterval>,
+    autoSuggestBox: @Composable (NavigationAutoSuggestBoxScope.() -> Unit)?,
+    modifier: Modifier = Modifier,
+    header: @Composable () -> Unit
+) {
+    val menuScope = remember(displayMode, state) {
+        // Preserve the existing item scope of the two overlay modes.
+        val overlay = displayMode != NavigationDisplayMode.Left
+        ValueNavigationMenuItemScope(displayMode, isFooter = overlay) {
+            if (overlay) state.expanded = false
+        }
+    }
+    SideNavLayout(
+        modifier = modifier,
+        expanded = displayMode == NavigationDisplayMode.LeftCollapsed || state.expanded,
+        onExpandStateChange = { state.expanded = it },
+        header = header,
+        autoSuggestionBox = autoSuggestBox,
+        indicatorState = state.indicatorState,
+        footer = if (footerItemIntervals.size > 0) {
+            {
+                val footerScope = remember(menuScope) { menuScope.copy(isFooter = true) }
+                footerItemIntervals.forEachItem { item(footerScope, it) }
+            }
+        } else null
+    ) { menuModifier ->
+        val listState = rememberLazyListState()
+        val expanded = LocalNavigationExpand.current
+        DisposableEffect(state, listState) {
+            state.menuListState = listState
+            onDispose {
+                if (state.menuListState === listState) state.menuListState = null
+            }
+        }
+        val registry = LocalSaveableStateRegistry.current
+        val keys = remember(registry) { SideMenuKeys(registry) }
+        LazyColumn(
+            modifier = menuModifier.scrollbar(listState, orientation = Orientation.Vertical),
+            state = listState,
+            contentPadding = PaddingValues(bottom = 8.dp)
+        ) {
+            val root = SideNavigationMenuScope(this, menuScope, keys, expanded)
+            root.menuItems()
+            keys.resize(root.totalRows)
+        }
+    }
+}
+
+// Some platforms require saveable keys for lazy list slots. Preserve equality across reorders
+// without serializing a caller's arbitrary object, or confusing it with another of the same hash.
+internal class SideMenuKeys(private val registry: SaveableStateRegistry?) {
+    private val tokens = linkedMapOf<Any, String>()
+    private var nextId = 0L
+    private var capacity = 0L
+
+    // Allow one full replacement/reorder without holding every past dataset. Key factories run
+    // lazily, so trimming must work even when the count stays fixed and only the data changes.
+    fun resize(rows: Int) {
+        capacity = 2L * rows
+        trim()
+    }
+
+    private fun trim() {
+        while (tokens.size > capacity) tokens.remove(tokens.keys.first())
+    }
+
+    fun resolve(key: Any): Any {
+        if (registry == null || registry.canBeSaved(key)) return key
+        val token = tokens.remove(key) ?: "composefluent:side-menu:${hashCode()}:${nextId++}"
+        tokens[key] = token
+        trim()
+        return token
+    }
+}
+
+// Forward each interval directly, so item indices are local to the caller's items() block.
+private class SideNavigationMenuScope(
+    private val list: LazyListScope,
+    private val scope: NavigationMenuItemScope,
+    private val keys: SideMenuKeys,
+    val expanded: Boolean,
+    private val level: Int = 0,
+    private val parent: String? = null,
+    private val popupRow: Modifier? = null
+) : NavigationMenuScope {
+    var totalRows = 0
+        private set
+    private var localIndex = 0
+
+    fun addChildren(group: String, content: NavigationMenuScope.() -> Unit) {
+        val children = SideNavigationMenuScope(list, scope, keys, expanded, level + 1, group, popupRow)
+        children.content()
+        totalRows += children.totalRows
+    }
+
+    override fun item(
+        key: Any?,
+        contentType: Any?,
+        content: @Composable NavigationMenuItemScope.() -> Unit
+    ) {
+        items(1, key?.let { { _: Int -> it } }, { contentType }) { content() }
+    }
+
+    override fun items(
+        count: Int,
+        key: ((index: Int) -> Any)?,
+        contentType: (index: Int) -> Any?,
+        itemContent: @Composable NavigationMenuItemScope.(index: Int) -> Unit
+    ) {
+        val first = localIndex
+        localIndex += count
+        totalRows += count
+        val lazyKey: ((Int) -> Any)? = when {
+            key != null -> { index -> keys.resolve(key(index)) }
+            parent != null -> { index -> "composefluent:child:$parent:${first + index}" }
+            else -> null
+        }
+        list.items(count, key = lazyKey, contentType = contentType) { index ->
+            if (level == 0 && popupRow == null) scope.itemContent(index)
+            else NestedMenuRow(level, popupRow ?: Modifier) { scope.itemContent(index) }
+        }
+    }
+}
+
+@Composable
+private fun LazyItemScope.NestedMenuRow(level: Int, modifier: Modifier, content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalNavigationLevel provides level) {
+        Column(
+            modifier = modifier.animateItem(
+                fadeInSpec = tween(FluentDuration.ShortDuration, easing = FluentEasing.FastInvokeEasing),
+                placementSpec = tween(FluentDuration.ShortDuration, easing = FluentEasing.FastInvokeEasing),
+                fadeOutSpec = tween(FluentDuration.ShortDuration, easing = FluentEasing.FastInvokeEasing)
+            )
+        ) { content() }
+    }
+}
+
+internal class SideMenuGroup(
+    val owner: NavigationMenuItemScope,
+    val children: NavigationMenuScope.() -> Unit
+)
+
+internal val LocalSideMenuGroup = compositionLocalOf<SideMenuGroup?> { null }
+
+// Only a directly forwarded child slot can be split into lazy rows. A custom header
+// may wrap this slot with extra content, or pass a different composable altogether.
+internal class TopMenuGroup(
+    val slot: @Composable MenuFlyoutContainerScope.() -> Unit,
+    private val owner: NavigationMenuItemScope,
+    private val children: NavigationMenuScope.() -> Unit
+) {
+    @Composable
+    fun Content(container: MenuFlyoutContainerScope) {
+        val nested = remember(owner, container) {
+            ValueNavigationMenuItemScope(NavigationDisplayMode.Left, isFooter = false) {
+                container.isFlyoutVisible = false
+                owner.flyoutDismissRequest()
+            }
+        }
+        TopMenuRows(children, nested)
+    }
+}
+
+@Composable
+private fun TopMenuRows(
+    content: NavigationMenuScope.() -> Unit,
+    scope: NavigationMenuItemScope,
+    first: Int = 0
+) {
+    // Only flatten slots that the header forwards directly. Keep this decision when
+    // the header scrolls out of view. The More menu starts after the visible prefix.
+    val direct = remember { mutableStateMapOf<String, Boolean>() }
+    val rows = rememberNavigationMenuContent(content, direct, first)
+    val count = (rows.itemCount - first).coerceAtLeast(0)
+    if (count <= EagerPopupItemLimit) {
+        ScrollableMenuFlyoutColumn {
+            repeat(count) { index ->
+                rows.withInterval(first + index) { local, row -> row.item(scope, local) }
+            }
+        }
+    } else {
+        val registry = LocalSaveableStateRegistry.current
+        val keys = remember(registry) { SideMenuKeys(registry) }
+        keys.resize(count)
+        LazyPopupItems(
+            count = count,
+            key = { keys.resolve(rows.getKey(first + it)) },
+            contentType = { rows.getContentType(first + it) }
+        ) { index ->
+            rows.withInterval(first + index) { local, row -> row.item(scope, local) }
+        }
+    }
+}
+
+internal val LocalTopMenuGroup = compositionLocalOf<TopMenuGroup?> { null }
+
+private class PopupHeaderScope(
+    owner: NavigationMenuItemScope,
+    val slot: @Composable MenuFlyoutContainerScope.() -> Unit,
+    val directSlot: @Composable MenuFlyoutContainerScope.() -> Unit
+) : NavigationMenuItemScope by owner
+
+@Composable
+private fun MenuFlyoutContainerScope.PopupGroupItems(
+    owner: NavigationMenuItemScope,
+    children: NavigationMenuScope.() -> Unit,
+    split: MutableState<Boolean>? = null
+) {
+    val rows = rememberNavigationMenuContent(children)
+    if (split != null && (rows.itemCount > EagerPopupItemLimit || rows.hasGroups)) {
+        DisposableEffect(split) {
+            split.value = true
+            onDispose { split.value = false }
+        }
+    } else {
+        val nested = ValueNavigationMenuItemScope(NavigationDisplayMode.Left, isFooter = false) {
+            isFlyoutVisible = false
+            owner.flyoutDismissRequest()
+        }
+        rows.intervals.forEachItem { item(nested, it) }
+    }
+}
+
+@Composable
+internal fun SideMenuGroup.CompactFlyout(visible: Boolean, dismiss: () -> Unit) {
+    MenuFlyoutSurface(
+        visible = visible,
+        onDismissRequest = dismiss,
+        modifier = Modifier,
+        shape = FluentTheme.shapes.overlay,
+        positionProvider = rememberFlyoutPositionProvider(FlyoutPlacement.End),
+        isSubmenu = false,
+        onKeyEvent = null,
+        onPreviewKeyEvent = null
+    ) {
+        val scope = remember(owner, dismiss) {
+            ValueNavigationMenuItemScope(NavigationDisplayMode.Left, isFooter = false) {
+                dismiss()
+                owner.flyoutDismissRequest()
+            }
+        }
+        val listState = rememberLazyListState()
+        val registry = LocalSaveableStateRegistry.current
+        val keys = remember(registry) { SideMenuKeys(registry) }
+        val density = LocalDensity.current
+        var widest by remember(density) { mutableStateOf(0.dp) }
+        val row = Modifier.widthIn(min = widest).width(IntrinsicSize.Max).onSizeChanged {
+            val width = with(density) { it.width.toDp() }
+            if (width > widest) widest = width
+        }
+        LazyColumn(state = listState, modifier = Modifier.scrollbar(listState)) {
+            val root = SideNavigationMenuScope(this, scope, keys, expanded = true, popupRow = row)
+            children.invoke(root)
+            keys.resize(root.totalRows)
+        }
+    }
+}
+
+/**
+ * Registers an expandable group in a [NavigationView]. Pass the child slot supplied to [header]
+ * to [MenuItem] as `items`, and use the same [expanded] value for its `expandItems`.
+ * Hoist expansion above the menu, for example with `rememberSaveable`.
+ *
+ * In an expanded side pane, child [NavigationMenuScope.item] and [NavigationMenuScope.items]
+ * intervals join the same lazy list as their header. Each child is a separate scroll index.
+ * Explicit keys (including group names) must be unique across the tree. A child with no key
+ * uses its position within its group. Compact side panes use a separate lazy flyout.
+ * Large top navigation groups load rows on demand when [header] passes the supplied
+ * slot directly to [MenuItem]. Large nested groups share the same scrollable popup.
+ * Wrapped slots and footer content retain their usual layout.
+ * Existing arbitrary composable `items` slots remain a single layout and are not split.
+ */
+@ExperimentalFluentApi
+fun NavigationMenuScope.menuGroup(
+    key: String,
+    expanded: Boolean,
+    header: @Composable NavigationMenuItemScope.(@Composable MenuFlyoutContainerScope.() -> Unit) -> Unit,
+    contentType: Any? = null,
+    children: NavigationMenuScope.() -> Unit
+) {
+    val side = this as? SideNavigationMenuScope
+    if (side != null) {
+        item(key, contentType) {
+            val group = remember(this, children) { SideMenuGroup(this, children) }
+            CompositionLocalProvider(LocalSideMenuGroup provides group) { header {} }
+        }
+        if (side.expanded && expanded) side.addChildren(key, children)
+    } else {
+        val popup = this as? NavigationMenuScopeImpl
+        if (popup != null) popup.hasGroups = true
+        val direct = popup?.directGroups
+        item(key, contentType) {
+            val owner = this
+            val slot: @Composable MenuFlyoutContainerScope.() -> Unit = {
+                PopupGroupItems(owner, children)
+            }
+            if (displayMode == NavigationDisplayMode.Top && !isFooter) {
+                val group = remember(slot, owner, children) { TopMenuGroup(slot, owner, children) }
+                CompositionLocalProvider(LocalTopMenuGroup provides group) { header(slot) }
+            } else if (direct != null) {
+                val split = remember(key) { mutableStateOf(false) }
+                header(PopupHeaderScope(owner, slot) { PopupGroupItems(owner, children, split) }, slot)
+                // A header that replaces its MenuItem must drop the old children. A header
+                // that just scrolls out of view leaves composition and stops observing split.
+                if (split.value != (direct[key] == true)) SideEffect {
+                    if (split.value) direct[key] = true else direct.remove(key)
+                }
+            } else {
+                header(slot)
+            }
+        }
+        if (popup != null && expanded && direct?.get(key) == true) popup.addChildren(key, children)
+    }
 }
 
 @Composable
@@ -349,38 +701,20 @@ private fun LeftLayout(
     border: BorderStroke?,
     pane: @Composable () -> Unit
 ) {
-    val menuItemIntervals = rememberNavigationMenuInterval(menuItems)
     Row(modifier = modifier) {
-        SideNav(
-            autoSuggestionBox = autoSuggestBox,
-            header = {
-                SideNavHeaderArea(
-                    title = title,
-                    backButton = backButton,
-                    expandButton = expandedButton
-                )
-            },
-            expanded = state.expanded,
-            onExpandStateChange = { state.expanded = it },
-            indicatorState = state.indicatorState,
-            footer = if (footerItemIntervals.size > 0) {
-                {
-                    val scope = ValueNavigationMenuItemScope(
-                        displayMode = displayMode,
-                        isFooter = true
-                    )
-                    footerItemIntervals.forEachItem { item(scope, it) }
-                }
-            } else {
-                null
-            },
+        NavigationSidePane(
+            state = state,
+            displayMode = displayMode,
+            menuItems = menuItems,
+            footerItemIntervals = footerItemIntervals,
+            autoSuggestBox = autoSuggestBox,
             modifier = Modifier.fillMaxHeight()
         ) {
-            val scope = ValueNavigationMenuItemScope(
-                displayMode = displayMode,
-                isFooter = false
+            SideNavHeaderArea(
+                title = title,
+                backButton = backButton,
+                expandButton = expandedButton
             )
-            menuItemIntervals.forEachItem { item(scope, it) }
         }
         Box(
             content = {
@@ -495,58 +829,36 @@ private fun LeftCollapsedLayout(
                         material = MaterialDefaults.acrylicDefault(),
                         contentPadding = PaddingValues()
                     ) {
-                        SideNav(
-                            expanded = true,
-                            autoSuggestionBox = autoSuggestBox,
-                            onExpandStateChange = { state.expanded = it },
-                            header = {
-                                SideNavHeaderArea(
-                                    title = {},
-                                    backButton = {
-                                        Spacer(
-                                            modifier = Modifier.size(
-                                                size = with(LocalDensity.current) {
-                                                    backButtonSize.toSize().toDpSize()
-                                                }
-                                            )
+                        NavigationSidePane(
+                            state = state,
+                            displayMode = displayMode,
+                            menuItems = menuItems,
+                            footerItemIntervals = footerItemIntervals,
+                            autoSuggestBox = autoSuggestBox
+                        ) {
+                            SideNavHeaderArea(
+                                title = {},
+                                backButton = {
+                                    Spacer(
+                                        modifier = Modifier.size(
+                                            size = with(LocalDensity.current) {
+                                                backButtonSize.toSize().toDpSize()
+                                            }
                                         )
-                                    },
-                                    expandButton = {
-                                        Spacer(
-                                            modifier = Modifier.size(
-                                                size = with(LocalDensity.current) {
-                                                    expandedButtonSize.toSize().toDpSize()
-                                                }
-                                            )
+                                    )
+                                },
+                                expandButton = {
+                                    Spacer(
+                                        modifier = Modifier.size(
+                                            size = with(LocalDensity.current) {
+                                                expandedButtonSize.toSize().toDpSize()
+                                            }
                                         )
-                                    },
-                                    displayMode = NavigationDisplayMode.LeftCollapsed
-                                )
-                            },
-                            indicatorState = state.indicatorState,
-                            footer = if (footerItemIntervals.size > 0) {
-                                {
-                                    val scope = ValueNavigationMenuItemScope(
-                                        displayMode = displayMode,
-                                        isFooter = true,
-                                        onFlyoutDismissRequest = { state.expanded = false }
                                     )
-                                    footerItemIntervals.forEachItem { item(scope, it) }
-                                }
-                            } else {
-                                null
-                            },
-                            content = {
-                                val menuItemIntervals = rememberNavigationMenuInterval(menuItems)
-                                val scope =
-                                    ValueNavigationMenuItemScope(
-                                        displayMode = displayMode,
-                                        isFooter = true,
-                                        onFlyoutDismissRequest = { state.expanded = false }
-                                    )
-                                menuItemIntervals.forEachItem { item(scope, it) }
-                            }
-                        )
+                                },
+                                displayMode = NavigationDisplayMode.LeftCollapsed
+                            )
+                        }
                     }
                 }
             }
@@ -663,40 +975,19 @@ private fun LeftCompactLayout(
                 },
                 contentPadding = PaddingValues()
             ) {
-                SideNav(
-                    expanded = state.expanded,
-                    autoSuggestionBox = autoSuggestBox,
-                    header = {
-                        SideNavHeaderArea(
-                            title = title,
-                            backButton = backButton,
-                            expandButton = expandedButton
-                        )
-                    },
-                    onExpandStateChange = { state.expanded = it },
-                    indicatorState = state.indicatorState,
-                    footer = if (footerItemIntervals.size > 0) {
-                        {
-                            val scope = ValueNavigationMenuItemScope(
-                                displayMode = displayMode,
-                                isFooter = true,
-                                onFlyoutDismissRequest = { state.expanded = false }
-                            )
-                            footerItemIntervals.forEachItem { item(scope, it) }
-                        }
-                    } else {
-                        null
-                    },
-                    content = {
-                        val menuItemIntervals = rememberNavigationMenuInterval(menuItems)
-                        val scope = ValueNavigationMenuItemScope(
-                            displayMode = displayMode,
-                            isFooter = true,
-                            onFlyoutDismissRequest = { state.expanded = false }
-                        )
-                        menuItemIntervals.forEachItem { item(scope, it) }
-                    }
-                )
+                NavigationSidePane(
+                    state = state,
+                    displayMode = displayMode,
+                    menuItems = menuItems,
+                    footerItemIntervals = footerItemIntervals,
+                    autoSuggestBox = autoSuggestBox
+                ) {
+                    SideNavHeaderArea(
+                        title = title,
+                        backButton = backButton,
+                        expandButton = expandedButton
+                    )
+                }
             }
         }
     }
@@ -726,6 +1017,12 @@ interface NavigationMenuItemScope {
  * This interface provides methods to add individual items or multiple items to a
  * navigation menu. It's used within the [NavigationView] composable to define the
  * structure and content of the navigation menu items.
+ *
+ * In left-side modes, the main menu composes items lazily. Use stable, unique keys
+ * for reorderable items. Hoist state or use `rememberSaveable` for values such as
+ * expansion that should survive scrolling an item out of view.
+ * Prefer platform-saveable keys (for example strings on Android). Other keys use
+ * temporary identifiers that preserve identity only for the lifetime of this pane.
  */
 interface NavigationMenuScope {
 
@@ -890,7 +1187,7 @@ fun NavigationMenuItemScope.MenuItem(
 
     if (displayMode == NavigationDisplayMode.Top) {
         var flyoutVisible by remember { mutableStateOf(false) }
-        TooltipBox(
+        NavigationTooltipBox(
             tooltip = text,
             enabled = isFooter
         ) {
@@ -898,7 +1195,7 @@ fun NavigationMenuItemScope.MenuItem(
                 selected = selected,
                 onClick = {
                     onClick(!selected)
-                    flyoutVisible = !flyoutVisible
+                    if (items != null) flyoutVisible = !flyoutVisible
                 },
                 text = if (isFooter) null else text,
                 icon = icon,
@@ -916,12 +1213,13 @@ fun NavigationMenuItemScope.MenuItem(
     } else {
         val isExpanded = LocalNavigationExpand.current
         var flyoutVisible by remember(isExpanded) { mutableStateOf(false) }
+        val popup = this as? PopupHeaderScope
 
         SideNavItem(
             selected = selected,
             onSelectedChanged = {
                 onClick(!selected)
-                if (!isExpanded) {
+                if (!isExpanded && items != null) {
                     flyoutVisible = !flyoutVisible
                 }
             },
@@ -932,7 +1230,7 @@ fun NavigationMenuItemScope.MenuItem(
             icon = icon,
             expandItems = expandItems,
             onExpandItemsChanged = onExpandItemsChanged,
-            items = items,
+            items = if (popup != null && isExpanded && items === popup.slot) popup.directSlot else items,
             enabled = enabled,
             interactionSource = interactionSource,
             colors = colors,
@@ -1344,7 +1642,7 @@ object NavigationDefaults {
         expanded: Boolean = LocalNavigationExpand.current,
         icon: @Composable (() -> Unit) = { FontIconDefaults.NavigationIcon(interaction) },
     ) {
-        TooltipBox(
+        NavigationTooltipBox(
             tooltip = {
                 Text(
                     text = if (expanded) "Close Navigation" else "Open Navigation"
@@ -1428,7 +1726,7 @@ object NavigationDefaults {
         interaction: MutableInteractionSource = remember { MutableInteractionSource() },
         icon: @Composable (() -> Unit) = { FontIconDefaults.BackIcon(interaction, size = FontIconSize.Small) },
     ) {
-        TooltipBox(
+        NavigationTooltipBox(
             tooltip = {
                 Text(text = "Back")
             },
@@ -1531,19 +1829,9 @@ interface NavigationAutoSuggestBoxScope {
     fun Modifier.focusHandle(): Modifier
 }
 
-@Composable
 internal fun Modifier.indicatorRect(indicatorState: IndicatorState?, selected: Boolean): Modifier {
-    var currentPosition by remember {
-        mutableStateOf(Offset.Zero)
-    }
-    LaunchedEffect(selected, currentPosition, indicatorState) {
-        if (selected) {
-            indicatorState?.updateSelectedItem(currentPosition)
-        }
-    }
-    return then(
-        Modifier.onGloballyPositioned { currentPosition = it.positionInRoot() }
-    )
+    if (!selected || indicatorState == null) return this
+    return onGloballyPositioned { indicatorState.updateSelectedItem(it.positionInRoot()) }
 }
 
 @Composable
@@ -1574,11 +1862,6 @@ internal fun Modifier.indicatorOffsetAnimation(
             constraints.maxHeight.toFloat()
         } else {
             constraints.maxWidth.toFloat()
-        }
-        val goBackward = if (isVertical) {
-            selectedPosition.currentState.y > selectedPosition.targetState.y
-        } else {
-            selectedPosition.currentState.x > selectedPosition.targetState.x
         }
         val contentPadding = ((containerSize - stickSize) / 2).coerceAtLeast(0f)
         val extendSize = containerSize - contentPadding
@@ -1637,6 +1920,13 @@ internal fun Modifier.indicatorOffsetAnimation(
             width = if (isVertical) placeable.width else constraints.maxWidth,
             height = if (isVertical) constraints.maxHeight else placeable.height
         ) {
+            // Scrolling moves the selected item. Idle indicators need neither its position
+            // nor a new measurement, and direction only affects placement during a move.
+            val goBackward = when {
+                sizeInt == 0 || currentFraction == 1f -> false
+                isVertical -> selectedPosition.currentState.y > selectedPosition.targetState.y
+                else -> selectedPosition.currentState.x > selectedPosition.targetState.x
+            }
             val offset = when {
                 goBackward && !indicatorState.targetState && currentFraction <= 0.25f -> extendSize - sizeInt
                 goBackward && !indicatorState.targetState -> 0f
@@ -1694,63 +1984,6 @@ fun NavigationItemSeparator(
     )
 }
 
-@Immutable
-private class TopNavigationMenuScope(
-    private val overflowRowScope: OverflowRowScope,
-    onFlyoutDismissRequest: () -> Unit = {}
-) : NavigationMenuScope {
-
-    private val overflowItemScope =
-        ValueNavigationMenuItemScope(
-            displayMode = NavigationDisplayMode.Left,
-            isFooter = false,
-            onFlyoutDismissRequest = onFlyoutDismissRequest
-        )
-
-    private val normalItemScope = ValueNavigationMenuItemScope(
-        displayMode = NavigationDisplayMode.Top,
-        isFooter = false
-    )
-
-    override fun item(
-        key: Any?,
-        contentType: Any?,
-        content: @Composable NavigationMenuItemScope.() -> Unit
-    ) {
-        overflowRowScope.item(
-            key = key,
-            contentType = contentType,
-            content = {
-                if (isOverflow) {
-                    content(overflowItemScope)
-                } else {
-                    content(normalItemScope)
-                }
-            }
-        )
-    }
-
-    override fun items(
-        count: Int,
-        key: ((index: Int) -> Any)?,
-        contentType: (index: Int) -> Any?,
-        itemContent: @Composable NavigationMenuItemScope.(index: Int) -> Unit
-    ) {
-        overflowRowScope.items(
-            count = count,
-            key = key,
-            contentType = contentType,
-            itemContent = { index ->
-                if (isOverflow) {
-                    itemContent(overflowItemScope, index)
-                } else {
-                    itemContent(normalItemScope, index)
-                }
-            }
-        )
-    }
-}
-
 private data class ValueNavigationMenuItemScope(
     override val displayMode: NavigationDisplayMode,
     override val isFooter: Boolean,
@@ -1769,25 +2002,39 @@ private inline fun <T> IntervalList<T>.forEachItem(action: T.(index: Int) -> Uni
 }
 
 @Composable
-private fun rememberNavigationMenuInterval(
-    content: NavigationMenuScope.() -> Unit
-): IntervalList<NavigationViewMenuInterval> {
+private fun rememberNavigationMenuContent(
+    content: NavigationMenuScope.() -> Unit,
+    directGroups: MutableMap<String, Boolean>? = null,
+    first: Int = 0
+): NavigationMenuScopeImpl {
     val contentState = rememberUpdatedState(content)
-    return remember {
+    return remember(directGroups, first) {
         derivedStateOf(referentialEqualityPolicy()) {
-            NavigationMenuScopeImpl(contentState.value).intervals
+            NavigationMenuScopeImpl(contentState.value, directGroups, firstPopupIndex = first)
         }
     }.value
 }
 
 private class NavigationMenuScopeImpl(
-    content: NavigationMenuScope.() -> Unit
+    content: NavigationMenuScope.() -> Unit,
+    val directGroups: MutableMap<String, Boolean>?,
+    private val parent: String? = null,
+    private val level: Int = 0,
+    override val intervals: MutableIntervalList<NavigationViewMenuInterval> = MutableIntervalList(),
+    private val firstPopupIndex: Int = 0
 ) : NavigationMenuScope, LazyLayoutIntervalContent<NavigationViewMenuInterval>() {
 
-    override val intervals = MutableIntervalList<NavigationViewMenuInterval>()
+    var hasGroups = false
+    private var localIndex = 0
 
     init {
         apply(content)
+    }
+
+    fun addChildren(key: String, children: NavigationMenuScope.() -> Unit) {
+        // A resize can move an expanded header out of More and back into the bar.
+        if (localIndex <= firstPopupIndex) return
+        NavigationMenuScopeImpl(children, directGroups, key, level + 1, intervals)
     }
 
     override fun item(
@@ -1795,14 +2042,7 @@ private class NavigationMenuScopeImpl(
         contentType: Any?,
         content: @Composable NavigationMenuItemScope.() -> Unit
     ) {
-        intervals.addInterval(
-            1,
-            NavigationViewMenuInterval(
-                key = key?.let { { key } },
-                type = { contentType },
-                item = { content() }
-            )
-        )
+        items(1, key?.let { { _: Int -> it } }, { contentType }) { content() }
     }
 
     override fun items(
@@ -1811,12 +2051,21 @@ private class NavigationMenuScopeImpl(
         contentType: (index: Int) -> Any?,
         itemContent: @Composable NavigationMenuItemScope.(index: Int) -> Unit
     ) {
+        val first = localIndex
+        localIndex += count
+        val lazyKey = key ?: parent?.let { group ->
+            { index: Int -> "composefluent:child:$group:${first + index}" }
+        }
+        val row: @Composable NavigationMenuItemScope.(Int) -> Unit =
+            if (level == 0) itemContent else { index ->
+                CompositionLocalProvider(LocalNavigationLevel provides level) { itemContent(index) }
+            }
         intervals.addInterval(
             count,
             NavigationViewMenuInterval(
-                key = key,
+                key = lazyKey,
                 type = contentType,
-                item = itemContent
+                item = row
             )
         )
     }

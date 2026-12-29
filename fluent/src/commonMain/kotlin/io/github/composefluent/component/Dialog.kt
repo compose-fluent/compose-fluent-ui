@@ -23,7 +23,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +34,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
@@ -49,6 +51,7 @@ import io.github.composefluent.background.BackgroundSizing
 import io.github.composefluent.background.Layer
 import io.github.composefluent.background.Mica
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -95,13 +98,22 @@ fun FluentDialog(
     properties: PopupProperties = PopupProperties(focusable = true),
     content: @Composable () -> Unit
 ) {
-    val visibleState = remember { MutableTransitionState(false) }
+    FluentDialogImpl(rememberDialogVisibility(visible), size, properties, content)
+}
 
-    LaunchedEffect(visible) {
-        visibleState.targetState = visible
-    }
+@Composable
+private fun rememberDialogVisibility(visible: Boolean): MutableTransitionState<Boolean> =
+    remember { MutableTransitionState(false) }.apply { targetState = visible }
 
-    if (visibleState.currentState || visibleState.targetState) Popup(
+@Composable
+private fun FluentDialogImpl(
+    visibleState: MutableTransitionState<Boolean>,
+    size: DialogSize,
+    properties: PopupProperties,
+    content: @Composable () -> Unit
+) {
+    val visible = visibleState.targetState
+    if (visible || visibleState.currentState || !visibleState.isIdle) Popup(
         properties = properties,
         popupPositionProvider = DialogPopupPositionProvider
     ) {
@@ -117,7 +129,7 @@ fun FluentDialog(
         )
         Box(
             Modifier.fillMaxSize()
-                .background(scrim)
+                .drawBehind { drawRect(scrim) }
                 .pointerInput(Unit) {},
             Alignment.Center
         ) {
@@ -176,7 +188,24 @@ fun ContentDialog(
     onButtonClick: (ContentDialogButton) -> Unit,
     size: DialogSize = DialogSize.Standard
 ) {
-    FluentDialog(visible, size) {
+    ContentDialogImpl(
+        title, rememberDialogVisibility(visible), content, primaryButtonText, secondaryButtonText,
+        closeButtonText, onButtonClick, size
+    )
+}
+
+@Composable
+private fun ContentDialogImpl(
+    title: String,
+    visibleState: MutableTransitionState<Boolean>,
+    content: @Composable () -> Unit,
+    primaryButtonText: String,
+    secondaryButtonText: String?,
+    closeButtonText: String?,
+    onButtonClick: (ContentDialogButton) -> Unit,
+    size: DialogSize
+) {
+    FluentDialogImpl(visibleState, size, PopupProperties(focusable = true)) {
         Column {
             Column(Modifier.fillMaxWidth().background(FluentTheme.colors.background.layer.alt).padding(24.dp)) {
                 Text(
@@ -233,27 +262,31 @@ fun ContentDialog(
  */
 @Composable
 fun ContentDialogHost(state: ContentDialogHostState) {
-    val data = state.currentData
-
-    if (data != null) {
-        var visible by remember(data) { mutableStateOf(true) }
-
-        ContentDialog(
-            title = data.title,
-            visible = visible,
-            size = data.size,
-            content = { Text(data.contentText) },
-            primaryButtonText = data.primaryButtonText,
-            secondaryButtonText = data.secondaryButtonText,
-            closeButtonText = data.closeButtonText,
-            onButtonClick = {
-                visible = false
-                if (data.continuation.isActive) {
-                    data.continuation.resume(it)
-                }
-            }
-        )
+    DisposableEffect(state) {
+        val detach = state.attachHost()
+        onDispose { detach() }
     }
+    val pending = state.currentData
+    // The caller may already be gone, or the next request may be waiting.
+    // Keep only the displayed text and buttons until their own exit finishes.
+    var displayed by remember(state) { mutableStateOf<ContentDialogHostState.DialogData?>(null) }
+    val data = displayed ?: pending ?: return
+    val visibility = rememberDialogVisibility(data === pending)
+    if (displayed == null) {
+        SideEffect { displayed = data }
+    } else if (pending !== data && visibility.isIdle) {
+        SideEffect { displayed = null }
+    }
+    ContentDialogImpl(
+        title = data.title,
+        visibleState = visibility,
+        size = data.size,
+        content = { Text(data.contentText) },
+        primaryButtonText = data.primaryButtonText,
+        secondaryButtonText = data.secondaryButtonText,
+        closeButtonText = data.closeButtonText,
+        onButtonClick = { state.respond(data, it) }
+    )
 }
 
 val LocalContentDialog = staticCompositionLocalOf<ContentDialogHostState> { error("Not provided") }
@@ -270,8 +303,30 @@ val LocalContentDialog = staticCompositionLocalOf<ContentDialogHostState> { erro
 class ContentDialogHostState {
     private val mutex = Mutex()
 
-    internal var currentData by mutableStateOf<DialogData?>(null)
-        private set
+    // All requests queued under the same host lifetime must end together.
+    // Remembering the state outside of the host must not keep suspended callers alive.
+    private var hostCount = 0
+    private var lifetime by mutableStateOf(Any())
+
+    internal fun attachHost(): () -> Unit {
+        hostCount++
+        return {
+            if (--hostCount == 0) {
+                lifetime = Any()
+                currentRequest?.continuation?.cancel()
+            }
+        }
+    }
+
+    private var currentRequest by mutableStateOf<DialogRequest?>(null)
+    internal val currentData get() = currentRequest?.data
+
+    internal fun respond(data: DialogData, button: ContentDialogButton) {
+        val request = currentRequest ?: return
+        if (request.data === data && request.continuation.isActive) {
+            request.continuation.resume(button)
+        }
+    }
 
     /**
      * Shows a content dialog with the specified parameters.
@@ -285,6 +340,8 @@ class ContentDialogHostState {
      * @param closeButtonText The text of the close button, or null if no close button is needed.
      * @param size The size of the dialog. Defaults to [DialogSize.Standard].
      * @return The [ContentDialogButton] that was clicked to dismiss the dialog.
+     * @throws CancellationException if the last host leaves composition while this request
+     * is displayed or queued. A later host can reuse this state.
      */
     suspend fun show(
         title: String,
@@ -294,22 +351,21 @@ class ContentDialogHostState {
         closeButtonText: String? = null,
         size: DialogSize = DialogSize.Standard,
     ): ContentDialogButton {
+        val owner = lifetime
         mutex.withLock {
+            if (owner !== lifetime) throw CancellationException("ContentDialogHost was disposed")
             try {
                 return suspendCancellableCoroutine<ContentDialogButton> { cont ->
-                    currentData = DialogData(
-                        title,
-                        contentText,
-                        primaryButtonText,
-                        secondaryButtonText,
-                        closeButtonText,
-                        size,
+                    currentRequest = DialogRequest(
+                        DialogData(title, contentText, primaryButtonText, secondaryButtonText, closeButtonText, size),
                         cont
                     )
+                    // Disposal can race a caller publishing from a different dispatcher.
+                    if (owner !== lifetime) cont.cancel()
                 }
             } finally {
-                // FIXME: If set null instantly, exit animation will be terminated
-//                currentData = null
+                // Still under the mutex, before any queued caller can publish its request.
+                currentRequest = null
             }
         }
     }
@@ -320,7 +376,11 @@ class ContentDialogHostState {
         val primaryButtonText: String,
         val secondaryButtonText: String? = null,
         val closeButtonText: String? = null,
-        val size: DialogSize = DialogSize.Standard,
+        val size: DialogSize = DialogSize.Standard
+    )
+
+    private class DialogRequest(
+        val data: DialogData,
         val continuation: CancellableContinuation<ContentDialogButton>
     )
 }

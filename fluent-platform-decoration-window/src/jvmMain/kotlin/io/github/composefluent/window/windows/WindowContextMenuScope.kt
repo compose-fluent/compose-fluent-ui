@@ -49,7 +49,7 @@ class WindowContextMenuScope internal constructor(private val request: WindowMen
         mnemonic: Char? = null,
         onClick: () -> Unit
     ) {
-        entries += WindowMenuItem(text, pendingSeparator, enabled, mnemonic, shortcut,
+        entries += WindowMenuItem(entries.size, text, pendingSeparator, enabled, mnemonic, shortcut,
             icon = icon, checked = checked, onClick = onClick)
         pendingSeparator = false
     }
@@ -58,6 +58,7 @@ class WindowContextMenuScope internal constructor(private val request: WindowMen
         val label = request.labels[command.ordinal]
         val title = label.substringBefore('\t')
         entries += WindowMenuItem(
+            index = entries.size,
             text = title.replace("&", ""),
             separatorBefore = pendingSeparator,
             enabled = request.enabledMask and (1 shl command.ordinal) != 0,
@@ -70,6 +71,8 @@ class WindowContextMenuScope internal constructor(private val request: WindowMen
 }
 
 internal class WindowMenuItem(
+    // The declaration order is fixed for the lifetime of an open menu.
+    val index: Int,
     val text: String,
     val separatorBefore: Boolean,
     val enabled: Boolean,

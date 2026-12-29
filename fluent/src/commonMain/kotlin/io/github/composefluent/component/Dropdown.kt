@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import io.github.composefluent.ExperimentalFluentApi
 
 /**
  * A dropdown menu.
@@ -53,6 +54,48 @@ fun DropdownMenu(
     offset: DpOffset = DpOffset(0.dp, 0.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
+    DropdownSurface(expanded, onDismissRequest, onPreviewKeyEvent, onKeyEvent, offset) {
+        Column(
+            modifier = modifier.width(IntrinsicSize.Max).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            content = content
+        )
+    }
+}
+
+/** A dropdown that composes rows on demand and sizes itself to the widest row seen so far. */
+@ExperimentalFluentApi
+@Composable
+fun LazyDropdownMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    itemCount: Int,
+    modifier: Modifier = Modifier,
+    onPreviewKeyEvent: (KeyEvent) -> Boolean = { false },
+    onKeyEvent: (KeyEvent) -> Boolean = { false },
+    offset: DpOffset = DpOffset(0.dp, 0.dp),
+    key: ((Int) -> Any)? = null,
+    contentType: (Int) -> Any? = { null },
+    content: @Composable (index: Int) -> Unit
+) {
+    DropdownSurface(expanded, onDismissRequest, onPreviewKeyEvent, onKeyEvent, offset) {
+        LazyPopupItems(
+            itemCount, key, contentType, modifier,
+            arrangement = Arrangement.spacedBy(4.dp),
+            content = content
+        )
+    }
+}
+
+@Composable
+private fun DropdownSurface(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    onPreviewKeyEvent: (KeyEvent) -> Boolean,
+    onKeyEvent: (KeyEvent) -> Boolean,
+    offset: DpOffset,
+    content: @Composable () -> Unit
+) {
     val density = LocalDensity.current
     BasicFlyout(
         visible = expanded,
@@ -62,14 +105,9 @@ fun DropdownMenu(
         clippingEnabled = true,
         motion = FlyoutMotion.Menu,
         positionProvider = remember(density, offset) { DropdownMenuPositionProvider(density, offset) },
-        contentPadding = PaddingValues(4.dp)
-    ) {
-        Column(
-            modifier = modifier.width(IntrinsicSize.Max).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            content = content
-        )
-    }
+        contentPadding = PaddingValues(4.dp),
+        content = content
+    )
 }
 
 internal class DropdownMenuPositionProvider(

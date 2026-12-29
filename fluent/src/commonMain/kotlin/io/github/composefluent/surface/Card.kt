@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.animation.FluentDuration
 import io.github.composefluent.animation.FluentEasing
+import io.github.composefluent.background.AnimatedFillLayer
 import io.github.composefluent.background.BackgroundSizing
 import io.github.composefluent.background.Layer
 import io.github.composefluent.scheme.PentaVisualScheme
@@ -66,10 +67,24 @@ fun Card(
     interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
     content: @Composable () -> Unit
 ) {
-    val visualState = interactionSource.collectVisualState(disabled)
-    val colors = cardColors.schemeFor(visualState)
+    CardSurface(
+        onClick, modifier, shape, disabled,
+        cardColors.schemeFor(interactionSource.collectVisualState(disabled)),
+        interactionSource, content
+    )
+}
 
-    val fillColor by animateColorAsState(
+@Composable
+internal fun CardSurface(
+    onClick: () -> Unit,
+    modifier: Modifier,
+    shape: Shape,
+    disabled: Boolean,
+    colors: CardColor,
+    interactionSource: MutableInteractionSource,
+    content: @Composable () -> Unit
+) {
+    val fillColor = animateColorAsState(
         colors.fillColor,
         animationSpec = tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
     )
@@ -79,7 +94,7 @@ fun Card(
         animationSpec = tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
     )
 
-    Layer(
+    AnimatedFillLayer(
         modifier = modifier.clickable(
             enabled = !disabled,
             onClick = onClick,

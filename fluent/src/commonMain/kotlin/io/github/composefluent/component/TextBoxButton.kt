@@ -1,10 +1,7 @@
 package io.github.composefluent.component
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -12,7 +9,6 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
@@ -21,9 +17,9 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
+import io.github.composefluent.scheme.VisualInteractions
 import io.github.composefluent.scheme.VisualStateScheme
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import io.github.composefluent.scheme.collectVisualInteractions
 
 /**
  * A composable function that creates a text box button.
@@ -49,11 +45,29 @@ fun TextBoxButton(
     content: @Composable RowScope.() -> Unit
 ) {
     val interaction = interactionSource ?: remember { MutableInteractionSource() }
+    TextBoxButtonWithInteractions(interaction, enabled, onClick, modifier, colors, outsideBorder, focusable) {
+        content()
+    }
+}
+
+@Composable
+internal fun TextBoxButtonWithInteractions(
+    interaction: MutableInteractionSource,
+    enabled: Boolean,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    colors: VisualStateScheme<ButtonColor> = ButtonDefaults.subtleButtonColors(),
+    outsideBorder: Boolean = false,
+    focusable: Boolean = false,
+    content: @Composable RowScope.(VisualInteractions) -> Unit
+) {
+    val interactions = interaction.collectVisualInteractions()
     ButtonLayer(
         shape = FluentTheme.shapes.control,
         displayBorder = true,
         buttonColors = colors,
         interaction = interaction,
+        interactions = interactions,
         disabled = !enabled,
         accentButton = !outsideBorder,
         modifier = modifier.defaultMinSize(minWidth = 28.dp, minHeight = 24.dp)
@@ -76,7 +90,7 @@ fun TextBoxButton(
                 ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
-            content = content
+            content = { content(interactions) }
         )
     }
 }
@@ -144,14 +158,13 @@ fun ToggleTextButton(
  * @param modifier The modifier to apply to the button.
  * @param enabled Controls the enabled state of the button. When `false`, this button will not be clickable.
  * @param delay The initial delay (in milliseconds) before the repeat action starts after a long press.
- * @param interval The interval (in milliseconds) between repeated actions after the initial [delay].
+ * @param interval The positive interval (in milliseconds) between repeated actions after the initial [delay].
  * @param colors The color scheme for this button, defined by [VisualStateScheme].
  * @param outsideBorder Whether to display an outside border on the button.
  * @param interactionSource The [MutableInteractionSource] representing the stream of [Interaction]s for this button.
  * @param focusable Whether the button is focusable.
  * @param content The content of the button.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun RepeatTextBoxButton(
     onClick: (() -> Unit),
@@ -166,33 +179,12 @@ fun RepeatTextBoxButton(
     content: @Composable RowScope.() -> Unit
 ) {
     val interaction = interactionSource ?: remember { MutableInteractionSource() }
-    val pressed = interaction.collectIsPressedAsState()
-    val scope = rememberCoroutineScope()
 
     TextBoxButton(
         modifier = modifier
             .focusProperties { canFocus = focusable }
             .pointerHoverIcon(PointerIcon.Default, !enabled)
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = null,
-                enabled = enabled,
-                onClick = onClick,
-                onLongClick = {
-                    onClick()
-                    scope.launch {
-                        delay(delay)
-                        do {
-                            onClick()
-                            delay(interval)
-                        } while (pressed.value)
-                    }
-                },
-                onDoubleClick = {
-                    onClick()
-                    onClick()
-                }
-            ),
+            .repeatClickable(interaction, enabled, delay, interval, onClick),
         interactionSource = interaction,
         enabled = enabled,
         colors = colors,

@@ -9,7 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -25,11 +25,14 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -51,13 +54,18 @@ import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.animation.FluentDuration
 import io.github.composefluent.animation.FluentEasing
+import io.github.composefluent.background.AnimatedFillLayer
 import io.github.composefluent.background.BackgroundSizing
 import io.github.composefluent.background.Layer
 import io.github.composefluent.scheme.PentaVisualScheme
+import io.github.composefluent.scheme.VisualInteractions
 import io.github.composefluent.scheme.VisualState
 import io.github.composefluent.scheme.VisualStateScheme
-import io.github.composefluent.scheme.collectVisualState
+import io.github.composefluent.scheme.collectVisualInteractions
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 @Deprecated(
@@ -312,7 +320,7 @@ fun HyperlinkButton(
  * @param delay The initial delay (in milliseconds) before the action starts repeating
  *   after the button is long-pressed. Defaults to 200ms.
  * @param interval The time interval (in milliseconds) between each repeated `onClick` action
- *   while the button is being long-pressed. Defaults to 50ms.
+ *   while the button is being long-pressed. Must be positive. Defaults to 50ms.
  * @param disabled Controls the enabled state of the button. When true, the button is not
  *   clickable and does not respond to user interactions. Defaults to `false`.
  * @param buttonColors The color scheme for the button in its different states (default, hovered,
@@ -325,7 +333,6 @@ fun HyperlinkButton(
  * @param content The composable content inside the button. This should typically be a text label
  *   or an icon, or a combination of both.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun RepeatButton(
     onClick: () -> Unit,
@@ -338,30 +345,8 @@ fun RepeatButton(
     iconOnly: Boolean = false,
     content: @Composable RowScope.() -> Unit
 ) {
-    val pressed = interaction.collectIsPressedAsState()
-    val scope = rememberCoroutineScope()
-
     Button(
-        modifier = modifier.combinedClickable(
-            interactionSource = interaction,
-            indication = null,
-            enabled = !disabled,
-            onClick = onClick,
-            onLongClick = {
-                onClick()
-                scope.launch {
-                    delay(delay)
-                    do {
-                        onClick()
-                        delay(interval)
-                    } while (pressed.value)
-                }
-            },
-            onDoubleClick = {
-                onClick()
-                onClick()
-            }
-        ),
+        modifier = modifier.repeatClickable(interaction, !disabled, delay, interval, onClick),
         interaction = interaction,
         disabled = disabled,
         buttonColors = buttonColors,
@@ -371,6 +356,101 @@ fun RepeatButton(
         content = content,
         contentArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
     )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun Modifier.repeatClickable(
+    interaction: MutableInteractionSource,
+    enabled: Boolean,
+    delay: Long,
+    interval: Long,
+    onClick: () -> Unit
+): Modifier {
+    val scope = rememberCoroutineScope()
+    val click by rememberUpdatedState(onClick)
+    val repeater = rememberButtonRepeater(interaction, enabled, delay, interval)
+    return combinedClickable(
+        interactionSource = interaction,
+        indication = null,
+        enabled = enabled,
+        onClick = onClick,
+        onLongClick = { repeater.longClick(scope) { click() } },
+        onDoubleClick = {
+            click()
+            click()
+        }
+    )
+}
+
+@Composable
+internal fun rememberButtonRepeater(
+    interaction: MutableInteractionSource,
+    enabled: Boolean,
+    delay: Long,
+    interval: Long
+): ButtonRepeater {
+    // A timing change must not lose the current press. InteractionSource does not replay it.
+    val repeater = remember(interaction, enabled) { ButtonRepeater(delay, interval) }
+    SideEffect { repeater.updateTiming(delay, interval) }
+    LaunchedEffect(repeater) {
+        if (!enabled) return@LaunchedEffect
+        try {
+            interaction.interactions.collect { if (it is PressInteraction) repeater.onPress(it) }
+        } finally {
+            repeater.cancel()
+        }
+    }
+    return repeater
+}
+
+// A new press must never inherit a pending repeat from the previous gesture.
+internal class ButtonRepeater(initialDelay: Long, interval: Long) {
+    private var initialDelay = initialDelay
+    private var interval = interval
+
+    init {
+        updateTiming(initialDelay, interval)
+    }
+
+    fun updateTiming(initialDelay: Long, interval: Long) {
+        require(interval > 0) { "interval must be positive" }
+        this.initialDelay = initialDelay
+        this.interval = interval
+    }
+
+    private var press: PressInteraction.Press? = null
+    private var job: Job? = null
+
+    fun onPress(event: PressInteraction) {
+        when (event) {
+            is PressInteraction.Press -> {
+                cancel()
+                press = event
+            }
+            is PressInteraction.Release -> if (event.press === press) cancel()
+            is PressInteraction.Cancel -> if (event.press === press) cancel()
+        }
+    }
+
+    fun longClick(scope: CoroutineScope, click: () -> Unit) {
+        click()
+        // Accessibility can invoke a long click without an active pointer or key press.
+        if (press == null || job != null) return
+        job = scope.launch {
+            delay(initialDelay)
+            while (isActive) {
+                click()
+                delay(interval)
+            }
+        }
+    }
+
+    fun cancel() {
+        job?.cancel()
+        job = null
+        press = null
+    }
 }
 
 /**
@@ -407,9 +487,12 @@ fun DropDownButton(
     contentArrangement: Arrangement.Horizontal = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     content: @Composable RowScope.() -> Unit
 ) {
+    val interactions = interaction.collectVisualInteractions()
     Button(
         onClick = onClick,
         disabled = disabled,
+        accentButton = false,
+        interactions = interactions,
         buttonColors = buttonColors,
         interaction = interaction,
         iconOnly = iconOnly,
@@ -417,7 +500,7 @@ fun DropDownButton(
         contentArrangement = contentArrangement
     ) {
         content()
-        AnimatedDropDownIcon(interaction)
+        AnimatedDropDownIcon(interactions.isPressed)
     }
 }
 
@@ -558,10 +641,12 @@ fun SplitButton(
                 }
             }
             val dropDownInteraction = remember { MutableInteractionSource() }
+            val dropDownState = dropDownInteraction.collectVisualInteractions()
             ButtonLayer(
                 shape = RectangleShape,
                 buttonColors = buttonColors,
                 interaction = dropDownInteraction,
+                interactions = dropDownState,
                 disabled = disabled,
                 accentButton = false,
                 displayBorder = false,
@@ -578,7 +663,7 @@ fun SplitButton(
                     modifier = Modifier.fillMaxHeight().padding(start = 1.dp).size(32.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    AnimatedDropDownIcon(dropDownInteraction)
+                    AnimatedDropDownIcon(dropDownState.isPressed)
                 }
             }
         }
@@ -702,6 +787,7 @@ private fun Button(
     iconOnly: Boolean,
     contentArrangement: Arrangement.Horizontal,
     shape: Shape = FluentTheme.shapes.control,
+    interactions: VisualInteractions? = null,
     content: @Composable (RowScope.() -> Unit),
 ) {
     ButtonLayer(
@@ -709,6 +795,7 @@ private fun Button(
         displayBorder = true,
         buttonColors = buttonColors,
         interaction = interaction,
+        interactions = interactions,
         disabled = disabled,
         accentButton = accentButton,
         modifier = modifier.let {
@@ -755,11 +842,13 @@ internal fun ButtonLayer(
     accentButton: Boolean,
     displayBorder: Boolean,
     modifier: Modifier = Modifier,
+    interactions: VisualInteractions? = null,
     content: @Composable () -> Unit
 ) {
-    val buttonColor = buttonColors.schemeFor(interaction.collectVisualState(disabled))
+    val state = interactions ?: interaction.collectVisualInteractions()
+    val buttonColor = buttonColors.schemeFor(state.visualState(disabled))
 
-    val fillColor by animateColorAsState(
+    val fillColor = animateColorAsState(
         buttonColor.fillColor,
         animationSpec = tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
     )
@@ -768,7 +857,7 @@ internal fun ButtonLayer(
         buttonColor.contentColor,
         animationSpec = tween(FluentDuration.QuickDuration, easing = FluentEasing.FastInvokeEasing)
     )
-    Layer(
+    AnimatedFillLayer(
         modifier = modifier,
         shape = shape,
         color = fillColor,
@@ -1023,13 +1112,10 @@ object ButtonDefaults {
 /**
  * Displays the shared drop-down chevron used by button-based selection controls.
  *
- * The chevron shifts down briefly while [interaction] is pressed.
- *
- * @param interaction Interaction source whose pressed state drives the animation.
+ * The chevron follows the pressed state already observed by its button.
  */
 @Composable
-internal fun AnimatedDropDownIcon(interaction: MutableInteractionSource) {
-    val isPressed by interaction.collectIsPressedAsState()
+internal fun AnimatedDropDownIcon(isPressed: Boolean) {
     val animatedOffset = animateDpAsState(
         targetValue = if (isPressed) 2.dp else 0.dp,
         animationSpec = tween(FluentDuration.ShortDuration, easing = FluentEasing.FastInvokeEasing)

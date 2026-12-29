@@ -85,8 +85,6 @@ internal class TeachingTipPositionProvider(
         layoutDirection: LayoutDirection,
         popupContentSize: IntSize,
     ): IntOffset {
-        applyAnimation = false
-
         val targetBounds = target ?: if (usesContainerTarget) {
             Rect(
                 left = anchorBounds.left.toFloat(),
@@ -115,26 +113,32 @@ internal class TeachingTipPositionProvider(
             width = (maximumPopupSize.width - tailLengthPx * 2f).coerceAtLeast(0f),
             height = (maximumPopupSize.height - tailLengthPx * 2f).coerceAtLeast(0f),
         )
-        val actualBodySize = BodySize(
+        val actualBodySize = if (maximumPopupSize == popupContentSize) measuredBodySize else BodySize(
             width = (popupContentSize.width - tailLengthPx * 2f).coerceAtLeast(0f),
             height = (popupContentSize.height - tailLengthPx * 2f).coerceAtLeast(0f),
         )
-        val candidates = placementOrder(preferredPlacement).map { placement ->
-            placementCandidate(
-                placement = placement,
+        val windowMarginPx = with(density) { TeachingTipDefaults.WindowMargin.toPx() }
+        val order = placementOrders[preferredPlacement.ordinal]
+        var best: PlacementCandidate? = null
+        var leastOverflow = Float.POSITIVE_INFINITY
+        for (index in order.indices) {
+            val candidate = placementCandidate(
+                placement = order[index],
                 targetBounds = targetBounds,
                 windowSize = windowSize,
                 layoutDirection = layoutDirection,
                 bodySize = measuredBodySize,
                 tailLength = tailLengthPx,
             )
+            val overflow = overflow(candidate.outerBounds, windowSize, windowMarginPx)
+            if (best == null || overflow < leastOverflow) {
+                best = candidate
+                leastOverflow = overflow
+                if (overflow == 0f) break
+            }
         }
-        val windowMarginPx = with(density) { TeachingTipDefaults.WindowMargin.toPx() }
-        val selected = candidates.firstOrNull {
-            overflow(it.outerBounds, windowSize, windowMarginPx) == 0f
-        } ?: candidates.minBy { overflow(it.outerBounds, windowSize, windowMarginPx) }
-
-        val actualCandidate = placementCandidate(
+        val selected = checkNotNull(best)
+        val actualCandidate = if (actualBodySize == measuredBodySize) selected else placementCandidate(
             placement = selected.placement,
             targetBounds = targetBounds,
             windowSize = windowSize,
@@ -316,7 +320,9 @@ private data class TeachingTipTail(
     val offsetFraction: Float,
 )
 
-private fun placementOrder(preferredPlacement: FlyoutPlacement): List<FlyoutPlacement> {
+// An explicit target may change every frame. Share the immutable search order
+// across providers as well as successive layouts of a single popup.
+private val placementOrders = run {
     val top = listOf(
         FlyoutPlacement.Top,
         FlyoutPlacement.TopAlignedStart,
@@ -337,17 +343,22 @@ private fun placementOrder(preferredPlacement: FlyoutPlacement): List<FlyoutPlac
         FlyoutPlacement.EndAlignedTop,
         FlyoutPlacement.EndAlignedBottom,
     )
-    val fallback = when (preferredPlacement) {
-        in top -> top + bottom + end + start
-        in bottom -> bottom + top + end + start
-        in start -> start + end + top + bottom
-        in end -> end + start + top + bottom
-        else -> top + bottom + end + start
-    } + FlyoutPlacement.Full
-    return if (preferredPlacement == FlyoutPlacement.Auto) {
-        fallback
-    } else {
-        listOf(preferredPlacement) + fallback.filterNot { it == preferredPlacement }
+    val topFirst = top + bottom + end + start + FlyoutPlacement.Full
+    val bottomFirst = bottom + top + end + start + FlyoutPlacement.Full
+    val startFirst = start + end + top + bottom + FlyoutPlacement.Full
+    val endFirst = end + start + top + bottom + FlyoutPlacement.Full
+    FlyoutPlacement.entries.map { preferred ->
+        val order = when (preferred) {
+            in bottom -> bottomFirst
+            in start -> startFirst
+            in end -> endFirst
+            else -> topFirst
+        }
+        if (preferred == FlyoutPlacement.Auto || preferred == order.first()) order
+        else buildList(order.size) {
+            add(preferred)
+            order.filterTo(this) { it != preferred }
+        }
     }
 }
 
@@ -395,17 +406,29 @@ private fun nearestTail(
         min = bodyBounds.top + safeInset,
         max = bodyBounds.bottom - safeInset,
     )
-    val points = mapOf(
-        TeachingTipTailEdge.Top to Offset(horizontalPosition, bodyBounds.top - tailLength),
-        TeachingTipTailEdge.Bottom to Offset(horizontalPosition, bodyBounds.bottom + tailLength),
-        TeachingTipTailEdge.Left to Offset(bodyBounds.left - tailLength, verticalPosition),
-        TeachingTipTailEdge.Right to Offset(bodyBounds.right + tailLength, verticalPosition),
-    )
-    val edgeOrder = listOf(preferredEdge) + points.keys.filterNot { it == preferredEdge }
-    val edge = edgeOrder.filter { it != TeachingTipTailEdge.None }.minBy { candidate ->
-        distanceSquared(points.getValue(candidate), targetBounds)
+    fun vertex(edge: TeachingTipTailEdge) = when (edge) {
+        TeachingTipTailEdge.Top -> Offset(horizontalPosition, bodyBounds.top - tailLength)
+        TeachingTipTailEdge.Bottom -> Offset(horizontalPosition, bodyBounds.bottom + tailLength)
+        TeachingTipTailEdge.Left -> Offset(bodyBounds.left - tailLength, verticalPosition)
+        TeachingTipTailEdge.Right -> Offset(bodyBounds.right + tailLength, verticalPosition)
+        TeachingTipTailEdge.None -> error("A tail needs an edge")
     }
-    val point = points.getValue(edge)
+    // Strict comparison keeps the preferred edge on a tie, then follows enum order.
+    val first = if (preferredEdge == TeachingTipTailEdge.None) TeachingTipTailEdge.Top else preferredEdge
+    var edge = first
+    var point = vertex(first)
+    var nearest = distanceSquared(point, targetBounds)
+    for (candidate in TeachingTipTailEdge.entries) {
+        if (nearest == 0f) break
+        if (candidate == TeachingTipTailEdge.None || candidate == first) continue
+        val candidatePoint = vertex(candidate)
+        val distance = distanceSquared(candidatePoint, targetBounds)
+        if (distance < nearest) {
+            nearest = distance
+            edge = candidate
+            point = candidatePoint
+        }
+    }
     val fraction = when (edge) {
         TeachingTipTailEdge.Top, TeachingTipTailEdge.Bottom -> {
             if (bodyBounds.width == 0f) 0.5f else (point.x - bodyBounds.left) / bodyBounds.width

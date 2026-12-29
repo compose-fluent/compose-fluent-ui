@@ -13,13 +13,16 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.input.key.Key
@@ -142,19 +145,68 @@ class WindowsWindowFrameTest {
     }
 
     @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
-    private fun withMenuScene(block: (ComposeScene, FrameRecomposer) -> Unit) {
+    private fun withMenuScene(invalidate: () -> Unit = {}, block: (ComposeScene, FrameRecomposer) -> Unit) {
         EventQueue.invokeAndWait {
             registerSkikoComposeImplementation()
             val recomposer = FrameRecomposer(object : CoroutineDispatcher() {
                 override fun isDispatchNeeded(context: CoroutineContext) = !EventQueue.isDispatchThread()
                 override fun dispatch(context: CoroutineContext, block: Runnable) = EventQueue.invokeLater(block)
-            })
-            val scene = CanvasLayersComposeScene(recomposer, size = IntSize(480, 300))
+            }, invalidate)
+            val scene = CanvasLayersComposeScene(recomposer, size = IntSize(480, 300),
+                invalidateLayout = invalidate, invalidateDraw = invalidate)
             try {
                 block(scene, recomposer)
             } finally {
                 scene.close()
                 recomposer.close()
+            }
+        }
+    }
+
+    @Test
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+    fun popupSkipsRasterWorkForNonVisualRecompositionsButHonorsHostAndDrawChanges() {
+        val redraw = PopupDrawRequests()
+        withMenuScene(redraw::invalidate) { scene, recomposer ->
+            val revision = mutableStateOf(0)
+            val color = mutableStateOf(Color.Red)
+            val content = Modifier.size(200.dp, 100.dp).drawBehind { drawRect(color.value) }
+            var observed = -1
+            scene.setContent {
+                val current = revision.value
+                SideEffect { observed = current }
+                Box(content)
+            }
+            var frame = 0L
+            var paints = 0
+            PopupRaster(200, 100, Density(1f), LayoutDirection.Ltr).use { raster ->
+                fun present() {
+                    Snapshot.sendApplyNotifications()
+                    assertTrue(redraw.frames.tryReceive().isSuccess)
+                    recomposer.performFrame(++frame * 16_000_000L)
+                    scene.measureContent(Constraints(maxWidth = 480, maxHeight = 300))
+                    scene.measureAndLayout()
+                    if (redraw.needsDraw(scene)) {
+                        raster.draw { scene.draw(drawContext.canvas) }
+                        paints++
+                    }
+                }
+                redraw.updateHost()
+                present()
+                assertEquals(1, paints)
+                for (i in 1..30) {
+                    revision.value = i
+                    present()
+                    assertEquals(i, observed)
+                }
+                assertEquals(1, paints)
+                color.value = Color.Blue
+                present()
+                assertEquals(2, paints)
+                redraw.updateHost()
+                redraw.invalidate()
+                present()
+                assertEquals(3, paints)
             }
         }
     }

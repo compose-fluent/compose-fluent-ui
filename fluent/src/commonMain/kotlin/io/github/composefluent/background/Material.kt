@@ -89,8 +89,8 @@ fun MaterialContainer(
 @OptIn(ExperimentalFluentApi::class)
 private class MaterialContainerScopeImpl(boxScope: BoxScope) : MaterialContainerScope,
     BoxScope by boxScope {
-    private val hazeState = HazeState()
-    private val input = HazeInput.Sources(hazeState)
+    private val hazeState by lazy(LazyThreadSafetyMode.NONE) { HazeState() }
+    private val input by lazy(LazyThreadSafetyMode.NONE) { HazeInput.Sources(hazeState) }
 
     override fun Modifier.behindMaterial(): Modifier {
         return then(Modifier.hazeSource(state = hazeState))
@@ -505,6 +505,7 @@ object MaterialDefaults {
         darkTintOpacity = darkTintOpacity,
         darkLuminosityOpacity = darkLuminosityOpacity,
         blurRadius = acrylicBlurRadius,
+        useNoise = true,
     )
 
     @ReadOnlyComposable
@@ -528,12 +529,14 @@ object MaterialDefaults {
         darkTintOpacity = darkTintOpacity,
         darkLuminosityOpacity = darkLuminosityOpacity,
         blurRadius = micaBlurRadius,
+        useNoise = false,
     )
 
     private fun material(
         preset: Preset?,
         containerColor: Color,
         isDark: Boolean,
+        useNoise: Boolean,
         fallbackColor: Color = containerColor,
         backgroundColor: Color = fallbackColor,
         blurRadius: Dp,
@@ -547,7 +550,7 @@ object MaterialDefaults {
         val tintColor = containerColor.copy(alpha = containerColor.alpha * tintOpacity)
         // WinUI uses the tint directly when fully opaque, irrespective of luminosity.
         val opaque = tintColor.alpha == 1f
-        val noise = materialNoise
+        val noise = if (useNoise) materialNoise else null
         fun styleWith(grain: MaterialNoise?): HazeBlurStyle {
             val effects = buildList {
                 if (opaque) {
@@ -572,10 +575,10 @@ object MaterialDefaults {
             style = style,
             fallback = fallbackColor,
             tint = if (opaque) tintColor else Color.Unspecified,
-            pendingStyle = if (noise == null && !opaque) {
+            pendingStyle = if (useNoise && noise == null && !opaque) {
                 derivedStateOf { materialNoise?.let(::styleWith) ?: style }
             } else null
-        ).also { if (noise != null) preset?.store(containerColor, isDark, it) }
+        ).also { if (!useNoise || noise != null) preset?.store(containerColor, isDark, it) }
     }
 
     private fun Color(color: Int, alpha: Float): Color {
