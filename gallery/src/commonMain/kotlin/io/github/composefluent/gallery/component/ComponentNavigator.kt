@@ -36,7 +36,7 @@ private class ComponentNavigatorImpl(startItem: ComponentItem) : ComponentNaviga
     override fun navigateUp() {
         if (backstack.isNotEmpty()) {
             do {
-                backstack.removeLast()
+                backstack.removeAt(backstack.lastIndex)
             } while (backstack.lastOrNull().let { it != null && it.content == null })
         }
     }
